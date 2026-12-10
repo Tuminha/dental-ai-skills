@@ -241,6 +241,7 @@ Content that sounds professional, not AI-generated:
 - **Evidence-backed mode** — clinical claims cite sources (default for professional audiences)
 - **Full content bundle** — main piece + LinkedIn + X/Twitter + Instagram + 5 hooks + CTA variants
 - **No-overclaim guardrails** — no absolute outcome claims, no unsourced brand comparisons, case-selection caveats required
+- **Advertising guardrail**: for a clinical service the skill asks where the content will run; when the local rules are not known it leaves out testimonials, time-limited offers and outcome promises, and says that the content was not checked against local advertising rules
 
 ### Dental Image Generator
 
@@ -249,6 +250,7 @@ AI-generated clinical visuals:
 - **Three style presets** — clinical (textbook), patient-friendly (calming), infographic (modern)
 - **Brand reference**: send your clinic's logo or brochure as an input image and the model matches its colours and style
 - **Prompt cookbook** — tested prompts for surgical diagrams, patient handouts, social media graphics
+- **What it does not make**: an image that could pass as a real patient, a clinical photo or a radiograph, a before-and-after or expected-result picture, or an edit of a real patient image. The skill asks for a check of every label and for a visible "AI-generated illustration" note
 - **OpenAI Images API** (`gpt-image-2.5-sunburst` by default): paid per image, standard-library script, no design skills needed
 
 ---

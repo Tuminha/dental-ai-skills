@@ -282,6 +282,7 @@ This skill must be re-reviewed when any of the following changes materially:
 - Available retrieval tools in Claude Code / claude.ai / API runtimes.
 
 **Dated changes:**
+- 2026-12-10 (helper): `scripts/citation_validator.py` reads the common forms of a PMID, a DOI and a PMCID (bare, with a label, as a link). With `--check-network` it asks PubMed, PMC and Crossref for the record, prints title, first author, journal and year, and marks papers listed as retracted or under an expression of concern. It ends with code 1 when an identifier is malformed, unknown or marked, and with code 3 when one could not be verified. Before, it refused `PMID 29926491`, never showed the paper, and ended with code 0 for an identifier that the registry did not know. Query syntax and repository URLs were not re-reviewed for this change.
 - 2026-09-30 (full text): New subsection "Full text first" under Step 4 names `dental-paper-fetch` as the way to get the PDF of each paper that is handed off. The Retrieval Mode block has one new line, "Full text obtained: [yes / partial / abstract only] via [source]". Query syntax and repository URLs were not re-reviewed for this change.
 - 2026-09-30 (re-audit): The PICO field "Time horizon / publication window" is now "Publication window", and a separate "Follow-up horizon" line uses the follow-up bands of `clinical-evidence-reviewer`, so the two meanings of "time horizon" no longer share one field. Query syntax and repository URLs were not re-reviewed for this change.
 

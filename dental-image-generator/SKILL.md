@@ -149,10 +149,27 @@ Two columns, checkmarks and X marks, professional but approachable."
 
 **Always review AI-generated medical illustrations for anatomical accuracy before clinical use.**
 
+### What this skill must not make
+
+This skill makes illustrations, diagrams and infographics. It does not make:
+
+- An image that could pass as a real patient, a real clinical photo or a real radiograph.
+- A before-and-after picture of a treatment, or a picture of the result a patient can expect. In a survey of 288 adults in Brazil, AI-generated pictures of orthodontic results were rated more attractive than the real results (68.8 against 54.4 on a 0 to 100 scale), and the most accurate group, dental students, told real from AI-generated in 66.8% of cases (Gasparello et al. 2026, PMID 42149127).
+- An image of a real, named person, or an edit of a real patient photo or radiograph.
+
+If the user asks for one of these, say why not and offer a labelled illustration instead.
+
+### Before an image is used
+
+1. A dental professional checks the anatomy, the proportions and the order of the steps.
+2. Read every label in the picture: the spelling, and that it points at the right structure. Image models can misspell or misplace labels. If a label is wrong, generate again, or ask for an image without labels and add them in an editor.
+3. Add a visible note such as "AI-generated illustration" where the image is published. Some jurisdictions require a disclosure for AI-generated images that could be taken for real (for example the EU AI Act, Article 50(4)). Rules differ by country.
+
 ## Methodology Review Date
 
 **Last review:** 2026-09-30
 
+- 2026-12-10 (safety text): The "Important" section now says what the skill must not make (an image that could pass as a real patient, clinical photo or radiograph; a before-and-after or expected-result picture; an edit of a real patient image), asks for a check of every label, and asks for a visible "AI-generated" note. Sources read on 2026-12-10: the PubMed record of PMID 42149127, and Article 50(4) of the EU AI Act on the European Commission's AI Act Service Desk.
 - 2026-12-10 (script): An output file that exists is no longer replaced. The run stops with exit code 1 before any request is sent, unless `--overwrite` is given. A timeout or a dropped connection while the answer is read, and an answer that is not JSON, now end with exit code 1 and one plain line. The model, the sizes and the quality values were not re-reviewed for this change.
 - 2026-09-30: Moved from Google Gemini to OpenAI's Images API. The old script pinned `gemini-2.0-flash-exp`; Google's deprecations page (https://ai.google.dev/gemini-api/docs/deprecations, read 2026-09-30) lists `gemini-2.0-flash` as shut down on 1 June 2026 and has no row for the `-exp` id, so the script could no longer run. The new script is standard library only, defaults to `gpt-image-2.5-sunburst`, adds `--model`, `--size`, `--quality` and `--dry-run`, and sends a brand asset as an input image to the edits endpoint instead of running a text analysis first. Model id, size rules and quality values checked live against the API and OpenAI's image-generation guide on that date. The free-tier rate claim was removed; the API is paid.
 
