@@ -197,7 +197,7 @@ Literature-search workflow for dental clinical questions:
 - **PICO → search strategy** for PubMed (MeSH + free-text), Cochrane CENTRAL, EFP/AAP/EAO/ITI/ADA/NICE/AAOMS guideline repositories, ClinicalTrials.gov, PROSPERO.
 - **Retrieval log** — reproducible Boolean queries, date, result counts, per-source status — that `clinical-evidence-reviewer` can consume directly.
 - **Full text line**: the Retrieval Mode block states whether the full text of the papers handed off was obtained, and from which source.
-- **Citation validation helper** — `citation_validator.py` checks DOI/PMID syntax by default; syntax-valid does **not** mean citation-verified. Use `--check-network` or manual verification before publication or clinical teaching.
+- **Citation validation helper** — `citation_validator.py` checks the form of DOIs, PMIDs and PMCIDs by default; a well-formed identifier is **not** a verified citation. With `--check-network` it asks PubMed, PMC and Crossref for each record, prints title, first author, journal and year so you can compare them with the citation, marks papers listed as retracted or under an expression of concern, and ends with an error code when an identifier is unknown, retracted or could not be checked.
 - **Hand-off** to `clinical-evidence-reviewer` (for grading), `research-critic` (for single-paper appraisal), and `dental-statistical-forensics` (for numerical audit).
 
 ### Dental Paper Fetch

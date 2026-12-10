@@ -1419,6 +1419,299 @@ def test_image_generator_fake_api() -> None:
             os.environ["OPENAI_API_KEY"] = kept
 
 
+CITATION_VALIDATOR = "dental-evidence-retriever/scripts/citation_validator.py"
+
+
+class FakeRegistry:
+    """Stands in for citation_validator.fetch_json. It answers from a table of (URL part, JSON answer)
+    and logs every URL. Any other URL gets None, which the script reads as "no clear answer"."""
+
+    def __init__(self, answers: list[tuple[str, object]]) -> None:
+        self.answers = answers
+        self.calls: list[str] = []
+
+    def __call__(self, url: str, timeout: float) -> object:
+        self.calls.append(url)
+        for part, answer in self.answers:
+            if part in url:
+                return answer
+        return None
+
+
+def load_citation_validator(answers: list[tuple[str, object]] | None = None):
+    """Load citation_validator.py as a fresh module with a fake registry. Nothing reaches the network."""
+    keep = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True  # leave no __pycache__ inside the skill folder
+    try:
+        spec = importlib.util.spec_from_file_location("citation_validator_under_test", ROOT / CITATION_VALIDATOR)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module  # dataclasses look the module up by name
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    module.fetch_json = FakeRegistry(answers or [])
+    module.NCBI_PAUSE = 0.0  # no waiting between requests in tests
+    return module
+
+
+def checked(module, *identifiers: str, network: bool = True) -> tuple[int, list[dict[str, object]]]:
+    """Run the validator as the command line does. Returns its exit code and its result rows."""
+    argv = list(identifiers) + (["--check-network"] if network else [])
+    code, out = printed(module.main, argv)
+    return int(code), json.loads(out)["results"]
+
+
+def pubmed_record(pmid: str, **fields: object) -> dict[str, object]:
+    record = {"uid": pmid, "title": "Invented test paper on bone levels.", "sortfirstauthor": "Example A",
+              "source": "Invented J Periodontol", "pubdate": "2020 Jan", "pubtype": ["Journal Article"],
+              "references": [], "articleids": [{"idtype": "pubmed", "value": pmid}]}
+    return {**record, **fields}
+
+
+def pubmed_answer(*records: dict[str, object], missing: tuple[str, ...] = ()) -> dict[str, object]:
+    result: dict[str, object] = {"uids": [str(record["uid"]) for record in records] + list(missing)}
+    for record in records:
+        result[str(record["uid"])] = record
+    for pmid in missing:
+        result[pmid] = {"uid": pmid, "error": "cannot get document summary"}
+    return {"result": result}
+
+
+def crossref_work(**fields: object) -> dict[str, object]:
+    work = {"title": ["Invented test paper on ridge width"], "author": [{"family": "Example", "given": "Ana"}],
+            "container-title": ["Invented Journal of Implants"], "issued": {"date-parts": [[2021, 3]]}}
+    return {"status": "ok", "message": {**work, **fields}}
+
+
+def test_citation_validator_accepts_common_id_forms() -> None:
+    module = load_citation_validator()
+    forms = {
+        "PMID 29926491": ("pmid", "29926491"),
+        "PMID:29926491": ("pmid", "29926491"),
+        "pmid: 29926491": ("pmid", "29926491"),
+        "29926491": ("pmid", "29926491"),
+        "https://pubmed.ncbi.nlm.nih.gov/29926491/": ("pmid", "29926491"),
+        "https://www.ncbi.nlm.nih.gov/pubmed/29926491": ("pmid", "29926491"),
+        "https://pubmed.ncbi.nlm.nih.gov/29926491/?from_term=peri-implantitis": ("pmid", "29926491"),
+        "10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "doi:10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "DOI 10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "doi: 10.1111/jcpe.12957.": ("doi", "10.1111/jcpe.12957"),
+        "https://doi.org/10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "https://dx.doi.org/10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "http://dx.doi.org/10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "doi.org/10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        # A real DOI from 1998 (J Biomed Mater Res): old DOIs carry < > ( ) ; and :
+        "10.1002/(SICI)1097-4636(199822)43:2<113::AID-JBM5>3.0.CO;2-R": (
+            "doi", "10.1002/(SICI)1097-4636(199822)43:2<113::AID-JBM5>3.0.CO;2-R"),
+        "https://doi.org/10.1002/%28SICI%291097-4636%28199822%2943:2%3C113::AID-JBM5%3E3.0.CO;2-R": (
+            "doi", "10.1002/(SICI)1097-4636(199822)43:2<113::AID-JBM5>3.0.CO;2-R"),
+        "PMC5734306": ("pmcid", "PMC5734306"),
+        "pmc5734306": ("pmcid", "PMC5734306"),
+        "PMCID: PMC5734306": ("pmcid", "PMC5734306"),
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC5734306/": ("pmcid", "PMC5734306"),
+        "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5734306/": ("pmcid", "PMC5734306"),
+    }
+    code, rows = checked(module, *forms, network=False)
+    if code != 0:
+        fail(f"the validator ended with code {code} for well-formed identifiers")
+    for row in rows:
+        want = forms[str(row["input"])]
+        got = (row["identifier_type"], row["normalized"])
+        if not row["syntax_valid"] or got != want:
+            fail(f"{row['input']!r} was read as {got}, syntax_valid={row['syntax_valid']}; wanted {want}")
+    if module.fetch_json.calls:
+        fail("the validator went online without --check-network")
+
+
+def test_citation_validator_rejects_bad_ids() -> None:
+    module = load_citation_validator()
+    code, rows = checked(module, "PMID 12ab34", "PMID 012345", "10.1/too-short-prefix", "10.1111/two words",
+                         "PMC", "see the paper", network=False)
+    if code != 1:
+        fail(f"the validator ended with code {code} for malformed identifiers, wanted 1")
+    for row in rows:
+        if row["syntax_valid"] or row["normalized"] is not None or not row["warning"]:
+            fail(f"{row['input']!r} should be refused with a warning, got {row}")
+
+
+def test_citation_validator_unknown_pmid_fails() -> None:
+    module = load_citation_validator([("esummary.fcgi?db=pubmed", pubmed_answer(missing=("99999999",)))])
+    code, rows = checked(module, "PMID 99999999")
+    if rows[0]["resolves"] is not False:
+        fail(f"a PMID that PubMed does not know must have resolves=false, got {rows[0]['resolves']}")
+    if code != 1:
+        fail(f"a PMID that PubMed does not know must end with code 1, got {code}")
+
+
+def test_citation_validator_shows_paper_details() -> None:
+    module = load_citation_validator([("esummary.fcgi?db=pubmed", pubmed_answer(pubmed_record("11111111")))])
+    code, rows = checked(module, "PMID 11111111")
+    row = rows[0]
+    got = (row["resolves"], row["title"], row["first_author"], row["journal"], row["year"], row["retracted"])
+    want = (True, "Invented test paper on bone levels.", "Example A", "Invented J Periodontol", "2020", False)
+    if got != want:
+        fail(f"paper details for a known PMID: got {got}, wanted {want}")
+    if code != 0 or row["warning"]:
+        fail(f"a known, clean PMID should pass with no warning: code {code}, warning {row['warning']!r}")
+
+
+def test_citation_validator_marks_retracted_pmid() -> None:
+    by_type = pubmed_record("22222222", pubtype=["Journal Article", "Retracted Publication"])
+    by_notice = pubmed_record("33333333", references=[
+        {"refsource": "Invented J. 2026 Apr 24;30(1):74.", "reftype": "Retraction in", "pmid": 44444444, "note": ""}])
+    module = load_citation_validator([("esummary.fcgi?db=pubmed", pubmed_answer(by_type, by_notice))])
+    code, rows = checked(module, "PMID 22222222", "PMID 33333333")
+    for row in rows:
+        if row["retracted"] is not True or "retract" not in str(row["warning"]).lower():
+            fail(f"PMID {row['normalized']} is retracted in PubMed but the row says {row}")
+    if "Invented J. 2026 Apr 24;30(1):74." not in str(rows[1]["notice"]):
+        fail(f"the retraction notice should be named, got {rows[1]['notice']!r}")
+    if code != 1:
+        fail(f"a retracted paper must end with code 1, got {code}")
+
+
+def test_citation_validator_marks_expression_of_concern() -> None:
+    record = pubmed_record("55555555", references=[
+        {"refsource": "Invented J. 2025 May 2;23(1):327.", "reftype": "Expression of concern in", "pmid": 66666666, "note": ""}])
+    module = load_citation_validator([("esummary.fcgi?db=pubmed", pubmed_answer(record))])
+    code, rows = checked(module, "55555555")
+    row = rows[0]
+    if row["expression_of_concern"] is not True or row["retracted"] is not False:
+        fail(f"an expression of concern is not a retraction: got {row}")
+    if "concern" not in str(row["warning"]).lower() or code != 1:
+        fail(f"an expression of concern needs a warning and code 1: code {code}, warning {row['warning']!r}")
+
+
+def test_citation_validator_doi_details_and_retraction() -> None:
+    retracted = crossref_work(title=["RETRACTED ARTICLE: Invented test paper"], **{"updated-by": [
+        {"DOI": "10.5555/pulled.2", "type": "retraction", "label": "Retraction"},
+        {"DOI": "10.5555/notice.1", "type": "retraction", "label": "Retraction"}]})
+    module = load_citation_validator([
+        ("api.crossref.org/works/10.5555/clean.1", crossref_work(
+            title=["Invented test paper\n            on <i>ridge</i> width &amp; height"])),
+        ("api.crossref.org/works/10.5555/pulled.2", retracted),
+    ])
+    code, rows = checked(module, "10.5555/clean.1", "https://dx.doi.org/10.5555/pulled.2")
+    clean, pulled = rows
+    got = (clean["resolves"], clean["title"], clean["first_author"], clean["journal"], clean["year"], clean["retracted"])
+    want = (True, "Invented test paper on ridge width & height", "Example", "Invented Journal of Implants", "2021", False)
+    if got != want:
+        fail(f"paper details for a known DOI: got {got}, wanted {want}")
+    if pulled["retracted"] is not True or "10.5555/notice.1" not in str(pulled["notice"]):
+        fail(f"a DOI that Crossref lists as retracted must say so and name the notice, got {pulled}")
+    if "10.5555/pulled.2" in str(pulled["notice"]):
+        fail(f"the notice should not repeat the paper's own DOI, got {pulled['notice']!r}")
+    if code != 1:
+        fail(f"a retracted DOI must end with code 1, got {code}")
+
+
+def test_citation_validator_unknown_doi_fails() -> None:
+    # Crossref answers an unknown DOI with a plain-text 404 page, which fetch_json reads as None.
+    module = load_citation_validator([("doi.org/api/handles/", {"responseCode": 100, "handle": "10.5555/made.up"})])
+    code, rows = checked(module, "10.5555/made.up")
+    if rows[0]["resolves"] is not False or code != 1:
+        fail(f"a DOI that no registry knows must have resolves=false and code 1: {rows[0]['resolves']}, code {code}")
+
+
+def test_citation_validator_doi_outside_crossref() -> None:
+    module = load_citation_validator([("doi.org/api/handles/", {"responseCode": 1, "handle": "10.5555/other.agency"})])
+    code, rows = checked(module, "10.5555/other.agency")
+    row = rows[0]
+    if row["resolves"] is not True or row["title"] is not None:
+        fail(f"a DOI of another agency exists but has no Crossref details, got {row}")
+    if row["retracted"] is not None or "Crossref" not in str(row["warning"]):
+        fail(f"with no Crossref record the retraction status is unknown and the row must say so, got {row}")
+    if code != 3:
+        fail(f"a DOI whose paper details could not be read must end with code 3, got {code}")
+
+
+def test_citation_validator_no_answer_is_unverified() -> None:
+    module = load_citation_validator([])  # every request gets no answer, as with no network
+    code, rows = checked(module, "PMID 11111111", "10.5555/clean.1", "PMC5734306")
+    for row in rows:
+        if row["resolves"] is not None or "unverified" not in str(row["warning"]):
+            fail(f"with no answer the identifier stays unverified, got {row}")
+    if code != 3:
+        fail(f"identifiers that could not be checked must end with code 3, got {code}")
+
+
+def test_citation_validator_one_pubmed_request() -> None:
+    records = [pubmed_record(pmid) for pmid in ("11111111", "11111112", "11111113")]
+    module = load_citation_validator([("esummary.fcgi?db=pubmed", pubmed_answer(*records))])
+    code, rows = checked(module, "11111111", "PMID 11111112", "https://pubmed.ncbi.nlm.nih.gov/11111113/")
+    calls = [url for url in module.fetch_json.calls if "db=pubmed" in url]
+    if len(calls) != 1:
+        fail(f"three PMIDs should go to PubMed in one request, the script made {len(calls)}")
+    if code != 0 or [row["resolves"] for row in rows] != [True, True, True]:
+        fail(f"three known PMIDs should pass: code {code}, rows {rows}")
+
+
+def test_citation_validator_pmcid() -> None:
+    pmc = {"result": {"uids": ["7654321", "1"], "7654321": {
+        "uid": "7654321", "title": "Invented open access paper.", "authors": [{"name": "Example B", "authtype": "Author"}],
+        "source": "Invented Open J", "pubdate": "2019 Jun 3",
+        "articleids": [{"idtype": "pmid", "value": "77777777"}, {"idtype": "pmcid", "value": "PMC7654321"}]},
+        "1": {"uid": "1", "error": "cannot get document summary"}}}
+    linked = pubmed_record("77777777", pubtype=["Journal Article", "Retracted Publication"])
+    module = load_citation_validator([("esummary.fcgi?db=pmc", pmc), ("esummary.fcgi?db=pubmed", pubmed_answer(linked))])
+    code, rows = checked(module, "PMC7654321", "PMC1")
+    known, unknown = rows
+    got = (known["resolves"], known["title"], known["first_author"], known["journal"], known["year"])
+    if got != (True, "Invented open access paper.", "Example B", "Invented Open J", "2019"):
+        fail(f"paper details for a known PMC ID: got {got}")
+    if known["retracted"] is not True:
+        fail("the PubMed record linked to a PMC ID is retracted, so the PMC row must say retracted")
+    if unknown["resolves"] is not False or code != 1:
+        fail(f"a PMC ID that PMC does not know must have resolves=false and code 1: {unknown['resolves']}, code {code}")
+
+
+def test_citation_validator_other_crossref_marks() -> None:
+    withdrawn = crossref_work(**{"updated-by": [{"DOI": "10.5555/notice.3", "type": "withdrawal", "label": "Withdrawal"}]})
+    concern = crossref_work(**{"updated-by": [{"DOI": "10.5555/notice.4", "type": "expression-of-concern"}]})
+    corrected = crossref_work(**{"updated-by": [{"DOI": "10.5555/notice.5", "type": "correction", "label": "Correction"}]})
+    module = load_citation_validator([
+        ("api.crossref.org/works/10.5555/withdrawn.3", withdrawn),
+        ("api.crossref.org/works/10.5555/concern.4", concern),
+        ("api.crossref.org/works/10.5555/corrected.5", corrected),
+    ])
+    code, rows = checked(module, "10.5555/withdrawn.3", "10.5555/concern.4")
+    if rows[0]["retracted"] is not True or "Withdrawal" not in str(rows[0]["notice"]):
+        fail(f"a withdrawn paper counts as retracted and the row names the kind of notice, got {rows[0]}")
+    if rows[1]["expression_of_concern"] is not True or rows[1]["retracted"] is not False or code != 1:
+        fail(f"Crossref's expression of concern must be marked, got {rows[1]}, code {code}")
+    code, rows = checked(module, "10.5555/corrected.5")
+    if code != 0 or rows[0]["retracted"] is not False or rows[0]["expression_of_concern"] is not False or rows[0]["warning"]:
+        fail(f"a plain correction is not a retraction and should pass, got {rows[0]}, code {code}")
+
+
+def test_citation_validator_says_when_nothing_was_looked_up() -> None:
+    module = load_citation_validator()
+    code, out = printed(module.main, ["PMID 29926491"])
+    report = json.loads(out)
+    if report.get("mode") != "syntax-only" or "not verified" not in str(report.get("note")):
+        fail(f"without --check-network the report must say that nothing was verified, got {report}")
+    row = report["results"][0]
+    if row["resolves"] is not None or row["retracted"] is not None or row["title"] is not None:
+        fail(f"without --check-network no row may claim a lookup result, got {row}")
+    code, out = printed(module.main, ["PMID 29926491", "--check-network"])
+    if json.loads(out).get("mode") != "network":
+        fail("with --check-network the report must say mode: network")
+
+
+def test_citation_validator_pmc_without_pubmed_link() -> None:
+    pmc = {"result": {"uids": ["7654322"], "7654322": {
+        "uid": "7654322", "title": "Invented paper with no PubMed record.", "authors": [{"name": "Example C"}],
+        "source": "Invented Open J", "pubdate": "2022", "articleids": [{"idtype": "pmcid", "value": "PMC7654322"}]}}}
+    module = load_citation_validator([("esummary.fcgi?db=pmc", pmc)])
+    code, rows = checked(module, "PMC7654322")
+    row = rows[0]
+    if row["resolves"] is not True or row["title"] != "Invented paper with no PubMed record.":
+        fail(f"the PMC record exists and its details should be shown, got {row}")
+    if row["retracted"] is not None or not row["warning"] or code != 3:
+        fail(f"with no PubMed record the retraction status is unknown: warning and code 3, got {row}, code {code}")
+
+
 TESTS = [
     test_required_skills_present,
     test_skill_frontmatter_validator,
@@ -1427,6 +1720,21 @@ TESTS = [
     test_statistical_forensics_references_exist,
     test_examples_and_artifact_renderer,
     test_helper_scripts,
+    test_citation_validator_accepts_common_id_forms,
+    test_citation_validator_rejects_bad_ids,
+    test_citation_validator_unknown_pmid_fails,
+    test_citation_validator_shows_paper_details,
+    test_citation_validator_marks_retracted_pmid,
+    test_citation_validator_marks_expression_of_concern,
+    test_citation_validator_doi_details_and_retraction,
+    test_citation_validator_unknown_doi_fails,
+    test_citation_validator_doi_outside_crossref,
+    test_citation_validator_no_answer_is_unverified,
+    test_citation_validator_one_pubmed_request,
+    test_citation_validator_pmcid,
+    test_citation_validator_other_crossref_marks,
+    test_citation_validator_says_when_nothing_was_looked_up,
+    test_citation_validator_pmc_without_pubmed_link,
     test_image_generator_cli_offline,
     test_image_generator_fake_api,
     test_paper_fetch_offline,

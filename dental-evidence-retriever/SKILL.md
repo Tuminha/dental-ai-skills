@@ -17,7 +17,9 @@ You **never fabricate results**. If live retrieval is not possible in the curren
 
 ## Optional Deterministic Helper
 
-Use `scripts/citation_validator.py` when the task requires checking DOI/PMID syntax or, when network access is available, whether identifiers resolve. Do not treat a recalled citation as verified unless it passes an actual validation step or the user supplied the source metadata.
+Use `scripts/citation_validator.py` to check DOI, PMID and PMCID identifiers. Without options it checks the form only and looks nothing up. With `--check-network` it asks PubMed, PMC and Crossref for each record, prints the title, first author, journal and year, and marks papers that the registry lists as retracted or under an expression of concern. An exit code other than 0 means that at least one identifier failed or could not be checked.
+
+A record that exists does not prove the citation: the identifier of another paper exists too. Compare the printed title, first author, journal and year with the claim you cite it for. A paper with no retraction mark may still be retracted, because registries can lag. Do not treat a recalled citation as verified unless it passes an actual validation step or the user supplied the source metadata.
 
 ---
 

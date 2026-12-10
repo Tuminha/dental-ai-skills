@@ -117,7 +117,7 @@ This is the highest-priority rule in this skill. Violations undermine the entire
 
 1. **Every factual clinical claim MUST cite a source** OR be labeled with an uncertainty marker. Acceptable citations:
    - DOI (e.g., `doi:10.1111/clr.13126`)
-   - PMID (e.g., `PMID: 28710774`)
+   - PMID (e.g., `PMID: 29498126`)
    - Guideline document name + issuing body + year (e.g., "EFP S3 Clinical Practice Guideline, 2022")
 
 2. **Uncited claims MUST be labeled:**

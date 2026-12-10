@@ -302,6 +302,38 @@ Fixture version: [`fixtures/iasella2003-ridge-preservation.md`](fixtures/iasella
 - [ ] Dental Evidence Retriever produces a retrieval log first
 - [ ] Then hands off to `clinical-evidence-reviewer` with the log attached
 
+### CV Test 1: Citation Helper with a Fake Registry (offline)
+**Command, from the repo root:** `python3 scripts/smoke_test_repo.py`
+
+The `test_citation_validator_*` tests load `dental-evidence-retriever/scripts/citation_validator.py` as a module and replace its network function with a fake. No request leaves the machine.
+
+**Check:**
+- [ ] `test_citation_validator_accepts_common_id_forms`: bare, labelled and link forms of a PMID, a DOI and a PMCID are read (`PMID 29926491`, `doi:10.1111/jcpe.12957`, `https://dx.doi.org/...`, `https://pubmed.ncbi.nlm.nih.gov/29926491/`, `PMC5734306`), and nothing is looked up without `--check-network`
+- [ ] `test_citation_validator_rejects_bad_ids`: a malformed identifier is refused with a warning and exit code 1
+- [ ] `test_citation_validator_unknown_pmid_fails` and `test_citation_validator_unknown_doi_fails`: an identifier that the registry does not know gets `resolves: false` and exit code 1
+- [ ] `test_citation_validator_shows_paper_details`: a known PMID prints title, first author, journal and year
+- [ ] `test_citation_validator_marks_retracted_pmid` and `test_citation_validator_marks_expression_of_concern`: PubMed's retraction mark and its expression-of-concern link are reported apart, each with the notice and exit code 1
+- [ ] `test_citation_validator_doi_details_and_retraction` and `test_citation_validator_other_crossref_marks`: Crossref details are cleaned of markup; a retraction, a withdrawal and an expression of concern are marked; a plain correction passes
+- [ ] `test_citation_validator_doi_outside_crossref`: a DOI that exists but has no Crossref record is reported as found, with unknown retraction status, a warning and exit code 3
+- [ ] `test_citation_validator_no_answer_is_unverified`: with no answer every identifier stays unverified, exit code 3
+- [ ] `test_citation_validator_one_pubmed_request`: several PMIDs go to PubMed in one request
+- [ ] `test_citation_validator_pmcid` and `test_citation_validator_pmc_without_pubmed_link`: a PMCID is checked in PMC and takes its retraction status from the linked PubMed record; with no linked record the status is unknown
+- [ ] `test_citation_validator_says_when_nothing_was_looked_up`: without `--check-network` the report says `mode: syntax-only` and that nothing was verified
+
+### CV Test 2: Citation Helper Against the Real Registries (needs network)
+**Command, from the repo root:**
+
+```bash
+python3 dental-evidence-retriever/scripts/citation_validator.py --check-network "PMID 29926491" "PMID 40358774" "PMID 99999999" "10.1111/jcpe.12935"
+```
+
+**Check:**
+- [ ] `PMID 29926491`: found, first author Berglundh T, J Clin Periodontol, 2018, not retracted
+- [ ] `PMID 40358774`: found, `retracted: true`, with the notice (checked 2026-12-10: "Retraction in: Oral Maxillofac Surg. 2026 Apr 24;30(1):74")
+- [ ] `PMID 99999999`: `resolves: false`, "PubMed has no record of it"
+- [ ] `10.1111/jcpe.12935`: found, first author Caton, Journal of Clinical Periodontology, 2018
+- [ ] The command ends with exit code 1, because one identifier is unknown and one is retracted
+
 ---
 
 ## Dental Author Disclosures
