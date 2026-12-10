@@ -2,7 +2,7 @@
 
 **Structured AI protocols for dentists, researchers, and dental educators.**
 
-Structured appraisal workflows for Claude and Codex, with worked examples and explicit evidence limits. Outputs still require clinical review.
+Structured appraisal workflows for Claude, Codex and ChatGPT, with worked examples and explicit evidence limits. Outputs still require clinical review.
 
 **Start here:** [Journal Club Starter Kit](examples/journal-club-starter-kit.md) · [Paper Numbers Check](examples/paper-numbers-check.md) · [Author relationship review](dental-author-disclosures/)
 
@@ -52,6 +52,48 @@ Completed analysis → dental-evidence-report-artifact
 
 ## Installation
 
+The skills work in **Claude Code**, the **Claude apps** (desktop and claude.ai), **Codex** and **ChatGPT**. Other tools that read `SKILL.md` folders, or that accept a text file, work too.
+
+All nine skills are text protocols. Two of them also run a Python script on your computer, so they need Claude Code or Codex: `dental-paper-fetch` (Python 3.10 or newer and internet access) and `dental-image-generator` (the same, plus your own paid OpenAI API key). The helper scripts of the other skills are optional.
+
+| Tool | Fastest route |
+|---|---|
+| Claude Code | `gh skill install`, or copy the folders to `~/.claude/skills/` |
+| Codex | Copy the folders to `~/.agents/skills/`, or `gh skill install` for one project |
+| Claude desktop app, claude.ai | Add the `SKILL.md` files to a Project |
+| ChatGPT | Attach the `SKILL.md` file to a chat or a Project |
+
+### Claude Code (Terminal)
+
+One command, with [GitHub CLI](https://cli.github.com/) 2.90 or newer:
+
+```bash
+gh skill install Tuminha/dental-ai-skills --all --agent claude-code --scope user
+```
+
+It copies the nine skill folders, with their scripts and reference files, to `~/.claude/skills/`. With `--scope project` inside a repository it installs for that project only. GitHub calls `gh skill` a [preview](https://github.blog/changelog/2026-04-16-manage-agent-skills-with-github-cli/), so its options may change. Checked on 2026-12-10 with GitHub CLI 2.96.0.
+
+Or copy the folders yourself. Keep a copy of any installation you have customised before you replace it:
+
+```bash
+git clone https://github.com/Tuminha/dental-ai-skills.git
+cd dental-ai-skills
+mkdir -p ~/.claude/skills
+cp -r research-critic clinical-evidence-reviewer dental-evidence-retriever \
+      dental-statistical-forensics dental-evidence-report-artifact \
+      dental-author-disclosures dental-paper-fetch \
+      dental-content-creator dental-image-generator ~/.claude/skills/
+```
+
+| Scope | Path | Applies to |
+|---|---|---|
+| **Personal** | `~/.claude/skills/<skill-name>/SKILL.md` | All your projects |
+| **Project** | `<project>/.claude/skills/<skill-name>/SKILL.md` | One project only |
+
+For the scientific-literature workflow, the first seven folders of the copy command are enough.
+
+Claude Code reads the YAML frontmatter and loads a skill when its description matches your prompt. You can also call any skill by name: `/research-critic`, `/clinical-evidence-reviewer`, `/dental-evidence-retriever`, `/dental-statistical-forensics`, `/dental-evidence-report-artifact`, `/dental-author-disclosures`, `/dental-paper-fetch`, `/dental-content-creator`, `/dental-image-generator`.
+
 ### Codex (Desktop or CLI)
 
 Clone this repository, then copy the **whole folder** for each skill you want into
@@ -69,70 +111,36 @@ pattern for `dental-author-disclosures` and the other skills. No API key is need
 for the instructions or offline number checks; browsing and image generation depend
 on your host's tools. [Official Codex installation guidance](https://learn.chatgpt.com/docs/build-skills).
 
-### Option A: Claude Desktop (Non-Technical)
+For one project, GitHub CLI can do the copy. Inside the repository, this command puts the nine folders in `.agents/skills/` (checked on 2026-12-10 with GitHub CLI 2.96.0):
 
-1. **Download:** Click the green "Code" button above → "Download ZIP"
-2. **Unzip** the folder anywhere on your computer
-3. **Open a Claude conversation or project** and attach the instructions you need
-4. Include the skill's supporting reference files for the task
-5. Ask Claude to follow the named protocol and identify any unavailable resources
-6. Use Claude Code for workflows requiring local scripts or a complete skill folder
+```bash
+gh skill install Tuminha/dental-ai-skills --all --agent codex --scope project
+```
+
+### Claude desktop app or claude.ai
+
+1. **Download:** click the green "Code" button above, then "Download ZIP". Unzip the folder anywhere on your computer.
+2. Open **Projects** and create a project, for example "Dental AI Skills".
+3. Add the `SKILL.md` files of the skills you want to the project knowledge. For `dental-statistical-forensics`, also add the files in its `references/` folder. Every skill file has the same name, so rename each copy after its skill first (for example `research-critic.md`): that keeps them apart in the list.
+4. Chat inside that project.
 
 > **Tip:** If Claude doesn't follow the protocol, start your prompt with: *"Following the Research Critic protocol, critique this study..."*
 
-### Option B: Claude Code (Terminal)
+Claude also has its own skill upload (Customize, then Skills). It is not tested with these files. Eight of the nine skills carry two frontmatter fields that only Claude Code reads, `when_to_use` and `effort`, and Anthropic's documentation says the upload stops with an error on a field it does not know ([Claude Code docs](https://code.claude.com/docs/en/skills), section "Using skill frontmatter outside Claude Code", read on 2026-12-10).
 
-Claude Code supports two install scopes:
+### ChatGPT
 
-| Scope | Path | Applies to |
-|---|---|---|
-| **Personal** | `~/.claude/skills/<skill-name>/SKILL.md` | All your projects |
-| **Project** | `<project>/.claude/skills/<skill-name>/SKILL.md` | One project only |
+1. Open a new chat, or create a Project.
+2. Attach the `SKILL.md` file of the skill you want. For `dental-statistical-forensics`, attach the files in its `references/` folder too.
+3. Ask ChatGPT to follow the attached protocol. One skill at a time works best.
 
-```bash
-# Clone the repo
-git clone https://github.com/Tuminha/dental-ai-skills.git
-cd dental-ai-skills
+Do not paste a skill into **Custom Instructions**. OpenAI's help page gives that field 1,500 characters on the Free and Go plans and 5,000 on paid plans ([Custom instructions in ChatGPT](https://help.openai.com/en/articles/8096356-custom-instructions-in-chatgpt), read on 2026-12-10). All nine skill files are longer than 5,000 characters.
 
-# Option 1 — Personal install (recommended; available everywhere)
-mkdir -p ~/.claude/skills
-cp -r research-critic ~/.claude/skills/
-cp -r clinical-evidence-reviewer ~/.claude/skills/
-cp -r dental-evidence-retriever ~/.claude/skills/
-cp -r dental-statistical-forensics ~/.claude/skills/
-cp -r dental-evidence-report-artifact ~/.claude/skills/
-cp -r dental-author-disclosures ~/.claude/skills/
-cp -r dental-paper-fetch ~/.claude/skills/
-cp -r dental-content-creator ~/.claude/skills/
-cp -r dental-image-generator ~/.claude/skills/
+ChatGPT also has a skill upload (Plugins, then Plugin Directory, then Skills, then Add). OpenAI's help page lists it for Business, Enterprise, Edu and Healthcare plans ([Skills in ChatGPT](https://help.openai.com/en/articles/20001066-skills-in-chatgpt), read on 2026-12-10). It is not tested with these files.
 
-# Option 2 — Project install (scoped to one repo)
-mkdir -p your-project/.claude/skills
-cp -r research-critic your-project/.claude/skills/
-cp -r clinical-evidence-reviewer your-project/.claude/skills/
-cp -r dental-evidence-retriever your-project/.claude/skills/
-cp -r dental-statistical-forensics your-project/.claude/skills/
-cp -r dental-evidence-report-artifact your-project/.claude/skills/
-cp -r dental-author-disclosures your-project/.claude/skills/
-cp -r dental-paper-fetch your-project/.claude/skills/
-cp -r dental-content-creator your-project/.claude/skills/
-cp -r dental-image-generator your-project/.claude/skills/
-```
+### Other AI tools
 
-For the scientific-literature workflow, install the first seven. `dental-paper-fetch`
-runs a script: it needs Python 3.10 or newer and internet access.
-
-Claude Code reads the YAML frontmatter and auto-loads each skill when its description matches your prompt. You can also invoke any skill directly: `/research-critic`, `/clinical-evidence-reviewer`, `/dental-evidence-retriever`, `/dental-statistical-forensics`, `/dental-evidence-report-artifact`, `/dental-author-disclosures`, `/dental-paper-fetch`.
-
-### Option C: ChatGPT / claude.ai / Other AI Platforms
-
-1. Open the `SKILL.md` file for the skill you want.
-2. Copy the full contents.
-3. In ChatGPT: attach the instructions and relevant reference files to a conversation or project; long skills may exceed the custom-instructions field.
-4. In claude.ai: Projects → Custom Instructions → paste.
-5. In other platforms: use whatever "custom instructions" or "system prompt" mechanism is available.
-
-The skills are plain markdown — they work anywhere that accepts text instructions.
+The skills are plain Markdown. For a tool that reads skill folders (Cursor, GitHub Copilot, Gemini CLI and others), `gh skill install` has an `--agent` value: run `gh skill install --help` for the list. In any other tool, attach or paste `SKILL.md`, plus the skill's `references/` files where it has them.
 
 For skills with supporting resources, copy or upload the **full skill folder**, not only `SKILL.md`, whenever the platform allows it. This matters especially for `dental-statistical-forensics`, which depends on `dental-statistical-forensics/references/`, and for `dental-evidence-report-artifact`, which uses its `assets/` template and renderer script. If a platform only accepts one text prompt, paste `SKILL.md` plus the relevant reference files listed in the skill's "Reference Loading" or helper sections.
 
@@ -142,12 +150,12 @@ For skills with supporting resources, copy or upload the **full skill folder**, 
 |---|---|---|---|
 | **Claude Code** | `name`, `description`, `when_to_use`, `effort`, `allowed-tools`, etc. (full Skills spec) | Full (via your machine) | Auto-discovery uses `description` + `when_to_use` to match prompts. `clinical-evidence-reviewer` and `dental-evidence-retriever` can perform real retrieval here. |
 | **claude.ai (Projects)** | Skill body is read; frontmatter is generally ignored or absorbed as context | Browsing varies by plan | Skills still work because the body is self-sufficient. Retrieval may or may not be possible — the retrieval-mode block handles this. |
-| **Claude API (Agent Skills)** | `name`, `description` (per the Agent Skills spec); other fields ignored | **No network by default** | Skills are pure instructions. `clinical-evidence-reviewer` will branch into "no live retrieval" mode and demand verified or labeled citations. |
-| **ChatGPT custom instructions** | Frontmatter ignored — only the body matters | Browsing if enabled | Same as above; the body is self-sufficient. |
+| **Claude API (Agent Skills)** | The fields of the open Agent Skills spec. Anthropic's documentation says an upload stops with an error on any other field, and eight of these skills carry `when_to_use` and `effort` (not tested here) | **No network by default** | Skills are pure instructions. `clinical-evidence-reviewer` will branch into "no live retrieval" mode and demand verified or labeled citations. |
+| **ChatGPT (attached file)** | Frontmatter is read as plain text — only the body matters | Browsing if enabled | Same as above; the body is self-sufficient. |
 
 The skills are designed so the *body* is the contract. YAML frontmatter improves Claude Code ergonomics but is not required for the skill to work elsewhere.
 
-### Option D: Image Generator (Requires Python and an OpenAI API key)
+### Image generator setup (Python and an OpenAI API key)
 
 ```bash
 cd dental-image-generator
