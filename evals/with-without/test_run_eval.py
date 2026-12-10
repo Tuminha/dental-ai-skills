@@ -406,6 +406,12 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(s["papers_equal"], 10)
         self.assertEqual(s["verdict"], "not shown")
 
+    def test_a_paper_with_no_scored_pair_is_named_as_left_out(self):
+        pairs = [pair for pair in self.pairs(lambda p: 8, lambda p: 5) if pair["paper"] != "P03"]
+        s = ev.summarize(pairs, [f"P{number:02d}" for number in range(1, 11)])
+        self.assertEqual(s["papers_left_out"], ["P03"])
+        self.assertEqual(s["papers_with_better"], 9)
+
     def test_a_paper_with_one_scored_pair_is_left_out(self):
         pairs = [p for p in self.pairs(lambda p: 8, lambda p: 5) if not (p["paper"] == "P03" and p["run"] > 1)]
         s = ev.summarize(pairs)
@@ -632,8 +638,12 @@ class CallTests(unittest.TestCase):
         self.assertEqual(read_lines(self.errors)[0]["class"], "model_mismatch")
 
 
-def scripted_model(truncate=None):
-    """A stand-in for both models. The judge always marks list 1 as right and list 2 as empty."""
+def scripted_model(truncate=None, judge_prefers=None):
+    """A stand-in for both models. The judge always marks list 1 as right and list 2 as empty.
+
+    With `judge_prefers` ("with" or "without") the judge marks the list of that arm as right instead,
+    wherever it stands. It can tell: the stand-in for the plain lists writes the arm's name into each list.
+    """
     def respond(request):
         text_blocks = request["messages"][0]["content"]
         text = text_blocks if isinstance(text_blocks, str) else " ".join(b.get("text", "") for b in text_blocks)
@@ -651,9 +661,12 @@ def scripted_model(truncate=None):
             arm = "with" if "REVIEW with" in text and "REVIEW without" not in text else "without"
             return fake_message(json.dumps({"findings": [f"finding<{arm}>"]}), model=FABLE)
         ids = [line.split(".")[0] for line in text.split("<key_points>")[1].split("</key_points>")[0].strip().splitlines()]
-        judgement = {"key_points": [{"id": i, "list_1": "found", "list_2": "missing"} for i in ids],
-                     "wrong_statements": [], "extra_valid_points": [], "reason": "list 1 covers the key points",
-                     "pick": "list_1"}
+        marks = ("found", "missing")
+        if judge_prefers and f"finding<{judge_prefers}>" not in text.split("<list_1>")[1].split("</list_1>")[0]:
+            marks = ("missing", "found")
+        judgement = {"key_points": [{"id": i, "list_1": marks[0], "list_2": marks[1]} for i in ids],
+                     "wrong_statements": [], "extra_valid_points": [], "reason": "one list covers the key points",
+                     "pick": "list_1" if marks[0] == "found" else "list_2"}
         return fake_message(json.dumps(judgement), model=FABLE)
     return respond
 
@@ -848,6 +861,42 @@ class PipelineTests(unittest.TestCase):
     def test_the_result_says_whether_the_test_ran_as_planned(self):
         self.assertTrue(self.run_all()["ran_as_planned"])
 
+    def test_a_report_over_a_part_of_the_plan_gives_no_verdict(self):
+        whole = self.run_all()
+        self.assertTrue(whole["covers_all_planned_pairs"])
+        self.assertEqual(whole["planned_pairs"], 6)
+        self.assertEqual(whole["summary"]["verdict"], "not shown")  # two papers can never be enough
+        for papers, runs in ((self.PAPERS[:1], (1, 2, 3)), (self.PAPERS, (1, 2))):
+            part = ev.build_results(self.ctx, papers, runs)
+            self.assertFalse(part["covers_all_planned_pairs"])
+            self.assertFalse(part["ran_as_planned"])
+            self.assertTrue(part["summary"]["verdict"].startswith("none"), part["summary"]["verdict"])
+            self.assertIsNone(part["summary"]["sign_test_p"])  # no verdict, so no p value either
+
+    def test_a_pilot_round_gives_no_verdict(self):
+        self.run_all()
+        ev.write_json(self.ctx.run_dir / "inputs.json", {"kind of run": "pilot round"})
+        results = ev.build_results(self.ctx, self.PAPERS, (1, 2, 3))
+        self.assertEqual(results["kind_of_run"], "pilot round")
+        self.assertTrue(results["summary"]["verdict"].startswith("none"), results["summary"]["verdict"])
+        self.assertIsNone(results["summary"]["sign_test_p"])
+        self.assertFalse(results["ran_as_planned"])
+
+    def test_a_paper_with_no_scored_pair_is_named_in_the_results(self):
+        normal = scripted_model()
+        second_paper = ev.pdf_b64(self.ctx.pdfs["P02"])
+
+        def respond(request):
+            blocks = request["messages"][0]["content"]
+            if request["model"] == OPUS and blocks[0]["source"]["data"] == second_paper:
+                return fake_message("REVIEW cut", stop_reason="max_tokens")
+            return normal(request)
+
+        self.client.responder = respond
+        results = self.run_all()
+        self.assertEqual(len(results["not_scored"]), 3)
+        self.assertEqual(results["summary"]["papers_left_out"], ["P02"])
+
     def test_more_than_three_unscored_pairs_means_it_did_not_run_as_planned(self):
         self.client.responder = scripted_model(truncate="with")
         results = self.run_all()
@@ -1030,21 +1079,28 @@ class CliTests(unittest.TestCase):
             (self.work / "keypoints" / f"{paper}.check.json").write_text(json.dumps(checks))
         self.assertEqual(self.cli("freeze")[0], 0)
 
-    def get_ready_for_a_full_run(self):
-        """The pilot papers are done up to their key points. One more paper, P01, has its key points frozen."""
+    def get_ready_for_a_full_run(self, more=("P01",)):
+        """The pilot papers are done up to their key points. The papers in `more` also get frozen key points."""
         self.freeze_the_key_points()
         pdfs = json.loads(self.pdf_map.read_text())
-        pdfs["P01"] = str(self.root / "P01.pdf")
-        Path(pdfs["P01"]).write_bytes(b"%PDF-1.4 fake P01")
+        for paper in more:
+            pdfs[paper] = str(self.root / f"{paper}.pdf")
+            Path(pdfs[paper]).write_bytes(b"%PDF-1.4 fake " + paper.encode())
         self.pdf_map.write_text(json.dumps(pdfs))
-        self.common[self.common.index("--papers") + 1] = "P01"
+        self.common[self.common.index("--papers") + 1] = ",".join(more)
         self.common[self.common.index("--run-name") + 1] = "full"
         self.assertEqual(self.cli("run", "--stages", "keypoints", *self.paid)[0], 0)
-        draft = json.loads((self.work / "keypoints" / "P01.draft.json").read_text())
-        checks = {"checks": [{"keep": True, "note": ""} for _ in draft["points"]]}
-        (self.work / "keypoints" / "P01.check.json").write_text(json.dumps(checks))
+        for paper in more:
+            draft = json.loads((self.work / "keypoints" / f"{paper}.draft.json").read_text())
+            checks = {"checks": [{"keep": True, "note": ""} for _ in draft["points"]]}
+            (self.work / "keypoints" / f"{paper}.check.json").write_text(json.dumps(checks))
         self.assertEqual(self.cli("freeze")[0], 0)
         return len(self.client.requests)
+
+    def make_the_reviews_lists_and_judgments(self):
+        self.common[self.common.index("--runs") + 1] = "1,2,3"
+        with mock.patch.object(ev, "judge_check_report", lambda ctx, papers: self.ALL_PASSED):
+            self.assertEqual(self.cli("run", "--stages", "review,flatten,judge", *self.paid, *self.skill_args)[0], 0)
 
     ALL_PASSED = {f"check {number}": {"passed": True, "detail": {}} for number in range(1, 8)}
 
@@ -1080,6 +1136,72 @@ class CliTests(unittest.TestCase):
         self.common[self.common.index("--runs") + 1] = "1,2,3"  # more than run 1: this is work of the full run
         with mock.patch.object(ev, "judge_check_report", lambda ctx, papers: self.ALL_PASSED):
             self.assert_no_review_is_made("is a pilot round")
+
+    def report_of_a_full_run(self, judge_prefers=None):
+        """All ten papers, three runs each, from the first command to the printed report."""
+        self.client.responder = scripted_model(judge_prefers=judge_prefers)
+        every_paper = [paper["id"] for paper in ev.load_papers()]
+        self.assertEqual(len(every_paper), 10)
+        self.get_ready_for_a_full_run(more=[paper for paper in every_paper if paper not in ev.PILOT_PAPERS])
+        self.common[self.common.index("--papers") + 1] = "all"
+        self.make_the_reviews_lists_and_judgments()
+        code, text = self.cli("report")
+        self.assertEqual(code, 0)
+        self.assertIn("Pairs scored: 30 of 30", text)
+        for words in ("It gives no verdict", "did not run as planned", "Left out", "pilot round"):
+            self.assertNotIn(words, text)
+        results = json.loads((self.work / "runs" / "full" / "results.json").read_text())
+        self.assertEqual(results["kind_of_run"], "full run")
+        self.assertTrue(results["ran_as_planned"])
+        self.assert_the_lock_is_free()
+        return text
+
+    def test_the_full_run_goes_from_the_first_command_to_the_verdict(self):
+        text = self.report_of_a_full_run()
+        # this judge finds every key point in list 1 and none in list 2, and the skill is list 1
+        # in 2 of the 3 runs for 5 papers and in 1 of the 3 runs for the other 5
+        self.assertIn("Papers where more key points were found with the skill: 5; without: 5; equal: 0", text)
+        self.assertIn("Sign test, two-sided: p = 1.000. Verdict by the plan: not shown\n", text)
+        self.assertIn("Judge's pick over the pairs: with 15, without 15, tie 0, both_poor 0", text)
+
+    def test_a_judge_that_prefers_the_reviews_with_the_skill_gives_the_verdict_for_the_skill(self):
+        text = self.report_of_a_full_run(judge_prefers="with")
+        self.assertIn("Share of key points found, mean over papers: with 1.00, without 0.00, difference +1.00", text)
+        self.assertIn("Papers where more key points were found with the skill: 10; without: 0; equal: 0", text)
+        self.assertIn("Sign test, two-sided: p = 0.002. Verdict by the plan: shown: with the skill is better\n", text)
+        self.assertIn("Judge's pick over the pairs: with 30, without 0, tie 0, both_poor 0", text)
+
+    def test_a_judge_that_prefers_the_reviews_without_the_skill_gives_the_verdict_against_the_skill(self):
+        text = self.report_of_a_full_run(judge_prefers="without")
+        self.assertIn("Share of key points found, mean over papers: with 0.00, without 1.00, difference -1.00", text)
+        self.assertIn("Papers where more key points were found with the skill: 0; without: 10; equal: 0", text)
+        self.assertIn("Sign test, two-sided: p = 0.002. Verdict by the plan: shown: without the skill is better\n", text)
+        self.assertIn("Judge's pick over the pairs: with 0, without 30, tie 0, both_poor 0", text)
+
+    def test_a_report_over_the_whole_plan_of_an_unfinished_run_says_so_next_to_the_verdict(self):
+        self.get_ready_for_a_full_run()  # only P01 is ready
+        self.make_the_reviews_lists_and_judgments()
+        self.common[self.common.index("--papers") + 1] = "all"
+        code, text = self.cli("report")
+        self.assertEqual(code, 0)
+        self.assertIn("Pairs scored: 3 of 30", text)
+        self.assertIn("More than 3 pairs are not scored. By the plan, the test did not run as planned.", text)
+        self.assertIn("Left out of the main result, fewer than 2 scored pairs: "
+                      "P02, P03, P04, P05, P06, P07, P08, P09, P10", text)
+        self.assertIn("Verdict by the plan: not shown. The test did not run as planned, see above.\n", text)
+        self.assertNotIn("It gives no verdict", text)
+
+    def test_a_report_over_one_paper_of_the_full_run_shows_figures_and_no_verdict(self):
+        self.get_ready_for_a_full_run()
+        self.make_the_reviews_lists_and_judgments()
+        code, text = self.cli("report")
+        self.assertEqual(code, 0)
+        self.assertIn("Pairs scored: 3 of 3", text)
+        self.assertIn("This report covers 3 of the 30 planned pairs. It gives no verdict.", text)
+        self.assertIn("P01: with", text)  # the figures of the paper are shown
+        self.assertNotIn("Sign test", text)
+        self.assertNotIn("Verdict", text)
+        self.assertNotIn("pilot round", text)
 
     def test_every_start_of_the_full_run_asks_for_the_judge_checks(self):
         made = self.get_ready_for_a_full_run()
@@ -1147,6 +1269,9 @@ class CliTests(unittest.TestCase):
         self.assertIn("Pairs scored: 2 of 2", text)
         self.assertIn("P02 run 1", text)
         self.assertIn("This is a pilot round. Its pairs are not counted in the result.", text)
+        self.assertIn("This report covers 2 of the 30 planned pairs. It gives no verdict.", text)
+        self.assertIn("Left out of the main result, fewer than 2 scored pairs: P02, P09", text)
+        self.assertNotIn("did not run as planned", text)  # that line is only for a report over the whole plan
         self.assertEqual(json.loads((self.work / "runs" / "pilot" / "results.json").read_text())["kind_of_run"],
                          "pilot round")
         code, text = self.cli("check-report")

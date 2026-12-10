@@ -456,13 +456,14 @@ def _mean(values: list):
     return sum(values) / len(values) if values else None
 
 
-def summarize(pairs: list) -> dict:
+def summarize(pairs: list, papers=()) -> dict:
     """The result as the plan defines it. The paper is the unit: its score is the mean over its runs.
 
-    A paper with too few scored pairs is left out of the main result only. The other figures are
+    A paper with too few scored pairs is left out of the main result only, and named. `papers` lists the
+    papers of the report, so that a paper with no scored pair at all is named too. The other figures are
     counted per review, so they use every scored pair.
     """
-    by_paper: dict[str, list] = {}
+    by_paper: dict[str, list] = {paper: [] for paper in papers}
     for pair in pairs:
         by_paper.setdefault(pair["paper"], []).append(pair)
     per_paper, left_out = {}, []
@@ -980,7 +981,11 @@ def _why_not_scored(ctx: Ctx, paper: str, run: int, keys):
 
 
 def build_results(ctx: Ctx, papers, runs) -> dict:
-    """Map every judged pair back to its two arms and compute the result. Unscored pairs are listed, not hidden."""
+    """Map every judged pair back to its two arms and compute the result. Unscored pairs are listed, not hidden.
+
+    The verdict belongs to the whole plan: every paper of the list and every run, in a run that is not a
+    pilot round. A report over less shows the figures. It gives no verdict and no p value.
+    """
     pairs, not_scored = [], []
     for paper in papers:
         keys = key_points_of(ctx, paper)
@@ -994,8 +999,20 @@ def build_results(ctx: Ctx, papers, runs) -> dict:
             order = (judge["meta"]["list_1"], judge["meta"]["list_2"])  # as it was when the judge saw the pair
             pairs.append({"paper": paper, "run": run, "n_key": len(keys), "order": list(order),
                           **unblind(judgement, order), "judge_reason": judgement["reason"]})
-    results = {"pairs": pairs, "not_scored": not_scored, "ran_as_planned": len(not_scored) <= NOT_SCORED_LIMIT,
-               "summary": summarize(pairs)}
+    kind = (read_record(pathlib.Path(ctx.run_dir) / "inputs.json") or {}).get("kind of run")
+    planned = len(ctx.papers) * N_RUNS
+    covers = set(papers) == set(ctx.papers) and set(runs) == set(range(1, N_RUNS + 1))
+    summary = summarize(pairs, papers)
+    no_verdict = None
+    if kind == "pilot round":
+        no_verdict = "this is a pilot round"
+    elif not covers:
+        no_verdict = f"this report covers {len(papers) * len(runs)} of the {planned} planned pairs"
+    if no_verdict:
+        summary.update(sign_test_p=None, verdict=f"none: {no_verdict}")
+    results = {"pairs": pairs, "not_scored": not_scored, "kind_of_run": kind, "planned_pairs": planned,
+               "covers_all_planned_pairs": covers, "gives_a_verdict": no_verdict is None,
+               "ran_as_planned": no_verdict is None and len(not_scored) <= NOT_SCORED_LIMIT, "summary": summary}
     write_json(pathlib.Path(ctx.run_dir) / "results.json", results)
     return results
 
@@ -1367,15 +1384,20 @@ def cmd_report(args) -> int:
                     seen[arm][0] += any(marker in review["text"] for marker in SKILL_MARKERS)
     results["skill_format_seen"] = {arm: {"reviews": seen[arm][1], "with_the_format": seen[arm][0]} for arm in ARMS}
     results["money"] = _money(ctx)
-    results["kind_of_run"] = (read_record(ctx.run_dir / "inputs.json") or {}).get("kind of run")
     write_json(ctx.run_dir / "results.json", results)
     if results["kind_of_run"] == "pilot round":
         print("This is a pilot round. Its pairs are not counted in the result.")
+    if not results["covers_all_planned_pairs"]:
+        print(f"This report covers {len(papers) * len(runs)} of the {results['planned_pairs']} planned pairs. "
+              "It gives no verdict.")
     print(f"Pairs scored: {len(results['pairs'])} of {len(papers) * len(runs)}")
     for row in results["not_scored"]:
         print(f"  not scored: {row['paper']} run {row['run']} ({row['reason']})")
-    if not results["ran_as_planned"]:
+    if results["gives_a_verdict"] and not results["ran_as_planned"]:
         print(f"More than {NOT_SCORED_LIMIT} pairs are not scored. By the plan, the test did not run as planned.")
+    if summary["papers_left_out"]:
+        print(f"Left out of the main result, fewer than {MIN_PAIRS_PER_PAPER} scored pairs: "
+              + ", ".join(summary["papers_left_out"]))
     for pair in results["pairs"]:
         print(f"  {pair['paper']} run {pair['run']}: key points found with {pair['with']['found']} and without "
               f"{pair['without']['found']} of {pair['n_key']}; wrong statements with "
@@ -1389,7 +1411,9 @@ def cmd_report(args) -> int:
             print(f"  {paper}: with {row['with']:.2f}, without {row['without']:.2f} ({row['pairs']} pairs)")
         print(f"Papers where more key points were found with the skill: {summary['papers_with_better']}; "
               f"without: {summary['papers_without_better']}; equal: {summary['papers_equal']}")
-        print(f"Sign test, two-sided: p = {summary['sign_test_p']:.3f}. Verdict by the plan: {summary['verdict']}")
+        if results["gives_a_verdict"]:
+            print(f"Sign test, two-sided: p = {summary['sign_test_p']:.3f}. Verdict by the plan: {summary['verdict']}"
+                  + ("" if results["ran_as_planned"] else ". The test did not run as planned, see above."))
         for label, field in (("Wrong statements per review", "mean_wrong_statements"),
                              ("Key points stated wrongly per review", "mean_key_points_wrong"),
                              ("Extra valid points per review", "mean_extra_valid")):

@@ -111,7 +111,8 @@ The program enforces this. Until every judge check of a pilot round has passed, 
 - If an answer comes from a model other than the one that was asked, the program stops and the answer is not kept.
 - A run keeps the inputs of its first start: the paper files, the prompts, the settings, the answer formats and the skill text. A later start with a different one is refused. So answers made from different inputs are never mixed in one run.
 - A paper with fewer than 2 scored pairs is left out of the main result and named. Its scored pair still counts in the figures that are reported without a test.
-- If more than 3 of the 30 pairs are not scored, the report says that the test did not run as planned.
+- If more than 3 of the 30 pairs are not scored, the report says that the test did not run as planned. The verdict is then still worked out over the papers that are left, and the report shows it next to that statement.
+- The verdict belongs to the whole plan: all 10 papers and all 3 runs. A report over only some of the papers or runs, and the report of a pilot round, shows the figures. It gives no verdict and no p value.
 
 ## Limits
 
@@ -178,7 +179,7 @@ python3 evals/with-without/run_eval.py check-report --work-dir <work folder> --p
 python3 evals/with-without/run_eval.py report --work-dir <work folder> --papers pilot --runs 1 --run-name pilot
 ```
 
-The full run uses `--papers all` and the default 3 runs. The program refuses to start it before every judge check of the pilot round has passed. If a later pilot round is the one that passed, name it with `--pilot-run-name`.
+The full run uses `--papers all`, the default 3 runs and its own `--run-name`. The program refuses to start it before every judge check of the pilot round has passed. If a later pilot round is the one that passed, name it with `--pilot-run-name`.
 
 ## Files
 
