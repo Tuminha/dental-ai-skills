@@ -59,6 +59,7 @@ python3 scripts/generate_dental_image.py \
 | `--quality`, `-q` | `medium` | `low`, `medium`, `high`, `xhigh`, `max` or `auto`; `low` is the cheapest draft setting |
 | `--brand-asset`, `-b` | none | A clinic asset (png, jpg or webp) sent as an input image, see below |
 | `--dry-run` | off | Print the request as JSON and exit without calling the API |
+| `--overwrite` | off | Replace the output file if it exists. Without it, an existing file stops the run with exit code 1 before any request is sent, so a paid image is never replaced by accident |
 
 ### Style Presets
 
@@ -152,6 +153,7 @@ Two columns, checkmarks and X marks, professional but approachable."
 
 **Last review:** 2026-09-30
 
+- 2026-12-10 (script): An output file that exists is no longer replaced. The run stops with exit code 1 before any request is sent, unless `--overwrite` is given. A timeout or a dropped connection while the answer is read, and an answer that is not JSON, now end with exit code 1 and one plain line. The model, the sizes and the quality values were not re-reviewed for this change.
 - 2026-09-30: Moved from Google Gemini to OpenAI's Images API. The old script pinned `gemini-2.0-flash-exp`; Google's deprecations page (https://ai.google.dev/gemini-api/docs/deprecations, read 2026-09-30) lists `gemini-2.0-flash` as shut down on 1 June 2026 and has no row for the `-exp` id, so the script could no longer run. The new script is standard library only, defaults to `gpt-image-2.5-sunburst`, adds `--model`, `--size`, `--quality` and `--dry-run`, and sends a brand asset as an input image to the edits endpoint instead of running a text analysis first. Model id, size rules and quality values checked live against the API and OpenAI's image-generation guide on that date. The free-tier rate claim was removed; the API is paid.
 
 Re-review this skill when OpenAI's image models page retires `gpt-image-2.5-sunburst` or lists a newer default, or when the Images API changes its size or quality rules.

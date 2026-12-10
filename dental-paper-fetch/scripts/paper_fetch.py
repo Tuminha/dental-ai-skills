@@ -118,6 +118,8 @@ EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 PMC_S3 = "https://pmc-oa-opendata.s3.amazonaws.com"
 S3_NS = {"s3": "http://s3.amazonaws.com/doc/2006-03-01/"}
 NET_ERRORS = (OSError, ValueError, http.client.HTTPException, ET.ParseError)
+# No paper PDF comes near this size; a larger answer is refused instead of filling the disk
+MAX_DOWNLOAD_BYTES = 200_000_000
 
 # Licenses that allow adapting a figure for any use, commercial included, with credit.
 OPEN_LICENSES = {"CC0", "CC BY", "PUBLIC-DOMAIN"}
@@ -147,6 +149,10 @@ class SameHostRedirects(urllib.request.HTTPRedirectHandler):
 
 
 def http_get(url, timeout=60, tries=3, accept="*/*", headers=None):
+    # A link from a repository record is data from outside: open web addresses only, never a
+    # file on this computer (file://) or another protocol
+    if urllib.parse.urlsplit(url).scheme.lower() not in ("http", "https"):
+        raise ValueError(f"only http and https addresses are opened, got: {url[:80]}")
     keyed = any(h.lower() == "authorization" for h in headers or {})
     open_url = urllib.request.build_opener(SameHostRedirects).open if keyed else urllib.request.urlopen
     for attempt in range(tries):
@@ -154,7 +160,10 @@ def http_get(url, timeout=60, tries=3, accept="*/*", headers=None):
             req = urllib.request.Request(
                 url, headers={"User-Agent": USER_AGENT, "Accept": accept, **(headers or {})})
             with open_url(req, timeout=timeout) as resp:
-                return resp.read()
+                data = resp.read(MAX_DOWNLOAD_BYTES + 1)
+            if len(data) > MAX_DOWNLOAD_BYTES:
+                raise ValueError(f"the download is over the size limit of {MAX_DOWNLOAD_BYTES:,} bytes: {url[:80]}")
+            return data
         except urllib.error.HTTPError as e:
             if e.code not in (429, 500, 502, 503, 504) or attempt == tries - 1:
                 raise
@@ -532,13 +541,14 @@ def curl_get(url, timeout=120):
         return b"", "certificate"
     try:
         done = subprocess.run([curl, "-q", "-sSL", "--fail", "--retry", "1", "--max-time", str(timeout),
+                               "--max-filesize", str(MAX_DOWNLOAD_BYTES),
                                "-A", USER_AGENT, url], capture_output=True, timeout=2 * timeout + 10)
     except subprocess.TimeoutExpired:
         return b"", "timeout"
     except (subprocess.SubprocessError, OSError):
         return b"", ""
     if done.returncode == 0:
-        return done.stdout, ""
+        return (done.stdout, "") if len(done.stdout) <= MAX_DOWNLOAD_BYTES else (b"", "")
     if done.returncode == 28:
         return b"", "timeout"
     return b"", "certificate" if done.returncode in CURL_CERTIFICATE_EXITS else ""

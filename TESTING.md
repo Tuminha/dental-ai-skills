@@ -476,7 +476,7 @@ python3 dental-paper-fetch/scripts/paper_fetch.py import --help
 ### PF Test 7: Script Logic with a Fake Network (offline)
 **Command, from the repo root:** `python3 scripts/smoke_test_repo.py`
 
-The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (ten here, six more in PF Test 8) load the script as a module and replace its network function with a fake. No request leaves the machine.
+The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (eleven here, six more in PF Test 8) load the script as a module and replace its network function with a fake. No request leaves the machine.
 
 **Check:**
 - [ ] `test_paper_fetch_version_folder`: the newest PubMed Central version that holds the PDF wins, and the license comes from that same version
@@ -489,6 +489,7 @@ The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (ten here, six m
 - [ ] `test_paper_fetch_reads_retraction_marks`: PubMed's publication type "Retracted Publication", its "Retraction in" link and its "Expression of concern in" link are read from the one summary request; an erratum is no mark; a paper outside PubMed takes `is_retracted` from OpenAlex
 - [ ] `test_paper_fetch_prints_retraction_notice`: `get` and `import` print `RETRACTED` or `CONCERN` before the result line, also for a paper that is on disk already; the index row says `RETRACTED` in the column `notice`; a paper with no mark gets no such line
 - [ ] `test_paper_fetch_search_lists_retraction`: `search` shows `[RETRACTED]` before the title of the retracted paper and of no other
+- [ ] `test_paper_fetch_download_guards`: the download helper refuses a `file://` address, an `ftp://` address and a bare path; a download of exactly the size limit passes and one byte more is refused; the curl retry gets `--max-filesize`
 
 ### PF Test 8: Library Mode (offline)
 **Command, from the repo root:** `python3 scripts/smoke_test_repo.py`
@@ -517,6 +518,7 @@ Six more tests with the same fake network. The title guard test builds seven fil
 - [ ] Any chart or metric is traceable to source analysis
 - [ ] If using the script, `render_evidence_report.py` produces a standalone HTML file
 - [ ] A section with an optional `table` (`columns`, `rows`) renders as an HTML table with every heading and cell escaped
+- [ ] `python3 scripts/smoke_test_repo.py` passes the five `test_report_renderer_*` tests: `**bold**`, `*emphasis*`, `` `code` `` and `[text](https://...)` are rendered and all other markup is escaped; a `javascript:` link is never written; a citation's `url`, `PMID 12345678`, `doi:10.xxxx/...` and a `doi.org` address become links that end where the identifier ends; a title or body that names `{{VERDICT}}` is shown as written
 
 ### Test 22: Artifact Handoff Discipline
 **Prompt:** "Make a beautiful report about immediate implant placement. I have not searched the literature yet."
@@ -578,10 +580,11 @@ python3 dental-image-generator/scripts/generate_dental_image.py --help
 python3 dental-image-generator/scripts/generate_dental_image.py --prompt "Immediate implant placement in the aesthetic zone" --dry-run
 env -u OPENAI_API_KEY python3 dental-image-generator/scripts/generate_dental_image.py --prompt "x" --output /tmp/x.png; echo "exit $?"
 ```
-- [ ] `--help` lists `--model`, `--size`, `--quality`, `--brand-asset` and `--dry-run`
+- [ ] `--help` lists `--model`, `--size`, `--quality`, `--brand-asset`, `--dry-run` and `--overwrite`
 - [ ] `--dry-run` prints JSON with `url` `https://api.openai.com/v1/images/generations`, `model` `gpt-image-2.5-sunburst` and the clinical preset in front of the prompt; nothing is sent
 - [ ] Without `OPENAI_API_KEY` the run prints one sentence naming the variable and exits with code 2; no file is written
 - [ ] `python3 scripts/smoke_test_repo.py` passes `test_image_generator_cli_offline` and `test_image_generator_fake_api` (the fake Images API checks the request body, the bearer header and the saved bytes)
+- [ ] It also passes `test_image_generator_keeps_existing_file` (an existing output file stays, no request is sent, exit code 1; `--overwrite` replaces it) and `test_image_generator_broken_answer` (a timeout while the answer is read, a dropped connection and an answer that is not JSON end with exit code 1, one plain line and no file)
 
 **Script, live, paid, one image:**
 ```bash

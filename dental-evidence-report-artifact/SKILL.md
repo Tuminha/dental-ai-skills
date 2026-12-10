@@ -49,9 +49,22 @@ Minimum JSON shape:
   "flags": [{"severity": "moderate", "title": "High dispersion", "body": "SD limits individual predictability."}],
   "sections": [{"heading": "Clinical Interpretation", "body": "Markdown-lite text.",
                 "table": {"columns": ["Author", "Status"], "rows": [["A. Author", "declared in paper"]]}}],
-  "citations": [{"label": "Iasella 2003", "detail": "User-provided PDF"}]
+  "citations": [{"label": "Iasella 2003", "detail": "J Periodontol 74(7):990-999. PMID 12931761.",
+                 "url": "https://pubmed.ncbi.nlm.nih.gov/12931761/"}]
 }
 ```
+
+"Markdown-lite" means four marks, in the `verdict`, in a flag `body` and in a section `body`:
+`**bold**`, `*emphasis*`, `` `code` `` and `[text](https://...)`. Line breaks are kept. Lists
+and headings are shown as typed. All other text is escaped, so HTML written in the payload
+is shown, not interpreted, and a link opens only an `http` or `https` address.
+
+A citation may carry an optional `url`; the renderer then links the `label` to it. In the
+`detail`, the forms `PMID 12345678`, `doi:10.xxxx/...` and a `doi.org` address become links
+to PubMed and doi.org. The renderer builds a link from the identifier as given: it does not
+check that the record exists or that it is the cited paper. Run
+`citation_validator.py --check-network` from `dental-evidence-retriever` for that. Never add
+a `url` or an identifier that the source analysis did not contain.
 
 A section may carry an optional `table` with `columns` (a list of headings) and `rows`
 (a list of lists, one per row). The renderer writes it as an HTML table under the

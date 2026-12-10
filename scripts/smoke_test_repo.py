@@ -276,6 +276,7 @@ def load_paper_fetch(papers: pathlib.Path, answers: list[tuple[str, object]] | N
         sys.dont_write_bytecode = keep
     module.ROOT = papers
     module.CONTACT = ""
+    module.real_http_get = module.http_get  # the script's own helper, for the tests of its guards
     module.http_get = FakeNetwork(answers or [])
     module.time = types.SimpleNamespace(sleep=lambda seconds: None, time=lambda: 0.0)
     return module
@@ -1987,6 +1988,211 @@ def test_paper_fetch_search_lists_retraction() -> None:
             fail(f"the search list must mark the retracted paper and no other, got:\n{text}")
 
 
+RENDERER = "dental-evidence-report-artifact/scripts/render_evidence_report.py"
+LINK = 'rel="noopener noreferrer"'
+
+
+def rendered_report(**fields: object) -> str:
+    """Render a report payload with the bundled template and return the HTML."""
+    keep = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec = importlib.util.spec_from_file_location("renderer_under_test", ROOT / RENDERER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    payload = {"title": "Report", "verdict": "v", "metrics": [], "flags": [], "sections": [], "citations": []}
+    return module.render({**payload, **fields}, module.DEFAULT_TEMPLATE)
+
+
+def test_report_renderer_markdown_lite() -> None:
+    """Bold, emphasis, code and http links are rendered; everything else stays escaped text."""
+    html = rendered_report(
+        verdict="A **clear** verdict with <b>markup</b>.",
+        flags=[{"severity": "minor", "title": "t", "body": "Uses *emphasis* and `code with *stars*`."}],
+        sections=[{"heading": "H", "body": "See [the paper](https://pubmed.ncbi.nlm.nih.gov/12931761/) and "
+                                           "[a trap](javascript:alert(1)). The product 2 * 3 * 4 stays."}])
+    wanted = ["A <strong>clear</strong> verdict", "&lt;b&gt;markup&lt;/b&gt;", "Uses <em>emphasis</em> and",
+              "<code>code with *stars*</code>",
+              f'<a href="https://pubmed.ncbi.nlm.nih.gov/12931761/" {LINK}>the paper</a>',
+              "The product 2 * 3 * 4 stays."]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the rendered report lacks {missing}")
+    if "<b>markup</b>" in html or 'href="javascript' in html:
+        fail("raw markup or a javascript link reached the report")
+
+
+def test_report_renderer_source_links() -> None:
+    html = rendered_report(citations=[
+        {"label": "Iasella 2003", "detail": "J Periodontol 74(7):990-999. PMID 12931761.",
+         "url": "https://pubmed.ncbi.nlm.nih.gov/12931761/"},
+        {"label": "Workshop report", "detail": "doi:10.1111/jcpe.12957, PMID: 29926491"},
+        {"label": "Trap", "detail": "no identifiers", "url": "javascript:alert(1)"},
+    ])
+    wanted = [f'<a href="https://pubmed.ncbi.nlm.nih.gov/12931761/" {LINK}>Iasella 2003</a>',
+              f'<a href="https://pubmed.ncbi.nlm.nih.gov/12931761/" {LINK}>PMID 12931761</a>.',
+              f'<a href="https://doi.org/10.1111/jcpe.12957" {LINK}>doi:10.1111/jcpe.12957</a>,',
+              f'<a href="https://pubmed.ncbi.nlm.nih.gov/29926491/" {LINK}>PMID: 29926491</a>',
+              "<td>Trap</td>"]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the sources table lacks {missing}")
+    if 'href="javascript' in html:
+        fail("a javascript link reached the sources table")
+
+
+def test_report_renderer_markup_inside_links() -> None:
+    """No later step changes a link address or a code span, and bold may wrap a link."""
+    html = rendered_report(sections=[{"heading": "h", "body":
+                                      "[a](https://x.org/*a*) and *b*. **See [the record](https://x.org/r) now**. "
+                                      "[`code`](https://x.org/c). \x000\x00 **open only"}])
+    wanted = [f'<a href="https://x.org/*a*" {LINK}>a</a> and <em>b</em>.',
+              f'<strong>See <a href="https://x.org/r" {LINK}>the record</a> now</strong>.',
+              f'<a href="https://x.org/c" {LINK}><code>code</code></a>.',
+              " 0 **open only"]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the rendered report lacks {missing}")
+
+
+def test_report_renderer_identifier_edges() -> None:
+    """A link in the sources table ends where the identifier ends, and odd input stays plain text."""
+    html = rendered_report(citations=[
+        {"label": "A", "detail": 'In brackets (doi:10.1111/jcpe.12957). Quoted "DOI: 10.1111/clr.13126".'},
+        {"label": "B", "detail": "Old form doi:10.1002/(SICI)1097-4636(199822)43:2<113::AID-JBM5>3.0.CO;2-R, "
+                                 "and https://doi.org/10.1111/jcpe.12957 as an address."},
+        {"label": "C", "detail": "PMID 0, PMID: abc, doi:10.1111/. and <PMID 29926491> and **no bold here**."},
+    ])
+    wanted = [
+        f'(<a href="https://doi.org/10.1111/jcpe.12957" {LINK}>doi:10.1111/jcpe.12957</a>). Quoted &quot;'
+        f'<a href="https://doi.org/10.1111/clr.13126" {LINK}>DOI: 10.1111/clr.13126</a>&quot;.',
+        f'<a href="https://doi.org/10.1002/(SICI)1097-4636(199822)43:2%3C113::AID-JBM5%3E3.0.CO;2-R" {LINK}>'
+        "doi:10.1002/(SICI)1097-4636(199822)43:2&lt;113::AID-JBM5&gt;3.0.CO;2-R</a>, and",
+        f'and <a href="https://doi.org/10.1111/jcpe.12957" {LINK}>https://doi.org/10.1111/jcpe.12957</a> as an address.',
+        f'PMID 0, PMID: abc, doi:10.1111/. and &lt;<a href="https://pubmed.ncbi.nlm.nih.gov/29926491/" {LINK}>'
+        "PMID 29926491</a>&gt; and **no bold here**.",
+    ]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the sources table lacks {missing}")
+
+
+def test_report_renderer_keeps_template_words_in_text() -> None:
+    html = rendered_report(title="About {{VERDICT}} and {{CITATIONS}}", verdict="The verdict text",
+                           sections=[{"heading": "h", "body": "A body that names {{TITLE}} and {{METRICS}}."}])
+    if html.count("The verdict text") != 1:
+        fail(f"the verdict must appear once; a title that names {{{{VERDICT}}}} got it pasted in "
+             f"({html.count('The verdict text')} times)")
+    if "A body that names {{TITLE}} and {{METRICS}}." not in html or "About {{VERDICT}} and {{CITATIONS}}" not in html:
+        fail("text that names a template word must be shown as written")
+
+
+def test_image_generator_keeps_existing_file() -> None:
+    """An existing output file is not replaced, and no paid request is made, unless --overwrite is given."""
+    pixels = b"\x89PNG\r\n\x1a\nnew-image-bytes"
+    fake = FakeImagesApi(pixels)
+    module = load_image_generator(fake)
+    kept = os.environ.get("OPENAI_API_KEY")
+    os.environ["OPENAI_API_KEY"] = "test-key-not-real"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            output = pathlib.Path(tmp) / "implant.png"
+            output.write_bytes(b"my own picture")
+            code, text = printed(module.main, ["--prompt", "x", "--output", str(output)])
+            if code != 1 or output.read_bytes() != b"my own picture" or fake.requests:
+                fail(f"an existing file must stay as it is and no request may be sent: code {code}, "
+                     f"{len(fake.requests)} requests")
+            if "--overwrite" not in text or output.name not in text:
+                fail(f"the message must name the file and --overwrite, got {text!r}")
+            code, _ = printed(module.main, ["--prompt", "x", "--output", str(output), "--overwrite"])
+            if code != 0 or output.read_bytes() != pixels or len(fake.requests) != 1:
+                fail("--overwrite must replace the file with the new image")
+    finally:
+        if kept is None:
+            os.environ.pop("OPENAI_API_KEY", None)
+        else:
+            os.environ["OPENAI_API_KEY"] = kept
+
+
+def test_image_generator_broken_answer() -> None:
+    """A timeout while the answer is read, a dropped connection and an answer that is not JSON
+    end with exit code 1 and one plain line, not a traceback."""
+
+    class Stalls(io.BytesIO):
+        def __init__(self, error: Exception) -> None:
+            super().__init__()
+            self.error = error
+
+        def read(self, *args: object) -> bytes:
+            raise self.error
+
+    module = load_image_generator(FakeImagesApi(b""))
+    kept = os.environ.get("OPENAI_API_KEY")
+    os.environ["OPENAI_API_KEY"] = "test-key-not-real"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            output = pathlib.Path(tmp) / "implant.png"
+            cases = {
+                "a timeout while reading": lambda request, timeout=0: Stalls(TimeoutError("The read operation timed out")),
+                "a dropped connection": lambda request, timeout=0: Stalls(ConnectionResetError(54, "Connection reset by peer")),
+                "an answer that is not JSON": lambda request, timeout=0: io.BytesIO(b"<html>Bad gateway</html>"),
+            }
+            for name, answer in cases.items():
+                module.urlopen = answer
+                code, text = printed(module.main, ["--prompt", "x", "--output", str(output)])
+                if code != 1 or output.exists() or "OpenAI Images API" not in text or "Traceback" in text:
+                    fail(f"{name} must end with exit code 1, one plain line and no file, got code {code}: {text!r}")
+    finally:
+        if kept is None:
+            os.environ.pop("OPENAI_API_KEY", None)
+        else:
+            os.environ["OPENAI_API_KEY"] = kept
+
+
+def test_paper_fetch_download_guards() -> None:
+    """The download helper opens web addresses only, and stops at the size limit."""
+    with tempfile.TemporaryDirectory() as tmp:
+        pf = load_paper_fetch(pathlib.Path(tmp) / "papers")
+        local = pathlib.Path(tmp) / "local.pdf"
+        local.write_bytes(b"%PDF-1.4 a file on this computer\n")
+        for address in (local.as_uri(), "ftp://example.org/paper.pdf", "/etc/hosts"):
+            try:
+                pf.real_http_get(address, tries=1)
+            except ValueError as error:
+                if "http" not in str(error):
+                    fail(f"the refusal of {address} should say that only http and https are opened, got {error}")
+            else:
+                fail(f"the download helper opened {address}: it must open http and https addresses only")
+
+        keep = urllib.request.urlopen
+        urllib.request.urlopen = lambda request, timeout=0: io.BytesIO(b"%PDF-1.4 " + b"x" * 91)  # 100 bytes
+        try:
+            pf.MAX_DOWNLOAD_BYTES = 100
+            if len(pf.real_http_get("https://journal.example/small.pdf", tries=1)) != 100:
+                fail("a download of exactly the limit must pass")
+            pf.MAX_DOWNLOAD_BYTES = 99
+            try:
+                pf.real_http_get("https://journal.example/big.pdf", tries=1)
+            except ValueError as error:
+                if "limit" not in str(error):
+                    fail(f"the refusal of a download over the limit should name the limit, got {error}")
+            else:
+                fail("a download over the size limit must be refused")
+        finally:
+            urllib.request.urlopen = keep
+
+        # the curl retry carries the same limit
+        pf.MAX_DOWNLOAD_BYTES = 99
+        pf.shutil = tools_found("curl")
+        pf.subprocess = FakeProcesses(0, b"%PDF-1.4 " + b"x" * 91)
+        data, reason = pf.curl_get("https://journal.example/big.pdf")
+        command = pf.subprocess.commands[0]
+        if data or "--max-filesize" not in command or command[command.index("--max-filesize") + 1] != "99":
+            fail(f"curl must get --max-filesize and an answer over the limit must be dropped, got {command!r}")
+
+
 TESTS = [
     test_required_skills_present,
     test_skill_frontmatter_validator,
@@ -1994,6 +2200,11 @@ TESTS = [
     test_openai_metadata,
     test_statistical_forensics_references_exist,
     test_examples_and_artifact_renderer,
+    test_report_renderer_markdown_lite,
+    test_report_renderer_source_links,
+    test_report_renderer_markup_inside_links,
+    test_report_renderer_identifier_edges,
+    test_report_renderer_keeps_template_words_in_text,
     test_helper_scripts,
     test_stats_calculator_t_critical_matches_tables,
     test_stats_calculator_small_study_interval,
@@ -2021,6 +2232,8 @@ TESTS = [
     test_citation_validator_pmc_without_pubmed_link,
     test_image_generator_cli_offline,
     test_image_generator_fake_api,
+    test_image_generator_keeps_existing_file,
+    test_image_generator_broken_answer,
     test_paper_fetch_offline,
     test_paper_fetch_version_folder,
     test_paper_fetch_webp_figures,
@@ -2038,6 +2251,7 @@ TESTS = [
     test_paper_fetch_reads_retraction_marks,
     test_paper_fetch_prints_retraction_notice,
     test_paper_fetch_search_lists_retraction,
+    test_paper_fetch_download_guards,
     test_fixtures,
     test_iasella_golden_concepts,
     test_iasella_example_interval,

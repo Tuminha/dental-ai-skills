@@ -155,7 +155,7 @@ export OPENAI_API_KEY="your-key-from-platform.openai.com/api-keys"
 python3 scripts/generate_dental_image.py --prompt "Your description" --style clinical --output image.png
 ```
 
-The script uses only the Python standard library (Python 3.10 or newer), so there is nothing to install. The API is paid: OpenAI bills each image by output tokens. `--dry-run` prints the request without calling the API, and `--help` works without a key.
+The script uses only the Python standard library (Python 3.10 or newer), so there is nothing to install. The API is paid: OpenAI bills each image by output tokens. `--dry-run` prints the request without calling the API, and `--help` works without a key. An output file that exists is not replaced unless you add `--overwrite`; the run stops before any request is sent.
 
 ---
 
@@ -230,7 +230,7 @@ Turns completed analysis into polished HTML/PDF-ready reports:
 
 - **Separation of analysis and presentation** — formats completed outputs from `research-critic`, `clinical-evidence-reviewer`, `dental-evidence-retriever`, or `dental-statistical-forensics`; it does not invent evidence.
 - **Standalone HTML template**: restrained clinical styling, metric cards, severity flags, sections, optional per-section tables (used for the author relationship register), and source tables.
-- **Renderer script** — `scripts/render_evidence_report.py` converts compact JSON into an HTML report.
+- **Renderer script** — `scripts/render_evidence_report.py` converts compact JSON into an HTML report. Text fields take four marks (`**bold**`, `*emphasis*`, `` `code` ``, `[text](https://...)`); everything else is escaped. In the sources table, a citation's optional `url`, `PMID 12345678`, `doi:10.xxxx/...` and `doi.org` addresses become links. A link is built from the identifier as given and is not proof that the record exists.
 - **Example artifact** — see [`examples/iasella-statistical-forensics-report.html`](examples/iasella-statistical-forensics-report.html) and the source JSON in [`examples/iasella-statistical-forensics-report-data.json`](examples/iasella-statistical-forensics-report-data.json).
 
 ### Dental Content Creator

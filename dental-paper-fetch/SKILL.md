@@ -273,6 +273,8 @@ before anything is published.
 - Certificate checking stays on. When a server fails Python's certificate check, the same
   link is tried once with the system curl, also with checking on. The tool never switches
   the check off and never passes `-k` or `--insecure` to curl.
+- The tool opens `http` and `https` addresses only. A link of any other kind in a repository
+  record, for example `file://`, is refused. A download over 200 MB is refused too.
 - Never use Sci-Hub, LibGen, mirrors or proxies. Never add them to the script.
 - No way around a paywall, CAPTCHA, login wall or bot check. The tool prints the link and
   stops.
@@ -367,6 +369,10 @@ Re-review this skill when any of the following changes materially:
 - The library layout: the file name pattern, the index columns, the mount guard.
 
 **Dated changes:**
+- 2026-12-10 (download guards): The download helper refuses any address that is not `http`
+  or `https`, and any download over 200 MB (`MAX_DOWNLOAD_BYTES`), also on the curl retry
+  (`--max-filesize`). Before, a `file://` link in a repository record would have been read
+  from this computer.
 - 2026-12-10 (retractions): `get`, `search` and `import` read PubMed's retraction mark and
   its expression-of-concern link from the summary record they already request, with no
   extra request. They print `RETRACTED` or `CONCERN` before the result line and write the

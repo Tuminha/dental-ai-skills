@@ -8,7 +8,9 @@ import datetime as dt
 import html
 import json
 import pathlib
+import re
 import sys
+import urllib.parse
 from typing import Any
 
 
@@ -21,9 +23,74 @@ def esc(value: Any) -> str:
     return html.escape("" if value is None else str(value), quote=True)
 
 
+CODE_SPAN = re.compile(r"`([^`\n]+)`")
+BOLD = re.compile(r"\*\*(?!\s)(.+?)(?<!\s)\*\*")
+EMPHASIS = re.compile(r"(?<![*\w])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![*\w])")
+MARKDOWN_LINK = re.compile(r"\[([^\]\n]+)\]\((https?://[^\s)\x00]+)\)")
+HELD = re.compile("\x00(\\d+)\x00")
+WEB_ADDRESS = re.compile(r"https?://\S+")
+IDENTIFIER = re.compile(
+    r"\bPMID:?\s*([1-9]\d{0,8})\b|\b(?:doi:?\s*|https?://(?:dx\.)?doi\.org/)(10\.\d{4,9}/\S+)", re.IGNORECASE)
+DOI = re.compile(r"10\.\d{4,9}/\S+")
+CLOSERS = {")": "(", "]": "[", ">": "<", "}": "{"}
+TEMPLATE_WORD = re.compile(r"\{\{[A-Z]+\}\}")
+
+
+def link(url: str, text: str) -> str:
+    """A link. Both parts must be escaped already."""
+    return f'<a href="{url}" rel="noopener noreferrer">{text}</a>'
+
+
 def block_text(value: Any) -> str:
+    """Markdown-lite: **bold**, *emphasis*, `code` and [text](http or https link). The text is
+    escaped first, so markup written in the payload is shown, never interpreted. A finished
+    code span or link is set aside under a marker, so no later step can change it."""
+    held: list[str] = []
+
+    def hold(piece: str) -> str:
+        held.append(piece)
+        return f"\x00{len(held) - 1}\x00"
+
+    def emphasis(text: str) -> str:
+        return EMPHASIS.sub(r"<em>\1</em>", BOLD.sub(r"<strong>\1</strong>", text))
+
+    text = esc(value).replace("\x00", "")
+    text = CODE_SPAN.sub(lambda match: hold(f"<code>{match.group(1)}</code>"), text)
+    text = MARKDOWN_LINK.sub(lambda match: hold(link(match.group(2), emphasis(match.group(1)))), text)
+    text = emphasis(text)
+    for _ in range(len(held)):  # a link text may hold a code span, so one pass per piece at most
+        text = HELD.sub(lambda match: held[int(match.group(1))], text)
+    return text
+
+
+def trim_doi(doi: str) -> str:
+    """Cut what belongs to the sentence and not to the DOI: closing punctuation, a quote, and
+    a closing bracket that the DOI itself never opened."""
+    while doi and (doi[-1] in ".,;:\"'" or (doi[-1] in CLOSERS and doi.count(doi[-1]) > doi.count(CLOSERS[doi[-1]]))):
+        doi = doi[:-1]
+    return doi
+
+
+def linked_text(value: Any) -> str:
+    """Escaped text in which "PMID 12345678", "doi:10.xxxx/..." and doi.org addresses are links
+    to PubMed and doi.org. Nothing else is interpreted."""
     text = "" if value is None else str(value)
-    return esc(text)
+    chunks, position = [], 0
+    for match in IDENTIFIER.finditer(text):
+        shown = match.group(0)
+        if match.group(1):
+            url = f"https://pubmed.ncbi.nlm.nih.gov/{match.group(1)}/"
+        else:
+            doi = trim_doi(match.group(2))
+            if not DOI.fullmatch(doi):
+                continue
+            shown = shown[:len(shown) - (len(match.group(2)) - len(doi))]
+            if shown.lower().startswith("http"):  # an address may be percent-encoded already
+                doi = urllib.parse.unquote(doi)
+            url = "https://doi.org/" + urllib.parse.quote(doi, safe="/:;()-._~!$&'*+,=@")
+        chunks.append(esc(text[position:match.start()]) + link(esc(url), esc(shown)))
+        position = match.start() + len(shown)
+    return "".join(chunks) + esc(text[position:])
 
 
 def render_metrics(metrics: list[dict[str, Any]]) -> str:
@@ -92,7 +159,11 @@ def render_citations(citations: list[dict[str, Any]]) -> str:
         return "<p>No source list supplied.</p>"
     rows = []
     for citation in citations:
-        rows.append(f"<tr><td>{esc(citation.get('label'))}</td><td>{esc(citation.get('detail'))}</td></tr>")
+        label = esc(citation.get("label"))
+        url = str(citation.get("url") or "")
+        if WEB_ADDRESS.fullmatch(url):  # http and https only
+            label = link(esc(url), label)
+        rows.append(f"<tr><td>{label}</td><td>{linked_text(citation.get('detail'))}</td></tr>")
     return "<table><thead><tr><th>Source</th><th>Detail</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
 
 
@@ -127,9 +198,9 @@ def render(data: dict[str, Any], template_path: pathlib.Path) -> str:
         "{{SECTIONS}}": render_sections(data.get("sections", [])),
         "{{CITATIONS}}": render_citations(data.get("citations", [])),
     }
-    for token, value in replacements.items():
-        template = template.replace(token, value)
-    return template
+    # One pass over the template: text that was put in is never searched again, so a title
+    # or a body that names {{VERDICT}} is shown as written.
+    return TEMPLATE_WORD.sub(lambda match: replacements.get(match.group(0), match.group(0)), template)
 
 
 def build_parser() -> argparse.ArgumentParser:

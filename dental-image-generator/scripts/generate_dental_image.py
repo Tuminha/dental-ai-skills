@@ -11,6 +11,9 @@ Usage:
     python3 generate_dental_image.py --prompt "Periodontal comparison" --style clinical --quality low --output perio.png
     python3 generate_dental_image.py --prompt "Post-op instructions" --brand-asset clinic-logo.png --output branded.png
     python3 generate_dental_image.py --prompt "Sinus lift, 4 panels" --dry-run
+    python3 generate_dental_image.py --prompt "Dental implant cross-section" --output implant.png --overwrite
+
+An output file that exists is never replaced without --overwrite, and no request is sent.
 
 API reference (read 2026-09-30): https://developers.openai.com/api/docs/guides/image-generation
 and the OpenAPI spec at https://github.com/openai/openai-openapi (CreateImageRequest,
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import sys
@@ -214,6 +218,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--dry-run", action="store_true",
                         help="Print the request that would be sent and exit without calling the API")
+    parser.add_argument("--overwrite", action="store_true",
+                        help="Replace the output file if it exists; without this an existing file stops the run")
     return parser.parse_args(argv)
 
 
@@ -236,6 +242,11 @@ def main(argv: list[str] | None = None) -> int:
         print("Set OPENAI_API_KEY to a paid OpenAI API key (https://platform.openai.com/api-keys) and run again.")
         return 2
 
+    if Path(args.output).exists() and not args.overwrite:
+        print(f"{args.output} exists already. Choose another --output, or add --overwrite to replace it. "
+              "No request was sent.")
+        return 1
+
     print(f"Generating a {args.style} image with {args.model} ({args.size}, quality {args.quality})...")
     try:
         payload = post_json(url, body, api_key)
@@ -244,6 +255,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except URLError as error:
         print(f"Could not reach the OpenAI Images API: {error.reason}")
+        return 1
+    except (OSError, http.client.HTTPException) as error:  # a timeout or a drop while the answer is read
+        print(f"The connection to the OpenAI Images API broke or timed out before the answer was complete "
+              f"({error}). No image was saved.")
+        return 1
+    except ValueError:
+        print("The OpenAI Images API sent an answer that is not valid JSON. No image was saved.")
         return 1
 
     try:
