@@ -97,6 +97,8 @@ The pilot ends with seven extra judge calls. Each has a known right answer.
 
 The full run starts only when all seven checks pass. A check with no result does not count as passed. That happens when the judge's answer cannot be used, or when the list for the damaged-list check has fewer than 2 numbers to change. In both cases the judge prompt or the check is corrected, the change is listed under "Changes", and a new pilot round runs.
 
+The program enforces this. Until every judge check of a pilot round has passed, it makes reviews, plain lists and judgments only for run 1 of the two pilot papers. The checks count only when they were made with the same judge request as the full run uses: the same prompt, settings and answer format.
+
 ## When something goes wrong
 
 - An answer that is on file is never asked for again. The program has no way to redo a review or a judgment.
@@ -107,7 +109,7 @@ The full run starts only when all seven checks pass. A check with no result does
 - An answer that was cut off at the length limit, and a refusal, are kept and reported. That pair is not scored. It does not count as a bad review.
 - If the judge does not grade every key point exactly once, the pair is not scored.
 - If an answer comes from a model other than the one that was asked, the program stops and the answer is not kept.
-- A run keeps the inputs of its first start: the paper files, the prompts, the settings and the skill text. A later start with a different one is refused. So answers made from different inputs are never mixed in one run.
+- A run keeps the inputs of its first start: the paper files, the prompts, the settings, the answer formats and the skill text. A later start with a different one is refused. So answers made from different inputs are never mixed in one run.
 - A paper with fewer than 2 scored pairs is left out of the main result and named. Its scored pair still counts in the figures that are reported without a test.
 - If more than 3 of the 30 pairs are not scored, the report says that the test did not run as planned.
 
@@ -153,7 +155,7 @@ python3 evals/with-without/test_run_eval.py
 python3 evals/with-without/run_eval.py selftest
 ```
 
-A paid run needs macOS or Linux, the package in `requirements.txt`, an API key in the environment variable `ANTHROPIC_API_KEY`, a work folder outside this repository, and a small JSON file that maps each paper id to its PDF file on your computer. The program never prints the key. Only one run can use a work folder at a time.
+A paid run needs macOS or Linux, the package in `requirements.txt`, the `pdftotext` program (part of Poppler), an API key in the environment variable `ANTHROPIC_API_KEY`, a work folder outside this repository, and a small JSON file that maps each paper id to its PDF file on your computer. The program never prints the key. Only one run can use a work folder at a time.
 
 ```bash
 python3 evals/with-without/run_eval.py run --stages keypoints --papers pilot --run-name pilot \
@@ -176,7 +178,7 @@ python3 evals/with-without/run_eval.py check-report --work-dir <work folder> --p
 python3 evals/with-without/run_eval.py report --work-dir <work folder> --papers pilot --runs 1 --run-name pilot
 ```
 
-The full run uses `--papers all` and the default 3 runs.
+The full run uses `--papers all` and the default 3 runs. The program refuses to start it before every judge check of the pilot round has passed. If a later pilot round is the one that passed, name it with `--pilot-run-name`.
 
 ## Files
 

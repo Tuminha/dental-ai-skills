@@ -129,6 +129,10 @@ class TooManyFailures(RuntimeError):
     """Several calls were given up. The run stops instead of trying the rest."""
 
 
+class RunStopping(RuntimeError):
+    """The run is stopping for another reason, so this call was not started or not tried again."""
+
+
 def now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -631,7 +635,8 @@ def count_input_tokens(client, request: dict, sleep: Callable = time.sleep) -> i
 
 
 def call_model(client, ledger: Ledger, out_path, meta: dict, request: dict, *, errors_path,
-               sleep: Callable = time.sleep, ceiling_s: float = CALL_CEILING_S) -> dict:
+               sleep: Callable = time.sleep, ceiling_s: float = CALL_CEILING_S,
+               should_stop: Callable = lambda: False) -> dict:
     """Make one call unless its answer is already on file. Every cent goes through the ledger.
 
     Before the call the worst possible cost is reserved against the cap. A try that the API
@@ -647,6 +652,8 @@ def call_model(client, ledger: Ledger, out_path, meta: dict, request: dict, *, e
     worst = worst_case_usd(model, padded_input(count_input_tokens(client, request, sleep)), request["max_tokens"])
     attempts = free_tries = charged_tries = 0
     while True:
+        if should_stop():  # asked before every try: the run may have had to stop during a wait
+            raise RunStopping(f"not tried{' again' if attempts else ''}, the run is stopping")
         token = ledger.reserve(worst, meta)
         attempts += 1
         kind, result, seconds, request_id = _attempt(client, request, ceiling_s)
@@ -746,6 +753,7 @@ class Ctx:
     pdf_text: Callable = default_pdf_text
     verbose: bool = False
     notes: list = dataclasses.field(default_factory=list)
+    stop: threading.Event = dataclasses.field(default_factory=threading.Event)  # set once the stage must stop
 
     def note(self, text: str) -> None:
         self.notes.append(text)
@@ -762,7 +770,7 @@ class Ctx:
             return read_json(path)
         record = call_model(self.client, self.ledger, path, {"stage": stage, **meta}, build_request(),
                             errors_path=pathlib.Path(self.work_dir) / "errors.jsonl",
-                            sleep=self.sleep, ceiling_s=self.ceiling_s)
+                            sleep=self.sleep, ceiling_s=self.ceiling_s, should_stop=self.stop.is_set)
         if self.verbose:
             usage = record["usage"]
             print(f"  {stage} {name}: {record['status']}, in {usage['input_tokens']:,} out "
@@ -775,12 +783,13 @@ def run_jobs(jobs: list, ctx: Ctx) -> list:
     """Run the jobs a few at a time. A call that was given up is listed; any other error stops the run.
 
     A call that is already running cannot be taken back. But once the run has to stop, because of
-    the cap, a wrong model, a mistake in the program or too many calls given up, no new call starts.
+    the cap, a wrong model, a mistake in the program or too many calls given up, no new call starts
+    and no call that is waiting is tried again.
     """
     failed: list[str] = []
     if not jobs:
         return failed
-    stop = threading.Event()
+    ctx.stop = stop = threading.Event()
     lock = threading.Lock()
     given_up = [0]
 
@@ -789,6 +798,8 @@ def run_jobs(jobs: list, ctx: Ctx) -> list:
             return None
         try:
             return job()
+        except RunStopping:  # the reason for the stop comes from the call that caused it
+            return None
         except CallFailed:
             with lock:
                 given_up[0] += 1
@@ -820,6 +831,9 @@ def run_jobs(jobs: list, ctx: Ctx) -> list:
 
 def stage_keypoints(ctx: Ctx, papers) -> list:
     """Draft the key points of each paper. The model sees the paper and nothing else."""
+    # Read first: a paper whose text cannot be read (no pdftotext, a broken file) must stop the start for free.
+    texts = {paper: ctx.pdf_text(ctx.pdfs[paper]) for paper in papers}
+
     def job(paper: str) -> None:
         record = ctx.call_once("keypoints", paper, {"paper": paper},
                                lambda: keypoints_request(pdf_b64(ctx.pdfs[paper]), ctx.prompts["keypoints"]))
@@ -828,7 +842,7 @@ def stage_keypoints(ctx: Ctx, papers) -> list:
             return
         points = json.loads(record["text"])["points"]
         write_json(pathlib.Path(ctx.work_dir) / "keypoints" / f"{paper}.draft.json",
-                   {"paper": paper, "points": mark_draft(points, ctx.pdf_text(ctx.pdfs[paper]))})
+                   {"paper": paper, "points": mark_draft(points, texts[paper])})
     return run_jobs([(f"keypoints {paper}", lambda paper=paper: job(paper)) for paper in papers], ctx)
 
 
@@ -1118,18 +1132,56 @@ def pin_inputs(path, inputs: dict, advice: str) -> None:
         write_json(path, {**on_file, **inputs})
 
 
+def format_sha256(schema: dict) -> str:
+    """The answer format of a request (its JSON schema), in a form that shows whether it changed."""
+    return sha256_text(json.dumps(schema, sort_keys=True))
+
+
+def judge_inputs(ctx: Ctx) -> dict:
+    """What makes the judge request, apart from the paper and the lists: its words, its settings, its answer format."""
+    return {"prompt judge": sha256_text(ctx.prompts["judge"]), "settings judge": SETTINGS["judge"],
+            "format judge": format_sha256(JUDGE_SCHEMA)}
+
+
 def pin_run_inputs(ctx: Ctx, papers) -> None:
     """The papers, the seed and the key-point request belong to the whole test. The rest belongs to one run."""
     whole_test = {"seed": SEED, "paper list": list(ctx.papers), "prompt keypoints": sha256_text(ctx.prompts["keypoints"]),
-                  "settings keypoints": SETTINGS["keypoints"],
+                  "settings keypoints": SETTINGS["keypoints"], "format keypoints": format_sha256(KEYPOINTS_SCHEMA),
                   **{f"paper file {paper}": _file_sha256(ctx.pdfs[paper]) for paper in papers}}
-    one_run = {**{f"prompt {name}": sha256_text(ctx.prompts[name]) for name in ("review_request", "flatten", "judge")},
-               **{f"settings {stage}": SETTINGS[stage] for stage in ("review", "flatten", "judge")}}
+    one_run = {**{f"prompt {name}": sha256_text(ctx.prompts[name]) for name in ("review_request", "flatten")},
+               **{f"settings {stage}": SETTINGS[stage] for stage in ("review", "flatten")},
+               "format flatten": format_sha256(FLATTEN_SCHEMA), **judge_inputs(ctx)}
     if ctx.skill_text:
         one_run["skill text"] = sha256_text(ctx.skill_text)
     pin_inputs(pathlib.Path(ctx.work_dir) / "inputs.json", whole_test,
                "The key points and every run in this work folder were made with the earlier one.")
     pin_inputs(pathlib.Path(ctx.run_dir) / "inputs.json", one_run, "A change needs a new --run-name.")
+
+
+def all_checks_passed(report: dict) -> bool:
+    """A check with no result is not a pass: the plan lets the full run start only when every check passed."""
+    return bool(report) and all(row["passed"] is True for row in report.values())
+
+
+def is_pilot_work(papers, runs) -> bool:
+    """Run 1 of the pilot papers is all that may be reviewed and judged before the judge checks passed."""
+    return set(papers) <= set(PILOT_PAPERS) and list(runs) == [1]
+
+
+def require_the_judge_checks(ctx: Ctx, pilot_run: str) -> None:
+    """Refuse the full run unless every judge check of the pilot passed, with the judge request of this start."""
+    pilot = dataclasses.replace(ctx, run_dir=pathlib.Path(ctx.work_dir) / "runs" / pilot_run)
+    on_file = read_record(pilot.run_dir / "inputs.json")
+    if on_file is None or any(key_points_of(pilot, paper) is None for paper in PILOT_PAPERS):
+        raise SystemExit(f"no pilot round named {pilot_run!r} was found in this work folder. "
+                         "The full run starts only after its judge checks passed. Nothing was run.")
+    asked_now = judge_inputs(ctx)
+    if {name: on_file.get(name) for name in asked_now} != asked_now:
+        raise SystemExit(f"the judge checks of the pilot round {pilot_run!r} were made with another judge request "
+                         "than this start uses. A new pilot round is needed. Nothing was run.")
+    if not all_checks_passed(judge_check_report(pilot, PILOT_PAPERS)):
+        raise SystemExit(f"not every judge check of the pilot round {pilot_run!r} passed. "
+                         "The full run must not start. Nothing was run.")
 
 
 def remaining_calls(ctx: Ctx, stages, papers, runs) -> dict:
@@ -1156,6 +1208,8 @@ def _paper_ids(text: str, known: list) -> list:
     unknown = [paper for paper in ids if paper not in known]
     if unknown or not ids:
         raise SystemExit(f"unknown paper id: {', '.join(unknown) or text!r}")
+    if len(set(ids)) != len(ids):  # twice would mean two calls for one answer, and one pair counted twice
+        raise SystemExit(f"a paper is named twice: {text!r}")
     return ids
 
 
@@ -1163,6 +1217,8 @@ def _run_numbers(text: str) -> list:
     runs = [int(part) for part in text.split(",") if part.strip()]
     if not runs or any(run < 1 or run > N_RUNS for run in runs):
         raise SystemExit(f"runs are numbered 1 to {N_RUNS}")
+    if len(set(runs)) != len(runs):
+        raise SystemExit(f"a run number is named twice: {text!r}")
     return runs
 
 
@@ -1208,6 +1264,8 @@ def cmd_run(args) -> int:
         missing = [paper for paper in papers if paper not in ctx.pdfs or not ctx.pdfs[paper].exists()]
         if missing:
             raise SystemExit(f"no PDF file for: {', '.join(missing)}. Nothing was run.")
+        if {"review", "flatten", "judge"} & set(stages) and not is_pilot_work(papers, runs):
+            require_the_judge_checks(ctx, args.pilot_run_name)
         pin_run_inputs(ctx, papers)
         append_line(ctx.work_dir / "manifest.jsonl", {
             "ts": now(), "stages": stages, "papers": papers, "runs": runs, "run_name": args.run_name,
@@ -1323,8 +1381,7 @@ def cmd_check_report(args) -> int:
     words = {True: "passed", False: "FAILED", None: "no result"}
     for name, row in report.items():
         print(f"{name}: {words[row['passed']]} {row.get('note', '')}".rstrip())
-    # A check with no result is not a pass: the plan lets the full run start only when every check passed.
-    if report and all(row["passed"] is True for row in report.values()):
+    if all_checks_passed(report):
         print(f"All {len(report)} checks passed. The full run may start.")
         return 0
     print("Not every check passed. The full run must not start.")
@@ -1427,6 +1484,8 @@ def main(argv=None) -> int:
     sub.add_argument("--skill-file")
     sub.add_argument("--skill-sha256")
     sub.add_argument("--cap-usd", type=float, default=CAP_LIMIT_USD)
+    sub.add_argument("--pilot-run-name", default="pilot",
+                     help="the pilot round whose judge checks must have passed before the full run starts")
     sub.add_argument("--workers", type=int, default=3)
     sub = add("freeze", cmd_freeze)
     sub.add_argument("--replace", action="store_true", help="replace key points that are already frozen")

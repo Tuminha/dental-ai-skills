@@ -72,9 +72,11 @@ class FakeClient:
         self.outcomes, self.responder, self.counted_tokens = list(outcomes or []), responder, counted_tokens
         self.requests, self.lock = [], threading.Lock()
         self.count_failures = []
+        self.counted = []
         self.messages = self
 
     def count_tokens(self, **kwargs):
+        self.counted.append(kwargs)
         if self.count_failures:
             raise self.count_failures.pop(0)
         return SimpleNamespace(input_tokens=self.counted_tokens)
@@ -463,6 +465,15 @@ class CallTests(unittest.TestCase):
         self.assertEqual(saved["meta"], self.meta)
         self.assertEqual(saved["attempts"], 1)
 
+    def test_a_call_is_not_tried_again_once_the_run_is_stopping(self):
+        client = FakeClient([FakeStream(StatusError(429), fails_at_start=True), fake_message("too late")])
+        with self.assertRaises(ev.RunStopping):
+            ev.call_model(client, self.ledger, self.root / "a.json", self.meta, request_for(), errors_path=self.errors,
+                          sleep=self.sleeps.append, should_stop=lambda: bool(self.sleeps))  # stopped during the wait
+        self.assertEqual(len(client.requests), 1)
+        self.assertFalse((self.root / "a.json").exists())
+        self.assertEqual(self.spent_after_a_restart(), 0)
+
     def test_the_record_keeps_what_was_asked_but_not_the_paper_file(self):
         request = ev.review_request("with", "SKILL TEXT", "UERGLWRhdGE=", "Appraise it.")
         record = self.call(FakeClient([fake_message("ok")]), request=request)
@@ -760,6 +771,57 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(after["pairs"], before["pairs"])
         self.assertEqual({tuple(pair["order"]) for pair in after["pairs"]}, set(table.values()))
 
+    def test_a_waiting_call_is_not_tried_again_after_another_call_stopped_the_run(self):
+        first_paper = ev.pdf_b64(self.ctx.pdfs["P01"])
+
+        def paper_of(request):
+            return request["messages"][0]["content"][0]["source"]["data"]
+
+        first_try_made = threading.Event()
+
+        class AfterTheFirstTry(FakeStream):
+            def get_final_message(stream):
+                first_try_made.wait(5)
+                return super().get_final_message()
+
+        def respond(request):
+            if paper_of(request) == first_paper:
+                first_try_made.set()
+                return FakeStream(StatusError(429), fails_at_start=True)  # this call has to wait and try again
+            return AfterTheFirstTry(fake_message("from the wrong model", model=OPUS))  # this one stops the run
+
+        self.client.responder = respond
+        self.ctx.workers = 2
+        self.ctx.sleep = lambda seconds: self.ctx.stop.wait(5)  # the wait ends once the run is stopping
+        with self.assertRaises(ev.ModelMismatch):
+            ev.stage_keypoints(self.ctx, self.PAPERS)
+        self.assertEqual(sum(1 for request in self.client.requests if paper_of(request) == first_paper), 1)
+
+    def test_a_call_that_was_not_tried_again_does_not_hide_why_the_run_stopped(self):
+        first_ended = threading.Event()
+
+        def not_tried_again():
+            first_ended.set()
+            raise ev.RunStopping("not tried again, the run is stopping")
+
+        def the_real_reason():
+            first_ended.wait(5)
+            threading.Event().wait(0.05)  # so that the other job is the first to end
+            raise ev.ModelMismatch("asked for one model, answered by another")
+
+        self.ctx.workers = 2
+        with self.assertRaises(ev.ModelMismatch):
+            ev.run_jobs([("waiting call", not_tried_again), ("call that stops the run", the_real_reason)], self.ctx)
+
+    def test_the_key_point_stage_reads_the_paper_text_before_it_pays_for_anything(self):
+        def no_tool(path):
+            raise FileNotFoundError("pdftotext")
+
+        self.ctx.pdf_text = no_tool
+        with self.assertRaises(FileNotFoundError):
+            ev.stage_keypoints(self.ctx, self.PAPERS)
+        self.assertEqual(self.client.requests, [])
+
     def test_no_review_is_made_before_the_key_points_of_the_paper_are_frozen(self):
         ev.stage_keypoints(self.ctx, self.PAPERS)  # drafted, but not checked and not frozen
         drafted = len(self.client.requests)
@@ -802,11 +864,13 @@ class PipelineTests(unittest.TestCase):
 
     def test_no_new_call_starts_after_the_cap_is_reached(self):
         before = self.freeze_the_key_points()
+        counted = len(self.client.counted)
         self.ctx.workers = 1
         self.ctx.ledger = ev.Ledger(self.ctx.work_dir / "tight.jsonl", cap_usd=0.30)
         with self.assertRaises(ev.BudgetExceeded):
             ev.stage_review(self.ctx, self.PAPERS, (1, 2, 3))
         self.assertEqual(len(self.client.requests), before)
+        self.assertEqual(len(self.client.counted) - counted, 1)  # the calls after the stop are not even measured
 
     def test_what_was_skipped_is_noted(self):
         self.client.responder = scripted_model(truncate="with")
@@ -924,6 +988,25 @@ class CliTests(unittest.TestCase):
         self.assertIn("prompt flatten", str(stop.exception))
         self.assertEqual(len(self.client.requests), made)
 
+    def test_a_run_cannot_go_on_with_another_answer_format(self):
+        self.freeze_the_key_points()
+        self.assertEqual(self.cli("run", "--stages", "review", *self.paid, *self.skill_args)[0], 0)
+        made = len(self.client.requests)
+        with mock.patch.object(ev, "FLATTEN_SCHEMA", {**ev.FLATTEN_SCHEMA, "title": "another format"}):
+            with self.assertRaises(SystemExit) as stop:
+                self.cli("run", "--stages", "flatten", *self.paid)
+        self.assertIn("format flatten", str(stop.exception))
+        self.assertEqual(len(self.client.requests), made)
+
+    def test_the_key_points_cannot_go_on_with_another_answer_format(self):
+        self.freeze_the_key_points()
+        made = len(self.client.requests)
+        with mock.patch.object(ev, "KEYPOINTS_SCHEMA", {**ev.KEYPOINTS_SCHEMA, "title": "another format"}):
+            with self.assertRaises(SystemExit) as stop:
+                self.cli("run", "--stages", "keypoints", *self.paid)
+        self.assertIn("format keypoints", str(stop.exception))
+        self.assertEqual(len(self.client.requests), made)
+
     def freeze_the_key_points(self):
         self.assertEqual(self.cli("run", "--stages", "keypoints", *self.paid)[0], 0)
         for paper in ev.PILOT_PAPERS:
@@ -931,6 +1014,95 @@ class CliTests(unittest.TestCase):
             checks = {"checks": [{"keep": True, "note": ""} for _ in draft["points"]]}
             (self.work / "keypoints" / f"{paper}.check.json").write_text(json.dumps(checks))
         self.assertEqual(self.cli("freeze")[0], 0)
+
+    def get_ready_for_a_full_run(self):
+        """The pilot papers are done up to their key points. One more paper, P01, has its key points frozen."""
+        self.freeze_the_key_points()
+        pdfs = json.loads(self.pdf_map.read_text())
+        pdfs["P01"] = str(self.root / "P01.pdf")
+        Path(pdfs["P01"]).write_bytes(b"%PDF-1.4 fake P01")
+        self.pdf_map.write_text(json.dumps(pdfs))
+        self.common[self.common.index("--papers") + 1] = "P01"
+        self.common[self.common.index("--run-name") + 1] = "full"
+        self.assertEqual(self.cli("run", "--stages", "keypoints", *self.paid)[0], 0)
+        draft = json.loads((self.work / "keypoints" / "P01.draft.json").read_text())
+        checks = {"checks": [{"keep": True, "note": ""} for _ in draft["points"]]}
+        (self.work / "keypoints" / "P01.check.json").write_text(json.dumps(checks))
+        self.assertEqual(self.cli("freeze")[0], 0)
+        return len(self.client.requests)
+
+    ALL_PASSED = {f"check {number}": {"passed": True, "detail": {}} for number in range(1, 8)}
+
+    def assert_no_review_is_made(self, words, *more):
+        made = len(self.client.requests)
+        with self.assertRaises(SystemExit) as stop:
+            self.cli("run", "--stages", "review", *self.paid, *self.skill_args, *more)
+        self.assertIn(words, str(stop.exception))
+        self.assertEqual(len(self.client.requests), made)
+        self.assert_the_lock_is_free()
+
+    def test_the_full_run_does_not_start_before_the_judge_checks_of_the_pilot_passed(self):
+        self.get_ready_for_a_full_run()
+        self.assert_no_review_is_made("not every judge check")  # no judge check has been made yet
+        one_without_a_result = {**self.ALL_PASSED, "check 7": {"passed": None, "detail": None}}
+        with mock.patch.object(ev, "judge_check_report", lambda ctx, papers: one_without_a_result):
+            self.assert_no_review_is_made("not every judge check")
+
+    def test_only_run_1_of_the_pilot_papers_is_reviewed_before_the_judge_checks_passed(self):
+        self.freeze_the_key_points()
+        self.common[self.common.index("--runs") + 1] = "1,2"
+        self.assert_no_review_is_made("not every judge check")
+
+    def test_the_full_run_does_not_start_without_a_pilot_round(self):
+        self.get_ready_for_a_full_run()
+        with mock.patch.object(ev, "judge_check_report", lambda ctx, papers: self.ALL_PASSED):
+            self.assert_no_review_is_made("no pilot round", "--pilot-run-name", "second-pilot")
+
+    def test_the_full_run_starts_after_every_judge_check_of_the_pilot_passed(self):
+        made = self.get_ready_for_a_full_run()
+        seen = []
+
+        def report(ctx, papers):
+            seen.append((ctx.run_dir.name, list(papers)))
+            return self.ALL_PASSED
+
+        with mock.patch.object(ev, "judge_check_report", report):
+            self.assertEqual(self.cli("run", "--stages", "review", *self.paid, *self.skill_args)[0], 0)
+        self.assertEqual(seen, [("pilot", list(ev.PILOT_PAPERS))])
+        self.assertEqual(len(self.client.requests), made + 2)
+
+    def test_judge_checks_made_with_another_judge_prompt_do_not_count(self):
+        self.get_ready_for_a_full_run()
+        self.common[self.common.index("--run-name") + 1] = "full-with-a-new-judge-prompt"
+        prompts = ev.load_prompts(ev.HERE / "prompts")
+        changed = {**prompts, "judge": prompts["judge"] + " Be strict."}
+        with mock.patch.object(ev, "judge_check_report", lambda ctx, papers: self.ALL_PASSED), \
+                mock.patch.object(ev, "load_prompts", lambda folder: changed):
+            self.assert_no_review_is_made("another judge request")
+        self.assertFalse((self.work / "runs" / "full-with-a-new-judge-prompt").exists())  # nothing was fixed for it
+
+    def test_judge_checks_made_with_another_answer_format_of_the_judge_do_not_count(self):
+        self.get_ready_for_a_full_run()
+        self.common[self.common.index("--run-name") + 1] = "full-with-a-new-judge-format"
+        with mock.patch.object(ev, "judge_check_report", lambda ctx, papers: self.ALL_PASSED), \
+                mock.patch.object(ev, "JUDGE_SCHEMA", {**ev.JUDGE_SCHEMA, "title": "another format"}):
+            self.assert_no_review_is_made("another judge request")
+
+    def test_judge_checks_made_with_other_judge_settings_do_not_count(self):
+        self.get_ready_for_a_full_run()
+        self.common[self.common.index("--run-name") + 1] = "full-with-new-judge-settings"
+        changed = {"judge": {**ev.SETTINGS["judge"], "effort": "medium"}}
+        with mock.patch.object(ev, "judge_check_report", lambda ctx, papers: self.ALL_PASSED), \
+                mock.patch.dict(ev.SETTINGS, changed):
+            self.assert_no_review_is_made("another judge request")
+
+    def test_a_run_number_or_a_paper_cannot_be_named_twice(self):
+        self.assertEqual(ev._run_numbers("1,3"), [1, 3])
+        self.assertEqual(ev._paper_ids("P02,P01", ["P01", "P02"]), ["P02", "P01"])
+        with self.assertRaises(SystemExit):
+            ev._run_numbers("1,1")
+        with self.assertRaises(SystemExit):
+            ev._paper_ids("P01,P01", ["P01", "P02"])
 
     def test_the_pilot_runs_from_the_first_command_to_the_report(self):
         self.freeze_the_key_points()
