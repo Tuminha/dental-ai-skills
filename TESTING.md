@@ -582,7 +582,7 @@ Six more tests with the same fake network. The title guard test builds seven fil
 - [ ] Style defaults to clinical if not specified
 - [ ] Prompt description is anatomically specific
 - [ ] Anatomical accuracy disclaimer present
-- [ ] Output includes suggested uses
+- [ ] The answer gives the checks before the image is used: anatomy checked by a dental professional, every label read, and a visible "AI-generated illustration" note
 
 **Script, no key needed:**
 ```bash
