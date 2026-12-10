@@ -1,0 +1,68 @@
+{
+ "paper": "P02",
+ "drafted_by": "claude-fable-5-2",
+ "candidates": 14,
+ "passed_the_check": 14,
+ "key_points": [
+  {
+   "id": "K1",
+   "point": "Only 20 of the 32 planned patients gave specimens, and only when the graft was larger than the standard size, so the sample is small and selected rather than randomised as a whole.",
+   "kind": "weakness",
+   "page": 2
+  },
+  {
+   "id": "K2",
+   "point": "The absolute lamina propria area was the same in both groups and some palatal specimens reached deeper, so the headline percentage difference may partly reflect specimen size and depth rather than donor site.",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K3",
+   "point": "Only MMP2 differed significantly among five antibodies, yet the abstract and discussion describe generally higher expression and clear cytokeratin differences in tuberosity tissue, which overstates the immunohistochemistry.",
+   "kind": "weakness",
+   "page": 5
+  },
+  {
+   "id": "K4",
+   "point": "Nearly thirty group comparisons were tested in 20 patients with no adjustment for multiple testing, so isolated results such as MMP2 (p = 0.04) could be chance findings.",
+   "kind": "weakness",
+   "page": 0
+  },
+  {
+   "id": "K5",
+   "point": "The conclusion says the results have proven the tissue differences, which conflicts with the authors' own warning that the small, variable sample prevents robust conclusions.",
+   "kind": "weakness",
+   "page": 7
+  },
+  {
+   "id": "K6",
+   "point": "The text says collagen did not differ by zone, but Table 2 lists p = 0.013 and 0.012 for zone c, so the collagen results are internally inconsistent and hard to trust.",
+   "kind": "weakness",
+   "page": 4
+  },
+  {
+   "id": "K7",
+   "point": "The paper does not say whether the person tracing tissue areas and scoring staining was blinded to donor site, which matters because drawing the boundaries between tissue layers involves judgement.",
+   "kind": "weakness",
+   "page": 0
+  },
+  {
+   "id": "K8",
+   "point": "The immunohistochemical findings concern the epithelium, which is removed before grafting, so they say little about the connective tissue actually placed in patients.",
+   "kind": "weakness",
+   "page": 7
+  },
+  {
+   "id": "K9",
+   "point": "Palate and tuberosity tissue came from different patients, so known person-to-person variation in graft composition is mixed in with the donor-site effect, as the authors acknowledge.",
+   "kind": "context",
+   "page": 7
+  },
+  {
+   "id": "K10",
+   "point": "Donor site was assigned by computer-generated block randomisation with sealed envelopes opened only after the recipient site was prepared, which limits bias in who received which graft.",
+   "kind": "strength",
+   "page": 2
+  }
+ ]
+}
