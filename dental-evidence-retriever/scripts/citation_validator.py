@@ -41,10 +41,11 @@ ESUMMARY = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
 NCBI_BATCH = 200  # identifiers per request
 NCBI_PAUSE = 0.34  # seconds between requests: NCBI allows three per second without a key
 
-# Old DOIs carry characters such as < > ( ) ; : so only spaces are refused.
-DOI_RE = re.compile(r"^10\.\d{4,9}/\S+$")
-PMID_RE = re.compile(r"^[1-9]\d{0,8}$")
-PMCID_RE = re.compile(r"^PMC[1-9]\d{0,9}$")
+# Old DOIs carry characters such as < > ( ) ; : so only spaces are refused. The digits are
+# written out: \d would also take the digits of other scripts, which no registry uses.
+DOI_RE = re.compile(r"^10\.[0-9]{4,9}/\S+$")
+PMID_RE = re.compile(r"^[1-9][0-9]{0,8}$")
+PMCID_RE = re.compile(r"^PMC[1-9][0-9]{0,9}$")
 
 PUBMED_LINK_RE = re.compile(r"(?:pubmed\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov/pubmed)/(\d+)", re.IGNORECASE)
 PMC_LINK_RE = re.compile(r"ncbi\.nlm\.nih\.gov/(?:pmc/)?articles/(PMC\d+)", re.IGNORECASE)
@@ -56,6 +57,7 @@ DOI_LABEL_RE = re.compile(r"^doi\s*:?\s*(.*)$", re.IGNORECASE)
 NAMES = {"pmid": "PMID", "doi": "DOI", "pmcid": "PMCID", "unknown": "identifier"}
 NOT_CHECKED = "{name} could not be checked online; treat it as unverified."
 NO_RECORD = "{name} is well-formed, but {registry} has no record of it."
+NO_TITLE = "{registry} has a record with no title, so it cannot be compared with the citation: check it by hand."
 
 
 @dataclass
@@ -77,7 +79,7 @@ class ValidationResult:
 
 def normalize_identifier(raw: str) -> tuple[str, str]:
     """Return the kind of identifier (pmid, pmcid, doi or unknown) and its bare value."""
-    value = raw.strip()
+    value = raw.strip().rstrip(".,;")  # the end of a sentence or of a list entry, not of the identifier
     link = PUBMED_LINK_RE.search(value)
     if link:
         return "pmid", link.group(1)
@@ -95,7 +97,9 @@ def normalize_identifier(raw: str) -> tuple[str, str]:
         return "pmid", label.group(1).strip()
     label = DOI_LABEL_RE.match(value)
     if label:
-        return "doi", label.group(1).strip()
+        rest = label.group(1).strip()
+        link = DOI_LINK_RE.match(rest)  # "DOI: https://doi.org/10.xxxx/..."
+        return "doi", urllib.parse.unquote(link.group(1)).strip() if link else rest
     if value.isdigit():
         return "pmid", value
     if value.startswith("10."):
@@ -105,8 +109,6 @@ def normalize_identifier(raw: str) -> tuple[str, str]:
 
 def check_syntax(raw: str) -> ValidationResult:
     kind, value = normalize_identifier(raw)
-    if kind == "doi":
-        value = value.rstrip(".")
     pattern = {"pmid": PMID_RE, "pmcid": PMCID_RE, "doi": DOI_RE}.get(kind)
     if pattern is not None and pattern.match(value):
         return ValidationResult(input=raw, identifier_type=kind, syntax_valid=True, normalized=value)
@@ -172,7 +174,10 @@ def ncbi_records(database: str, ids: list[str], timeout: float) -> dict[str, dic
 def crossref_record(doi: str, timeout: float) -> dict | None:
     data = fetch_json(f"https://api.crossref.org/works/{urllib.parse.quote(doi, safe='/')}", timeout)
     message = data.get("message") if isinstance(data, dict) else None
-    return message if isinstance(message, dict) else None
+    # An error answer carries a "message" object too, so take only the record of the DOI asked for.
+    if isinstance(message, dict) and str(message.get("DOI") or "").lower() == doi.lower():
+        return message
+    return None
 
 
 def doi_registered(doi: str, timeout: float) -> bool | None:
@@ -234,12 +239,19 @@ def add_mark_warning(result: ValidationResult, registry: str) -> None:
         result.warning = f"EXPRESSION OF CONCERN: {registry} lists an expression of concern for this paper."
 
 
+def note_missing_title(result: ValidationResult, registry: str) -> None:
+    """A more serious message, such as a retraction, stays."""
+    if result.title is None and result.warning is None:
+        result.warning = NO_TITLE.format(registry=registry)
+
+
 def fill_from_pubmed(result: ValidationResult, record: dict) -> None:
     result.title = clean_text(record.get("title"))
     result.first_author = clean_text(record.get("sortfirstauthor")) or first_author_name(record.get("authors"))
     result.journal = clean_text(record.get("source"))
     result.year = year_of(record.get("pubdate"), record.get("epubdate"))
     apply_pubmed_marks(result, record)
+    note_missing_title(result, "PubMed")
 
 
 def linked_pmid(record: dict) -> str | None:
@@ -262,6 +274,7 @@ def check_doi(result: ValidationResult, timeout: float) -> None:
         result.journal = clean_text(journals[0])
         result.year = year_of(dates[0][0] if dates[0] else None)
         apply_crossref_marks(result, record)
+        note_missing_title(result, "Crossref")
         return
     registered = doi_registered(doi, timeout)
     if registered is True:
@@ -321,6 +334,7 @@ def check_online(results: list[ValidationResult], timeout: float) -> None:
             else:
                 row.warning = ("PMC has this paper, but its PubMed record could not be read, so the retraction "
                                "status is unknown: check it by hand.")
+            note_missing_title(row, "PMC")
 
 
 def exit_code(results: list[ValidationResult]) -> int:

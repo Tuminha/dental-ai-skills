@@ -161,8 +161,13 @@ def http_get(url, timeout=60, tries=3, accept="*/*", headers=None):
                 url, headers={"User-Agent": USER_AGENT, "Accept": accept, **(headers or {})})
             with open_url(req, timeout=timeout) as resp:
                 data = resp.read(MAX_DOWNLOAD_BYTES + 1)
+                promised = resp.headers.get("Content-Length") or ""
             if len(data) > MAX_DOWNLOAD_BYTES:
                 raise ValueError(f"the download is over the size limit of {MAX_DOWNLOAD_BYTES:,} bytes: {url[:80]}")
+            # read() with a size returns a body that was cut short without an error, so compare
+            # it with the length the server promised: half a PDF must never be saved as a paper
+            if promised.isdigit() and len(data) < int(promised):
+                raise http.client.IncompleteRead(data, int(promised) - len(data))
             return data
         except urllib.error.HTTPError as e:
             if e.code not in (429, 500, 502, 503, 504) or attempt == tries - 1:

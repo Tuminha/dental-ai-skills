@@ -19,14 +19,24 @@ SKILL_DIR = SCRIPT_DIR.parent
 DEFAULT_TEMPLATE = SKILL_DIR / "assets" / "evidence-report-template.html"
 
 
+def plain(value: Any) -> str:
+    """The value as text, without NUL characters: they are not valid in HTML."""
+    return ("" if value is None else str(value)).replace("\x00", "")
+
+
 def esc(value: Any) -> str:
-    return html.escape("" if value is None else str(value), quote=True)
+    return html.escape(plain(value), quote=True)
 
 
 CODE_SPAN = re.compile(r"`([^`\n]+)`")
-BOLD = re.compile(r"\*\*(?!\s)(.+?)(?<!\s)\*\*")
+# A mark is a whole run of stars: two for bold, three for bold emphasis. A longer or shorter run
+# next to it is something else, such as the significance stars in "*P < .05, **P < .01, ***P < .001".
+BOLD_EMPHASIS = re.compile(r"(?<!\*)\*{3}(?![\s*])([^*\n]+?)(?<![\s*])\*{3}(?!\*)")
+BOLD = re.compile(r"(?<!\*)\*\*(?![\s*])(.+?)(?<![\s*])\*\*(?!\*)")
 EMPHASIS = re.compile(r"(?<![*\w])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![*\w])")
-MARKDOWN_LINK = re.compile(r"\[([^\]\n]+)\]\((https?://[^\s)\x00]+)\)")
+INLINE_TAG = re.compile(r"<(/?)(strong|em)>")
+# The address of a link may hold bracket pairs, as old DOIs do: 10.1002/(SICI)1097-4636(199822)...
+MARKDOWN_LINK = re.compile(r"\[([^\]\n]+)\]\((https?://(?:[^\s()\x00]|\([^\s()\x00]*\))+)\)")
 HELD = re.compile("\x00(\\d+)\x00")
 WEB_ADDRESS = re.compile(r"https?://\S+")
 IDENTIFIER = re.compile(
@@ -52,15 +62,29 @@ def block_text(value: Any) -> str:
         return f"\x00{len(held) - 1}\x00"
 
     def emphasis(text: str) -> str:
-        return EMPHASIS.sub(r"<em>\1</em>", BOLD.sub(r"<strong>\1</strong>", text))
+        marked = BOLD_EMPHASIS.sub(r"<strong><em>\1</em></strong>", text)
+        marked = EMPHASIS.sub(r"<em>\1</em>", BOLD.sub(r"<strong>\1</strong>", marked))
+        return marked if well_nested(marked) else text  # marks that overlap are shown as typed
 
-    text = esc(value).replace("\x00", "")
+    text = esc(value)
     text = CODE_SPAN.sub(lambda match: hold(f"<code>{match.group(1)}</code>"), text)
     text = MARKDOWN_LINK.sub(lambda match: hold(link(match.group(2), emphasis(match.group(1)))), text)
     text = emphasis(text)
     for _ in range(len(held)):  # a link text may hold a code span, so one pass per piece at most
         text = HELD.sub(lambda match: held[int(match.group(1))], text)
     return text
+
+
+def well_nested(text: str) -> bool:
+    """True when every <strong> and <em> closes in the order it opened. The text was escaped
+    before, so these are tags of the renderer only."""
+    open_tags: list[str] = []
+    for closing, name in INLINE_TAG.findall(text):
+        if not closing:
+            open_tags.append(name)
+        elif not open_tags or open_tags.pop() != name:
+            return False
+    return not open_tags
 
 
 def trim_doi(doi: str) -> str:
@@ -74,7 +98,7 @@ def trim_doi(doi: str) -> str:
 def linked_text(value: Any) -> str:
     """Escaped text in which "PMID 12345678", "doi:10.xxxx/..." and doi.org addresses are links
     to PubMed and doi.org. Nothing else is interpreted."""
-    text = "" if value is None else str(value)
+    text = plain(value)
     chunks, position = [], 0
     for match in IDENTIFIER.finditer(text):
         shown = match.group(0)
@@ -117,7 +141,7 @@ def render_flags(flags: list[dict[str, Any]]) -> str:
         chunks.append(
             f'<div class="flag {severity}">'
             f'<div class="flag-title">{esc(flag.get("title"))}</div>'
-            f'<div>{block_text(flag.get("body"))}</div>'
+            f'<div class="body-text">{block_text(flag.get("body"))}</div>'
             "</div>"
         )
     return "\n".join(chunks)

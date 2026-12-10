@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import http.client
 import importlib.util
 import io
 import json
@@ -1483,10 +1484,10 @@ def pubmed_answer(*records: dict[str, object], missing: tuple[str, ...] = ()) ->
     return {"result": result}
 
 
-def crossref_work(**fields: object) -> dict[str, object]:
-    work = {"title": ["Invented test paper on ridge width"], "author": [{"family": "Example", "given": "Ana"}],
+def crossref_work(doi: str, **fields: object) -> dict[str, object]:
+    work = {"DOI": doi, "title": ["Invented test paper on ridge width"], "author": [{"family": "Example", "given": "Ana"}],
             "container-title": ["Invented Journal of Implants"], "issued": {"date-parts": [[2021, 3]]}}
-    return {"status": "ok", "message": {**work, **fields}}
+    return {"status": "ok", "message-type": "work", "message": {**work, **fields}}
 
 
 def test_citation_validator_accepts_common_id_forms() -> None:
@@ -1512,6 +1513,12 @@ def test_citation_validator_accepts_common_id_forms() -> None:
             "doi", "10.1002/(SICI)1097-4636(199822)43:2<113::AID-JBM5>3.0.CO;2-R"),
         "https://doi.org/10.1002/%28SICI%291097-4636%28199822%2943:2%3C113::AID-JBM5%3E3.0.CO;2-R": (
             "doi", "10.1002/(SICI)1097-4636(199822)43:2<113::AID-JBM5>3.0.CO;2-R"),
+        # as pasted from a sentence or a reference list
+        "PMID: 29926491.": ("pmid", "29926491"),
+        "PMID 29926491,": ("pmid", "29926491"),
+        "doi:10.1111/jcpe.12957;": ("doi", "10.1111/jcpe.12957"),
+        "DOI: https://doi.org/10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "PMC5734306.": ("pmcid", "PMC5734306"),
         "PMC5734306": ("pmcid", "PMC5734306"),
         "pmc5734306": ("pmcid", "PMC5734306"),
         "PMCID: PMC5734306": ("pmcid", "PMC5734306"),
@@ -1532,8 +1539,10 @@ def test_citation_validator_accepts_common_id_forms() -> None:
 
 def test_citation_validator_rejects_bad_ids() -> None:
     module = load_citation_validator()
+    # the last three use digits of other scripts, which no registry uses
     code, rows = checked(module, "PMID 12ab34", "PMID 012345", "10.1/too-short-prefix", "10.1111/two words",
-                         "PMC", "see the paper", network=False)
+                         "PMC", "see the paper", "PMID 1\u0662\u0663", "\u0661\u0662\u0663\u0664",
+                         "PMC1\u0662\u0663", network=False)
     if code != 1:
         fail(f"the validator ended with code {code} for malformed identifiers, wanted 1")
     for row in rows:
@@ -1590,12 +1599,12 @@ def test_citation_validator_marks_expression_of_concern() -> None:
 
 
 def test_citation_validator_doi_details_and_retraction() -> None:
-    retracted = crossref_work(title=["RETRACTED ARTICLE: Invented test paper"], **{"updated-by": [
+    retracted = crossref_work("10.5555/pulled.2", title=["RETRACTED ARTICLE: Invented test paper"], **{"updated-by": [
         {"DOI": "10.5555/pulled.2", "type": "retraction", "label": "Retraction"},
         {"DOI": "10.5555/notice.1", "type": "retraction", "label": "Retraction"}]})
     module = load_citation_validator([
         ("api.crossref.org/works/10.5555/clean.1", crossref_work(
-            title=["Invented test paper\n            on <i>ridge</i> width &amp; height"])),
+            "10.5555/clean.1", title=["Invented test paper\n            on <i>ridge</i> width &amp; height"])),
         ("api.crossref.org/works/10.5555/pulled.2", retracted),
     ])
     code, rows = checked(module, "10.5555/clean.1", "https://dx.doi.org/10.5555/pulled.2")
@@ -1610,6 +1619,64 @@ def test_citation_validator_doi_details_and_retraction() -> None:
         fail(f"the notice should not repeat the paper's own DOI, got {pulled['notice']!r}")
     if code != 1:
         fail(f"a retracted DOI must end with code 1, got {code}")
+
+
+def test_citation_validator_crossref_error_body() -> None:
+    """Crossref's error answer also carries a "message" object. It is not the record of a paper."""
+    error = {"status": "error", "message-type": "exception", "message-version": "1.0.0",
+             "message": {"name": "class java.lang.RuntimeException", "description": "Invented server error",
+                         "message": "Invented server error", "stack": [], "cause": None}}
+    module = load_citation_validator([("api.crossref.org/works/", error)])
+    code, rows = checked(module, "10.5555/made.up.never.registered")
+    row = rows[0]
+    if row["resolves"] is not None or row["retracted"] is not None or "unverified" not in str(row["warning"]):
+        fail(f"an error answer from Crossref is no record, so the DOI stays unverified; got {row}")
+    if code != 3:
+        fail(f"a DOI that could not be checked must end with code 3, got {code}")
+
+
+def test_citation_validator_crossref_record_of_another_doi() -> None:
+    module = load_citation_validator([
+        ("api.crossref.org/works/", crossref_work("10.5555/another.paper", title=["Another paper"])),
+        ("doi.org/api/handles/", {"responseCode": 1, "handle": "10.5555/asked.for"})])
+    code, rows = checked(module, "10.5555/asked.for")
+    row = rows[0]
+    if row["title"] is not None or row["retracted"] is not None:
+        fail(f"the record of another DOI must not be shown as this paper, got {row}")
+    if code != 3 or "Crossref gave no record" not in str(row["warning"]):
+        fail(f"the DOI exists but its details were not read: warning and code 3, got {row['warning']!r}, code {code}")
+    module = load_citation_validator([("api.crossref.org/works/", crossref_work("10.5555/asked.for"))])
+    code, rows = checked(module, "10.5555/Asked.FOR")
+    if code != 0 or rows[0]["title"] != "Invented test paper on ridge width":
+        fail(f"a DOI is the same in capitals and small letters: the record should be shown, got {rows[0]}, code {code}")
+
+
+def test_citation_validator_record_without_title() -> None:
+    """A record with no title cannot be compared with the citation: the row says so, with code 3."""
+    module = load_citation_validator([
+        ("api.crossref.org/works/10.5555/bare.6", crossref_work("10.5555/bare.6", title=[])),
+        ("esummary.fcgi?db=pubmed", pubmed_answer(pubmed_record("12121212", title=""))),
+    ])
+    code, rows = checked(module, "10.5555/bare.6", "PMID 12121212")
+    for row in rows:
+        if row["resolves"] is not True or row["title"] is not None or "no title" not in str(row["warning"]):
+            fail(f"a record without a title needs a warning that says so, got {row}")
+    if code != 3:
+        fail(f"a record whose details could not be read must end with code 3, got {code}")
+    pulled = crossref_work("10.5555/bare.9", title=[], **{"updated-by": [{"DOI": "10.5555/notice.9", "type": "retraction"}]})
+    module = load_citation_validator([("api.crossref.org/works/10.5555/bare.9", pulled)])
+    code, rows = checked(module, "10.5555/bare.9")
+    if code != 1 or "RETRACTED" not in str(rows[0]["warning"]):
+        fail(f"a retraction is the more serious message and must stay, got {rows[0]['warning']!r}, code {code}")
+
+
+def test_citation_validator_pubmed_record_of_another_pmid() -> None:
+    answer = {"result": {"uids": ["13131313"], "13131313": pubmed_record("14141414")}}
+    module = load_citation_validator([("esummary.fcgi?db=pubmed", answer)])
+    code, rows = checked(module, "PMID 13131313")
+    row = rows[0]
+    if row["resolves"] is not None or row["title"] is not None or "unverified" not in str(row["warning"]) or code != 3:
+        fail(f"the record of another PMID must not be shown as this paper: unverified and code 3, got {row}, code {code}")
 
 
 def test_citation_validator_unknown_doi_fails() -> None:
@@ -1673,13 +1740,15 @@ def test_citation_validator_pmcid() -> None:
 
 
 def test_citation_validator_other_crossref_marks() -> None:
-    withdrawn = crossref_work(**{"updated-by": [{"DOI": "10.5555/notice.3", "type": "withdrawal", "label": "Withdrawal"}]})
-    concern = crossref_work(**{"updated-by": [{"DOI": "10.5555/notice.4", "type": "expression-of-concern"}]})
-    corrected = crossref_work(**{"updated-by": [{"DOI": "10.5555/notice.5", "type": "correction", "label": "Correction"}]})
+    def updated(doi: str, **notice: str) -> tuple[str, dict[str, object]]:
+        return f"api.crossref.org/works/{doi}", crossref_work(doi, **{"updated-by": [notice]})
+
     module = load_citation_validator([
-        ("api.crossref.org/works/10.5555/withdrawn.3", withdrawn),
-        ("api.crossref.org/works/10.5555/concern.4", concern),
-        ("api.crossref.org/works/10.5555/corrected.5", corrected),
+        updated("10.5555/withdrawn.3", DOI="10.5555/notice.3", type="withdrawal", label="Withdrawal"),
+        updated("10.5555/concern.4", DOI="10.5555/notice.4", type="expression-of-concern"),
+        updated("10.5555/corrected.5", DOI="10.5555/notice.5", type="correction", label="Correction"),
+        updated("10.5555/removed.7", DOI="10.5555/notice.7", type="removal", label="Removal"),
+        updated("10.5555/partly.8", DOI="10.5555/notice.8", type="partial_retraction", label="Partial retraction"),
     ])
     code, rows = checked(module, "10.5555/withdrawn.3", "10.5555/concern.4")
     if rows[0]["retracted"] is not True or "Withdrawal" not in str(rows[0]["notice"]):
@@ -1689,6 +1758,10 @@ def test_citation_validator_other_crossref_marks() -> None:
     code, rows = checked(module, "10.5555/corrected.5")
     if code != 0 or rows[0]["retracted"] is not False or rows[0]["expression_of_concern"] is not False or rows[0]["warning"]:
         fail(f"a plain correction is not a retraction and should pass, got {rows[0]}, code {code}")
+    code, rows = checked(module, "10.5555/removed.7", "10.5555/partly.8")
+    for row, kind in zip(rows, ("Removal", "Partial retraction")):
+        if row["retracted"] is not True or kind not in str(row["notice"]):
+            fail(f"a paper with a {kind!r} notice must be marked and the row must name the notice, got {row}")
 
 
 def test_citation_validator_says_when_nothing_was_looked_up() -> None:
@@ -1850,6 +1923,31 @@ def test_stats_calculator_binary_known_answers() -> None:
             fail(f"{events_a}/{n_a} against {events_b}/{n_b}: got {result['ci95_risk_difference']}, the paper says {want}")
         if "Newcombe" not in str(result["ci_method"]):
             fail(f"the result must name the interval method, got {result.get('ci_method')!r}")
+
+
+def test_stats_calculator_clinical_threshold() -> None:
+    """Interval -0.13 to 2.93 mm: a threshold of 2 mm lies inside it, a threshold of 5 mm does not."""
+    study = continuous_args("-1.2", "0.9", "12", "-2.6", "2.3", "12")
+    inside = calculated(*study, "--clinical-threshold", "2")
+    if inside["crosses_clinical_threshold"] is not True or not any("crosses the supplied" in flag for flag in inside["flags"]):
+        fail(f"a threshold inside the interval must be reported and flagged, got {inside['crosses_clinical_threshold']}")
+    if not any("smaller than the supplied clinical threshold" in flag for flag in inside["flags"]):
+        fail("a difference of 1.4 is smaller than a threshold of 2 and must be flagged")
+    outside = calculated(*study, "--clinical-threshold", "5")
+    if outside["crosses_clinical_threshold"] is not False:
+        fail(f"a threshold outside the interval must be reported as not crossed, got {outside['crosses_clinical_threshold']}")
+    if calculated(*study)["crosses_clinical_threshold"] is not None:
+        fail("with no threshold given the field must be null")
+
+
+def test_stats_calculator_number_needed_to_treat() -> None:
+    """5 of 20 against 10 of 20: the risk difference is 0.25, so the number needed to treat is 4."""
+    result = calculated("binary", "--events-a", "5", "--n-a", "20", "--events-b", "10", "--n-b", "20")
+    if result["absolute_risk_difference"] != -0.25 or result["nnt_or_nnh"] != 4:
+        fail(f"risk difference {result['absolute_risk_difference']} and NNT {result['nnt_or_nnh']}; wanted -0.25 and 4")
+    same = calculated("binary", "--events-a", "5", "--n-a", "20", "--events-b", "5", "--n-b", "20")
+    if same["nnt_or_nnh"] is not None:
+        fail(f"with equal risks there is no number needed to treat, got {same['nnt_or_nnh']}")
 
 
 def test_stats_calculator_zero_events() -> None:
@@ -2079,6 +2177,72 @@ def test_report_renderer_identifier_edges() -> None:
         fail(f"the sources table lacks {missing}")
 
 
+def test_report_renderer_link_with_brackets() -> None:
+    """A Markdown link may hold a bracket pair in its address, as old DOIs do."""
+    html = rendered_report(sections=[{"heading": "h", "body":
+                                      "[paper](https://doi.org/10.1002/(SICI)1097-4636(199822)43:2<113::AID-JBM5>3.0.CO;2-R) "
+                                      "next words. ([see](https://x.org/a)). [open](https://x.org/a(b) end."}])
+    wanted = [f'<a href="https://doi.org/10.1002/(SICI)1097-4636(199822)43:2&lt;113::AID-JBM5&gt;3.0.CO;2-R" {LINK}>'
+              "paper</a> next words.",
+              f'(<a href="https://x.org/a" {LINK}>see</a>).',
+              "[open](https://x.org/a(b) end."]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the rendered report lacks {missing}")
+
+
+def test_report_renderer_stars_that_are_not_markup() -> None:
+    """Significance stars stay as typed, three stars give bold emphasis, and marks that overlap
+    are shown as typed, so the tags of the report are always closed in the right order."""
+    html = rendered_report(
+        verdict="*P < .05, **P < .01, ***P < .001",
+        flags=[{"severity": "minor", "title": "t", "body": "A ***strong and slanted*** finding."}],
+        sections=[{"heading": "h", "body": "Marks that overlap: *a **b* c**."}])
+    wanted = ["*P &lt; .05, **P &lt; .01, ***P &lt; .001",
+              "A <strong><em>strong and slanted</em></strong> finding.",
+              "Marks that overlap: *a **b* c**."]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the rendered report lacks {missing}")
+
+
+def test_report_renderer_escapes_every_field() -> None:
+    """Markup written in any field of the payload is shown as text, never interpreted."""
+    trap = "<script>alert(1)</script>"
+    names = ["title", "subtitle", "report_type", "source_skill", "retrieval_status", "generated_date",
+             "metric label", "metric value", "metric note", "flag title", "flag body", "section heading",
+             "section body", "table column", "table cell", "citation label", "citation detail", "verdict"]
+    text = {name: f"{name} {trap}" for name in names}
+    html = rendered_report(
+        title=text["title"], subtitle=text["subtitle"], report_type=text["report_type"],
+        source_skill=text["source_skill"], retrieval_status=text["retrieval_status"],
+        generated_date=text["generated_date"], verdict=text["verdict"],
+        metrics=[{"label": text["metric label"], "value": text["metric value"], "note": text["metric note"]}],
+        flags=[{"severity": "minor", "title": text["flag title"], "body": text["flag body"]}],
+        sections=[{"heading": text["section heading"], "body": text["section body"],
+                   "table": {"columns": [text["table column"]], "rows": [[text["table cell"]]]}}],
+        citations=[{"label": text["citation label"], "detail": text["citation detail"]}])
+    if "<script>alert" in html:
+        fail("markup from the payload reached the report without escaping")
+    shown = "&lt;script&gt;alert(1)&lt;/script&gt;"
+    missing = [name for name in names if f"{name} {shown}" not in html]
+    if missing:
+        fail(f"these fields are not shown as escaped text: {missing}")
+
+
+def test_report_renderer_drops_nul_characters() -> None:
+    html = rendered_report(title="Ti\x00tle", citations=[{"label": "La\x00bel", "detail": "De\x00tail PMID 29926491"}])
+    if "\x00" in html or "Title" not in html or "<td>Label</td>" not in html or "Detail <a href" not in html:
+        fail("a NUL character from the payload must be dropped everywhere, in the sources table too")
+
+
+def test_report_renderer_flag_keeps_line_breaks() -> None:
+    """The skill says line breaks are kept in a flag body: it needs the same class as a section body."""
+    html = rendered_report(flags=[{"severity": "minor", "title": "t", "body": "First line\nSecond line"}])
+    if '<div class="body-text">First line\nSecond line</div>' not in html:
+        fail("a flag body must be rendered with the body-text class, which keeps its line breaks")
+
+
 def test_report_renderer_keeps_template_words_in_text() -> None:
     html = rendered_report(title="About {{VERDICT}} and {{CITATIONS}}", verdict="The verdict text",
                            sections=[{"heading": "h", "body": "A body that names {{TITLE}} and {{METRICS}}."}])
@@ -2151,6 +2315,26 @@ def test_image_generator_broken_answer() -> None:
             os.environ["OPENAI_API_KEY"] = kept
 
 
+class FakeSocket:
+    """Hands the bytes of one web answer to http.client.HTTPResponse."""
+
+    def __init__(self, raw: bytes) -> None:
+        self.raw = raw
+
+    def makefile(self, mode: str, *args: object) -> io.BytesIO:
+        return io.BytesIO(self.raw)
+
+
+def web_answer(body: bytes, promised: int | None = None) -> http.client.HTTPResponse:
+    """Python's own response object for a 200 answer. The header promises `promised` bytes
+    (the length of the body when not given), so a shorter body is a download that was cut."""
+    length = len(body) if promised is None else promised
+    head = f"HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {length}\r\n\r\n"
+    response = http.client.HTTPResponse(FakeSocket(head.encode() + body))
+    response.begin()
+    return response
+
+
 def test_paper_fetch_download_guards() -> None:
     """The download helper opens web addresses only, and stops at the size limit."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -2167,7 +2351,7 @@ def test_paper_fetch_download_guards() -> None:
                 fail(f"the download helper opened {address}: it must open http and https addresses only")
 
         keep = urllib.request.urlopen
-        urllib.request.urlopen = lambda request, timeout=0: io.BytesIO(b"%PDF-1.4 " + b"x" * 91)  # 100 bytes
+        urllib.request.urlopen = lambda request, timeout=0: web_answer(b"%PDF-1.4 " + b"x" * 91)  # 100 bytes
         try:
             pf.MAX_DOWNLOAD_BYTES = 100
             if len(pf.real_http_get("https://journal.example/small.pdf", tries=1)) != 100:
@@ -2193,6 +2377,28 @@ def test_paper_fetch_download_guards() -> None:
             fail(f"curl must get --max-filesize and an answer over the limit must be dropped, got {command!r}")
 
 
+def test_paper_fetch_cut_download() -> None:
+    """A download that ends before the promised length is an error, never a paper to save."""
+    with tempfile.TemporaryDirectory() as tmp:
+        pf = load_paper_fetch(pathlib.Path(tmp) / "papers")
+        whole = len(TWO_PAGE_PDF)
+        keep = urllib.request.urlopen
+        try:
+            urllib.request.urlopen = lambda request, timeout=0: web_answer(TWO_PAGE_PDF[:whole - 40], promised=whole)
+            try:
+                pf.real_http_get("https://journal.example/cut.pdf", tries=1)
+            except http.client.IncompleteRead as error:
+                if error.expected != 40:
+                    fail(f"the error should say that 40 bytes are missing, got {error.expected}")
+            else:
+                fail("a download that ends before the promised length must raise an error")
+            urllib.request.urlopen = lambda request, timeout=0: web_answer(TWO_PAGE_PDF)
+            if pf.real_http_get("https://journal.example/whole.pdf", tries=1) != TWO_PAGE_PDF:
+                fail("a complete download must come back as it was sent")
+        finally:
+            urllib.request.urlopen = keep
+
+
 TESTS = [
     test_required_skills_present,
     test_skill_frontmatter_validator,
@@ -2204,6 +2410,11 @@ TESTS = [
     test_report_renderer_source_links,
     test_report_renderer_markup_inside_links,
     test_report_renderer_identifier_edges,
+    test_report_renderer_link_with_brackets,
+    test_report_renderer_stars_that_are_not_markup,
+    test_report_renderer_escapes_every_field,
+    test_report_renderer_drops_nul_characters,
+    test_report_renderer_flag_keeps_line_breaks,
     test_report_renderer_keeps_template_words_in_text,
     test_helper_scripts,
     test_stats_calculator_t_critical_matches_tables,
@@ -2214,6 +2425,8 @@ TESTS = [
     test_stats_calculator_zero_sd,
     test_stats_calculator_refuses_impossible_inputs,
     test_stats_calculator_binary_known_answers,
+    test_stats_calculator_clinical_threshold,
+    test_stats_calculator_number_needed_to_treat,
     test_stats_calculator_zero_events,
     test_citation_validator_accepts_common_id_forms,
     test_citation_validator_rejects_bad_ids,
@@ -2222,6 +2435,10 @@ TESTS = [
     test_citation_validator_marks_retracted_pmid,
     test_citation_validator_marks_expression_of_concern,
     test_citation_validator_doi_details_and_retraction,
+    test_citation_validator_crossref_error_body,
+    test_citation_validator_crossref_record_of_another_doi,
+    test_citation_validator_record_without_title,
+    test_citation_validator_pubmed_record_of_another_pmid,
     test_citation_validator_unknown_doi_fails,
     test_citation_validator_doi_outside_crossref,
     test_citation_validator_no_answer_is_unverified,
@@ -2252,6 +2469,7 @@ TESTS = [
     test_paper_fetch_prints_retraction_notice,
     test_paper_fetch_search_lists_retraction,
     test_paper_fetch_download_guards,
+    test_paper_fetch_cut_download,
     test_fixtures,
     test_iasella_golden_concepts,
     test_iasella_example_interval,

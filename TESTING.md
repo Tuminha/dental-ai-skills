@@ -191,6 +191,8 @@ The `test_stats_calculator_*` tests compare `dental-statistical-forensics/script
 - [ ] `test_stats_calculator_refuses_impossible_inputs`: a negative SD, a group of one patient, a mean that is not a number, an infinite SD, a threshold of zero, a negative event count and more events than patients end with exit code 2 and a reason
 - [ ] `test_stats_calculator_binary_known_answers`: 56/70 against 48/80 gives 0.0524 to 0.3339, and three more examples from the paper match
 - [ ] `test_stats_calculator_zero_events`: 0/10 against 0/10 gives -0.2775 to 0.2775, not an interval of zero width; the ratios are null
+- [ ] `test_stats_calculator_clinical_threshold`: for the interval -0.13 to 2.93 a threshold of 2 is reported as crossed and flagged, a threshold of 5 is not, and with no threshold the field is null
+- [ ] `test_stats_calculator_number_needed_to_treat`: 5/20 against 10/20 gives a risk difference of -0.25 and an NNT of 4; equal risks give no NNT
 - [ ] `test_iasella_example_interval`: the example report shows the calculator's interval and states n per group, Welch and df
 
 ---
@@ -326,12 +328,15 @@ The `test_stats_calculator_*` tests compare `dental-statistical-forensics/script
 The `test_citation_validator_*` tests load `dental-evidence-retriever/scripts/citation_validator.py` as a module and replace its network function with a fake. No request leaves the machine.
 
 **Check:**
-- [ ] `test_citation_validator_accepts_common_id_forms`: bare, labelled and link forms of a PMID, a DOI and a PMCID are read (`PMID 29926491`, `doi:10.1111/jcpe.12957`, `https://dx.doi.org/...`, `https://pubmed.ncbi.nlm.nih.gov/29926491/`, `PMC5734306`), and nothing is looked up without `--check-network`
-- [ ] `test_citation_validator_rejects_bad_ids`: a malformed identifier is refused with a warning and exit code 1
+- [ ] `test_citation_validator_accepts_common_id_forms`: bare, labelled and link forms of a PMID, a DOI and a PMCID are read (`PMID 29926491`, `doi:10.1111/jcpe.12957`, `https://dx.doi.org/...`, `https://pubmed.ncbi.nlm.nih.gov/29926491/`, `PMC5734306`), also with the end punctuation of a sentence (`PMID: 29926491.`) and as `DOI: https://doi.org/...`; nothing is looked up without `--check-network`
+- [ ] `test_citation_validator_rejects_bad_ids`: a malformed identifier, and one written with the digits of another script, is refused with a warning and exit code 1
 - [ ] `test_citation_validator_unknown_pmid_fails` and `test_citation_validator_unknown_doi_fails`: an identifier that the registry does not know gets `resolves: false` and exit code 1
 - [ ] `test_citation_validator_shows_paper_details`: a known PMID prints title, first author, journal and year
 - [ ] `test_citation_validator_marks_retracted_pmid` and `test_citation_validator_marks_expression_of_concern`: PubMed's retraction mark and its expression-of-concern link are reported apart, each with the notice and exit code 1
-- [ ] `test_citation_validator_doi_details_and_retraction` and `test_citation_validator_other_crossref_marks`: Crossref details are cleaned of markup; a retraction, a withdrawal and an expression of concern are marked; a plain correction passes
+- [ ] `test_citation_validator_doi_details_and_retraction` and `test_citation_validator_other_crossref_marks`: Crossref details are cleaned of markup; a retraction, a withdrawal, a removal, a partial retraction and an expression of concern are marked; a plain correction passes
+- [ ] `test_citation_validator_crossref_error_body` and `test_citation_validator_crossref_record_of_another_doi`: an error answer from Crossref, or the record of another DOI, is never shown as the paper; the DOI stays unverified, exit code 3; capitals in a DOI make no difference
+- [ ] `test_citation_validator_pubmed_record_of_another_pmid`: a PubMed answer that carries the record of another PMID leaves the identifier unverified, exit code 3
+- [ ] `test_citation_validator_record_without_title`: a record with no title gets a warning and exit code 3; a retraction warning stays in its place
 - [ ] `test_citation_validator_doi_outside_crossref`: a DOI that exists but has no Crossref record is reported as found, with unknown retraction status, a warning and exit code 3
 - [ ] `test_citation_validator_no_answer_is_unverified`: with no answer every identifier stays unverified, exit code 3
 - [ ] `test_citation_validator_one_pubmed_request`: several PMIDs go to PubMed in one request
@@ -476,7 +481,7 @@ python3 dental-paper-fetch/scripts/paper_fetch.py import --help
 ### PF Test 7: Script Logic with a Fake Network (offline)
 **Command, from the repo root:** `python3 scripts/smoke_test_repo.py`
 
-The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (eleven here, six more in PF Test 8) load the script as a module and replace its network function with a fake. No request leaves the machine.
+The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (twelve here, six more in PF Test 8) load the script as a module and replace its network function with a fake. No request leaves the machine.
 
 **Check:**
 - [ ] `test_paper_fetch_version_folder`: the newest PubMed Central version that holds the PDF wins, and the license comes from that same version
@@ -490,6 +495,7 @@ The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (eleven here, si
 - [ ] `test_paper_fetch_prints_retraction_notice`: `get` and `import` print `RETRACTED` or `CONCERN` before the result line, also for a paper that is on disk already; the index row says `RETRACTED` in the column `notice`; a paper with no mark gets no such line
 - [ ] `test_paper_fetch_search_lists_retraction`: `search` shows `[RETRACTED]` before the title of the retracted paper and of no other
 - [ ] `test_paper_fetch_download_guards`: the download helper refuses a `file://` address, an `ftp://` address and a bare path; a download of exactly the size limit passes and one byte more is refused; the curl retry gets `--max-filesize`
+- [ ] `test_paper_fetch_cut_download`: a download that ends before the length its header promises raises an error (Python's own response object, 40 bytes short); a complete one comes back as sent
 
 ### PF Test 8: Library Mode (offline)
 **Command, from the repo root:** `python3 scripts/smoke_test_repo.py`
@@ -518,7 +524,8 @@ Six more tests with the same fake network. The title guard test builds seven fil
 - [ ] Any chart or metric is traceable to source analysis
 - [ ] If using the script, `render_evidence_report.py` produces a standalone HTML file
 - [ ] A section with an optional `table` (`columns`, `rows`) renders as an HTML table with every heading and cell escaped
-- [ ] `python3 scripts/smoke_test_repo.py` passes the five `test_report_renderer_*` tests: `**bold**`, `*emphasis*`, `` `code` `` and `[text](https://...)` are rendered and all other markup is escaped; a `javascript:` link is never written; a citation's `url`, `PMID 12345678`, `doi:10.xxxx/...` and a `doi.org` address become links that end where the identifier ends; a title or body that names `{{VERDICT}}` is shown as written
+- [ ] `python3 scripts/smoke_test_repo.py` passes the ten `test_report_renderer_*` tests: `**bold**`, `*emphasis*`, `` `code` `` and `[text](https://...)` are rendered and all other markup is escaped; a `javascript:` link is never written; a citation's `url`, `PMID 12345678`, `doi:10.xxxx/...` and a `doi.org` address become links that end where the identifier ends; a title or body that names `{{VERDICT}}` is shown as written
+- [ ] The same ten tests cover: a link whose address holds a bracket pair (an old DOI such as `10.1002/(SICI)...`); significance stars (`*P < .05, **P < .01, ***P < .001`) shown as typed, `***text***` as bold emphasis, and marks that overlap shown as typed; markup in every field of the payload shown as text (title, subtitle, pills, metrics, flag title, headings, table, sources); NUL characters dropped; line breaks kept in a flag body
 
 ### Test 22: Artifact Handoff Discipline
 **Prompt:** "Make a beautiful report about immediate implant placement. I have not searched the literature yet."

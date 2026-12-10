@@ -56,7 +56,8 @@ Minimum JSON shape:
 
 "Markdown-lite" means four marks, in the `verdict`, in a flag `body` and in a section `body`:
 `**bold**`, `*emphasis*`, `` `code` `` and `[text](https://...)`. Line breaks are kept. Lists
-and headings are shown as typed. All other text is escaped, so HTML written in the payload
+and headings are shown as typed, and so are stars that are not a mark, such as the
+significance stars in `*P < .05, **P < .01`. All other text is escaped, so HTML written in the payload
 is shown, not interpreted, and a link opens only an `http` or `https` address.
 
 A citation may carry an optional `url`; the renderer then links the `label` to it. In the
