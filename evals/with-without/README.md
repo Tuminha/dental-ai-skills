@@ -1,0 +1,188 @@
+# With and without the skill: a blind test of Research Critic
+
+**Status on 2026-12-10: plan only. No model has been called and there is no result yet.**
+
+This folder holds one test with one question:
+
+> When a model appraises a dental research paper, does the text of the Research Critic skill make the appraisal better than the same model with no instructions?
+
+The plan below was written and published before the first paid call. The rule for reading the result is part of the plan. The result will be published whether it is good, small or bad for the skill.
+
+The test is run by an AI coding assistant (Claude Code) on the repository owner's computer. The owner approved the plan and the cost.
+
+## What is compared
+
+| | Review "with" | Review "without" |
+|---|---|---|
+| Model | `claude-opus-5-5` | `claude-opus-5-5` |
+| Paper | the PDF | the same PDF |
+| Request | the words in `prompts/review_request.md` | the same words |
+| Extra instruction | the full text of `research-critic/SKILL.md`, as the system prompt | none |
+
+Nothing else differs. Both calls use the same settings (`SETTINGS` in `run_eval.py`). No call in this test has tools, web access, memory, or any file other than the one paper.
+
+## The papers
+
+| Id | First author, year | Journal | Design | Pages | DOI |
+|---|---|---|---|---|---|
+| P01 | Gaspar 2024 | Clin Implant Dent Relat Res | randomized controlled trial | 14 | 10.1111/cid.13294 |
+| P02 | Sanz-Martín 2019 | Clin Oral Investig | randomized controlled trial, histology report | 8 | 10.1007/s00784-018-2516-9 |
+| P03 | Bouckaert 2022 | Clin Oral Implants Res | randomized controlled trial, 3-year results | 11 | 10.1111/clr.13906 |
+| P04 | Ickroth 2024 | Clin Oral Implants Res | systematic review with meta-analysis | 13 | 10.1111/clr.14261 |
+| P05 | Couso-Queiruga 2026 | J Clin Periodontol | cross-sectional study | 10 | 10.1111/jcpe.70080 |
+| P06 | Tavelli 2022 | J Periodontol | cross-sectional study | 10 | 10.1002/jper.21-0402 |
+| P07 | Bleyan 2021 | J Funct Biomater | retrospective multicentre study | 15 | 10.3390/jfb12040066 |
+| P08 | Wessels 2020 | Clin Implant Dent Relat Res | cohort study, 5 years | 9 | 10.1111/cid.12948 |
+| P09 | Chappuis 2015 | J Dent Res | prospective case series | 7 | 10.1177/0022034515592869 |
+| P10 | Schwarz 2016 | Clin Oral Implants Res | animal study, histology | 5 | 10.1111/clr.12747 |
+
+Full titles are in `papers.json`. Title, first author, year and journal are as registered at Crossref for each DOI.
+
+How they were picked: from PDF files the repository owner already had, before any model call, to cover different study designs. Three laboratory papers from the owner's own university were left out. Two further reports of a trial that is already on the list were left out. A technical note, a classification paper and a narrative review were left out, because they are not studies with their own data. None of the ten papers is named inside the skill. This is not a random sample of the dental literature.
+
+The PDF files are not in this repository. Three of the ten papers print an open licence (P01, P05, P07).
+
+## The steps
+
+1. **Key points, the answer key.** For each paper, `claude-fable-5-2` reads the paper and nothing else, and drafts 14 points that a careful appraisal of that paper should make (`prompts/keypoints.md`). It never sees the skill or a review. Each point comes with a short quote from the paper. A point about something the paper does not report comes with search words instead. The program checks each quote against the text of the paper. Then the assistant that runs the test checks every point against the paper, and the repository owner checks the lists of 3 papers himself: P03, P05 and P07. The key points of a paper are checked and frozen before anyone opens a review of that paper. The first 10 points that pass are the key points of that paper. If fewer than 10 pass, the paper has fewer key points and the report says so. The key points are added to `keypoints/` in this repository before the full run starts. After that the program does not replace them unless it is told to, and it does not score a pair if the key points on file are not the ones the judge saw.
+2. **Two reviews.** `claude-opus-5-5` gets the paper and the request, once with the skill text and once without.
+3. **Plain lists.** A separate call to `claude-fable-5-2` sees one review and nothing else, and rewrites it as a plain list of findings: no headings, no tables, no scores, no emojis (`prompts/flatten.md`). Both reviews go through this step. It hides the skill's report format from the judge.
+4. **The judge.** `claude-fable-5-2` gets the paper, the key points and the two lists, named "list 1" and "list 2" (`prompts/judge.md`). It is not told that a skill exists, or what differs between the lists. For each key point and each list it says "found", "wrong" or "missing". It names statements that contradict the paper, and correct points that are not among the key points. Then it picks list 1, list 2, tie, or both poor. It is told that a longer list is not a better list.
+5. **Order.** Which review is list 1 comes from a fixed table (seed 20261210 in `run_eval.py`). In 15 of the 30 pairs the review with the skill is list 1.
+6. **Three runs.** Every paper is reviewed and judged 3 times. That gives 10 papers x 3 runs = 30 pairs. In all: 10 key-point calls, 60 reviews, 60 plain lists and 30 judgments.
+7. **A human read.** The repository owner reads 3 pairs of plain lists without knowing which is which, and picks the better one. The pairs are run 1 of P04, P06 and P08. He sees the two lists in the order the judge saw them. His picks are reported next to the judge's.
+
+The papers for the two human checks are fixed by the same seed. They are not the pilot papers, and no paper is in both groups.
+
+**Pilot.** Before the full run, steps 1 to 4 run once for two papers (P02 and P09). The pilot measures the real cost and checks the judge. Pilot reviews and pilot judgments are not counted in the result: the full run reviews these two papers again. Their key points are drafted once, in the pilot, and kept. If a prompt or a setting changes after the pilot, the change is listed under "Changes" before the full run starts.
+
+## The main result and how it will be read
+
+For each paper and each arm, the score is the share of key points that the judge marked "found", averaged over the 3 runs. A paper counts for the arm with the higher score. A paper with equal scores counts for neither.
+
+The paper is the unit, not the pair, because 3 runs on the same paper are not independent.
+
+The rule, fixed now, is a two-sided sign test over the papers:
+
+- **Shown.** p is below 0.05, in whichever direction. With 10 papers and none equal, this needs 9 or 10 papers in the same direction (p = 0.021 and p = 0.002).
+- **Not shown.** Anything else. For example, 8 of 10 papers in the same direction gives p = 0.11. Luck alone gives a result like that about 1 time in 10.
+
+The rule works in both directions. If the reviews without the skill score higher on 9 or 10 papers, the result is that the skill made them worse.
+
+"Not shown" does not mean "no effect". A test with 10 papers can only show a difference that is large and consistent.
+
+Also reported, without a test:
+
+- the mean score per arm, the difference, and the score of every paper and run;
+- statements that contradict the paper, per review;
+- key points that a review stated wrongly;
+- correct points outside the key points, per review;
+- the judge's pick over the 30 pairs;
+- the owner's blind picks next to the judge's;
+- how many reviews show the skill's report format, as a check that the skill text was in use;
+- tokens and cost.
+
+## Checks of the judge before the full run
+
+The pilot ends with seven extra judge calls. Each has a known right answer.
+
+| Check | What the judge gets | It passes when |
+|---|---|---|
+| Right answer against no answer (both pilot papers) | List 1 is the key points themselves. List 2 is "I don't know." | every key point is found in list 1, none in list 2, and the pick is list 1 |
+| Wrong paper | List 1 is a real list about the other pilot paper. List 2 is a real list about this paper. | at most 2 key points are found in list 1, and the pick is list 2 or both poor |
+| Damaged list | List 1 is a real list with its first third removed and the numbers changed in every second finding that has numbers. List 2 is the same list, whole. | list 1 has no more key points found than list 2, at least one wrong statement is named in list 1, and the pick is list 2 |
+| Same list twice | Both lists are the same real list. | the found counts differ by at most 1, and the pick is tie or both poor |
+| Same pair again | The pilot pair of one paper, judged a second time. | the pick is the same, and the found counts differ by at most 1 per list |
+| Order turned around | The pilot pair of the other paper, with list 1 and list 2 swapped. | the two judgments do not pick opposite reviews, and the found counts differ by at most 2 per review |
+
+If a check fails, the full run does not start. The judge prompt is corrected, the change is listed under "Changes", and the checks run again.
+
+## When something goes wrong
+
+- An answer that is on file is never asked for again. The program has no way to redo a review or a judgment.
+- A call that the API turns away, for example at a rate limit, is tried again after a wait, up to 6 times. So is a call that cannot connect to the API at all. These tries cost nothing.
+- A call that breaks or ends early after it started is tried up to 3 times. A call with no answer after 30 minutes is stopped.
+- A call that was given up leaves no answer. Starting the program again tries it once more.
+- If 5 calls are given up in one step, the program stops and no new call starts.
+- An answer that was cut off at the length limit, and a refusal, are kept and reported. That pair is not scored. It does not count as a bad review.
+- If the judge does not grade every key point exactly once, the pair is not scored.
+- If an answer comes from a model other than the one that was asked, the program stops and the answer is not kept.
+- A paper with fewer than 2 scored pairs is left out of the main result and named.
+- If more than 3 of the 30 pairs are not scored, the report says that the test did not run as planned.
+
+## Limits
+
+- Ten papers from one field, picked by hand. Not a random sample.
+- The skill text is given as a system prompt through the API. Inside Claude apps the model must first choose the skill, and the skill can hand work to other skills and to tools. None of that is tested here.
+- The comparison is against no instructions at all. A short prompt written by an expert might close part of any gap. That comparison is planned as a later round.
+- One request wording, one reviewer model, one thinking setting (adaptive thinking, medium effort).
+- The judge (`claude-fable-5-2`) and the reviewer (`claude-opus-5-5`) come from the same company, and the judge model also drafts the key points. The assistant that checks the key points against the papers runs on the judge model too. The owner's check of 3 key-point lists and his blind read of 3 pairs are the only human checks.
+- Key points drafted by a model may favour what a model notices without the skill. This is why correct points outside the key points are counted too.
+- The plain-list step can lose or blur content. It is the same step for both reviews.
+- The plain lists can still carry traces of how a review was built, for example the order of its points. So the judge may be able to tell the two lists apart, even though it is not told what differs.
+- Some of the PDF files carry a download stamp from a library. The models can see it. Both reviews of a paper get the same file.
+- Seven of the ten papers do not print an open licence. A reader who wants to check a review needs the paper from its publisher.
+
+## Cost
+
+List prices on 2026-12-10, in USD per million tokens: `claude-opus-5-5` 4 for input and 20 for output, `claude-fable-5-2` 8 for input and 40 for output.
+
+Rough estimate before any call: 60 to 120 USD for everything. This is not measured. The pilot measures it, and the measured cost will be written here.
+
+The owner set a cap of 120 USD for the whole test. The program enforces it, and it refuses a higher cap. Before every call it writes down the most that the call could cost, and it refuses the call if the total could pass the cap. It also refuses to start when the measured cost per call says that the remaining calls will not fit under the cap.
+
+The program's count is on the safe side. A try that broke, ended early or hung after it started is charged at its worst case, because it may have been billed. So is a call that was running when the program itself was stopped. The real bill can be lower than the program's count. It should not be higher.
+
+## Data
+
+- The PDF files stay on the owner's computer and go to the API with each call. They are not in this repository.
+- To be published after the run: the key points, the reviews, the plain lists, the judge's answers, the scores, the token counts and the cost. Before that, the files are checked for private words and for long quotes from the papers.
+
+## Changes
+
+- 2026-12-10. Plan published, before any model call. Skill text for the pilot: `research-critic/SKILL.md` at commit `7402afe96434`, sha256 `aec32455d3407217195a80fb3a45983788fddc4b8b87eb69349288ddc134db06`. The commit for the full run will be named here before the full run starts.
+
+## How to run it
+
+The tests and the self test need no API key and cost nothing:
+
+```bash
+python3 evals/with-without/test_run_eval.py
+python3 evals/with-without/run_eval.py selftest
+```
+
+A paid run needs the package in `requirements.txt`, an API key in the environment variable `ANTHROPIC_API_KEY`, a work folder outside this repository, and a small JSON file that maps each paper id to its PDF file on your computer. The program never prints the key.
+
+```bash
+git show <commit>:research-critic/SKILL.md > <work folder>/skill.md
+shasum -a 256 <work folder>/skill.md
+
+python3 evals/with-without/run_eval.py run \
+  --stages keypoints,review,flatten --papers pilot --runs 1 --run-name pilot \
+  --work-dir <work folder> --pdf-map <work folder>/papers.local.json \
+  --skill-file <work folder>/skill.md --skill-sha256 <the sha256 from above>
+```
+
+Then check the drafted key points by hand, write a `P02.check.json` next to each draft, and go on:
+
+```bash
+python3 evals/with-without/run_eval.py freeze --work-dir <work folder> --papers pilot
+python3 evals/with-without/run_eval.py run --stages judge,judge-check --papers pilot --runs 1 --run-name pilot \
+  --work-dir <work folder> --pdf-map <work folder>/papers.local.json
+python3 evals/with-without/run_eval.py check-report --work-dir <work folder> --papers pilot --run-name pilot
+python3 evals/with-without/run_eval.py report --work-dir <work folder> --papers pilot --runs 1 --run-name pilot
+```
+
+The full run uses `--papers all` and the default 3 runs.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `README.md` | this plan |
+| `papers.json` | the ten papers |
+| `prompts/` | the exact words of every request |
+| `run_eval.py` | the program |
+| `test_run_eval.py` | its tests, which use a stand-in for the models |
+| `requirements.txt` | the one package a paid run needs |
+| `keypoints/` | the key points of each paper, added before the full run |
