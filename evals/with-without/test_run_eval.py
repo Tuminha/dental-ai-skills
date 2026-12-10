@@ -671,13 +671,17 @@ class PipelineTests(unittest.TestCase):
     def tearDown(self):
         self.dir.cleanup()
 
-    def run_all(self, runs=(1, 2, 3)):
+    def freeze_the_key_points(self):
         ev.stage_keypoints(self.ctx, self.PAPERS)
         for paper in self.PAPERS:
             draft = json.loads((self.ctx.work_dir / "keypoints" / f"{paper}.draft.json").read_text())
             checks = {"checks": [{"keep": True, "note": ""} for _ in draft["points"]]}
             (self.ctx.work_dir / "keypoints" / f"{paper}.check.json").write_text(json.dumps(checks))
         ev.freeze(self.ctx, self.PAPERS)
+        return len(self.client.requests)
+
+    def run_all(self, runs=(1, 2, 3)):
+        self.freeze_the_key_points()
         ev.stage_review(self.ctx, self.PAPERS, runs)
         ev.stage_flatten(self.ctx, self.PAPERS, runs)
         ev.stage_judge(self.ctx, self.PAPERS, runs)
@@ -756,6 +760,15 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(after["pairs"], before["pairs"])
         self.assertEqual({tuple(pair["order"]) for pair in after["pairs"]}, set(table.values()))
 
+    def test_no_review_is_made_before_the_key_points_of_the_paper_are_frozen(self):
+        ev.stage_keypoints(self.ctx, self.PAPERS)  # drafted, but not checked and not frozen
+        drafted = len(self.client.requests)
+        self.assertEqual(drafted, 2)
+        with self.assertRaises(SystemExit) as stop:
+            ev.stage_review(self.ctx, self.PAPERS, (1,))
+        self.assertIn("P01, P02", str(stop.exception))
+        self.assertEqual(len(self.client.requests), drafted)
+
     def test_frozen_key_points_are_not_replaced_without_saying_so(self):
         self.run_all(runs=(1,))
         check = self.ctx.work_dir / "keypoints" / "P01.check.json"
@@ -780,18 +793,20 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(results["ran_as_planned"])
 
     def test_the_run_stops_when_call_after_call_is_given_up(self):
+        before = self.freeze_the_key_points()
         self.ctx.workers = 1
         self.client.responder = lambda request: FakeStream(ConnectionError("dropped"))
         with self.assertRaises(ev.TooManyFailures):
             ev.stage_review(self.ctx, self.PAPERS, (1, 2, 3))
-        self.assertEqual(len(self.client.requests), ev.MAX_GIVEN_UP * ev.MAX_CHARGED_TRIES)
+        self.assertEqual(len(self.client.requests) - before, ev.MAX_GIVEN_UP * ev.MAX_CHARGED_TRIES)
 
     def test_no_new_call_starts_after_the_cap_is_reached(self):
+        before = self.freeze_the_key_points()
         self.ctx.workers = 1
         self.ctx.ledger = ev.Ledger(self.ctx.work_dir / "tight.jsonl", cap_usd=0.30)
         with self.assertRaises(ev.BudgetExceeded):
             ev.stage_review(self.ctx, self.PAPERS, (1, 2, 3))
-        self.assertEqual(self.client.requests, [])
+        self.assertEqual(len(self.client.requests), before)
 
     def test_what_was_skipped_is_noted(self):
         self.client.responder = scripted_model(truncate="with")
@@ -874,7 +889,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.client.requests, [])
 
     def test_a_run_cannot_go_on_with_another_skill_text(self):
-        self.assertEqual(self.cli("run", "--stages", "keypoints,review", *self.paid, *self.skill_args)[0], 0)
+        self.freeze_the_key_points()
+        self.assertEqual(self.cli("run", "--stages", "review", *self.paid, *self.skill_args)[0], 0)
         made = len(self.client.requests)
         self.skill.write_text("ANOTHER SKILL TEXT")
         other = ["--skill-file", str(self.skill), "--skill-sha256", ev.sha256_text("ANOTHER SKILL TEXT")]
@@ -897,7 +913,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(self.client.requests), made)
 
     def test_a_run_cannot_go_on_with_other_prompts(self):
-        self.assertEqual(self.cli("run", "--stages", "keypoints,review", *self.paid, *self.skill_args)[0], 0)
+        self.freeze_the_key_points()
+        self.assertEqual(self.cli("run", "--stages", "review", *self.paid, *self.skill_args)[0], 0)
         made = len(self.client.requests)
         prompts = ev.load_prompts(ev.HERE / "prompts")
         changed = {**prompts, "flatten": prompts["flatten"] + " Be brief."}
@@ -907,15 +924,18 @@ class CliTests(unittest.TestCase):
         self.assertIn("prompt flatten", str(stop.exception))
         self.assertEqual(len(self.client.requests), made)
 
-    def test_the_pilot_runs_from_the_first_command_to_the_report(self):
-        code, _ = self.cli("run", "--stages", "keypoints,review,flatten", *self.paid, *self.skill_args)
-        self.assertEqual(code, 0)
+    def freeze_the_key_points(self):
+        self.assertEqual(self.cli("run", "--stages", "keypoints", *self.paid)[0], 0)
         for paper in ev.PILOT_PAPERS:
             draft = json.loads((self.work / "keypoints" / f"{paper}.draft.json").read_text())
             checks = {"checks": [{"keep": True, "note": ""} for _ in draft["points"]]}
             (self.work / "keypoints" / f"{paper}.check.json").write_text(json.dumps(checks))
         self.assertEqual(self.cli("freeze")[0], 0)
-        self.assertEqual(self.cli("run", "--stages", "judge,judge-check", *self.paid)[0], 0)
+
+    def test_the_pilot_runs_from_the_first_command_to_the_report(self):
+        self.freeze_the_key_points()
+        code, _ = self.cli("run", "--stages", "review,flatten,judge,judge-check", *self.paid, *self.skill_args)
+        self.assertEqual(code, 0)
         self.assertEqual(len(self.client.requests), 2 + 4 + 4 + 2 + 7)
         code, text = self.cli("report")
         self.assertEqual(code, 0)
@@ -953,9 +973,13 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.client.requests, [])
 
     def test_a_skill_file_that_does_not_match_is_refused(self):
-        with self.assertRaises(SystemExit):
+        self.freeze_the_key_points()
+        made = len(self.client.requests)
+        with self.assertRaises(SystemExit) as stop:
             self.cli("run", "--stages", "review", *self.paid, "--skill-file", str(self.skill), "--skill-sha256", "0" * 64)
-        self.assertEqual(self.client.requests, [])
+        self.assertIn("does not match", str(stop.exception))
+        self.assertEqual(len(self.client.requests), made)
+        self.assert_the_lock_is_free()
 
     def test_a_start_is_refused_when_the_measured_cost_does_not_fit_under_the_cap(self):
         path = self.work / "calls" / "keypoints" / "P01.json"

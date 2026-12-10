@@ -44,7 +44,7 @@ The PDF files are not in this repository. Three of the ten papers print an open 
 
 ## The steps
 
-1. **Key points, the answer key.** For each paper, `claude-fable-5-2` reads the paper and nothing else, and drafts 14 points that a careful appraisal of that paper should make (`prompts/keypoints.md`). It never sees the skill or a review. Each point comes with a short quote from the paper. A point about something the paper does not report comes with search words instead. The program checks each quote against the text of the paper. Then the assistant that runs the test checks every point against the paper, and the repository owner checks the lists of 3 papers himself: P03, P05 and P07. The key points of a paper are checked and frozen before anyone opens a review of that paper. The first 10 points that pass are the key points of that paper. If fewer than 10 pass, the paper has fewer key points and the report says so. The key points are added to `keypoints/` in this repository before the full run starts. After that the program does not replace them unless it is told to, and it does not score a pair if the key points on file are not the ones the judge saw.
+1. **Key points, the answer key.** For each paper, `claude-fable-5-2` reads the paper and nothing else, and drafts 14 points that a careful appraisal of that paper should make (`prompts/keypoints.md`). It never sees the skill or a review. Each point comes with a short quote from the paper. A point about something the paper does not report comes with search words instead. The program checks each quote against the text of the paper. Then the assistant that runs the test checks every point against the paper, and the repository owner checks the lists of 3 papers himself: P03, P05 and P07. The key points of a paper are checked and frozen before any review of that paper is made. The program refuses to make a review earlier. The first 10 points that pass are the key points of that paper. If fewer than 10 pass, the paper has fewer key points and the report says so. The key points are added to `keypoints/` in this repository before the full run starts. After that the program does not replace them unless it is told to, and it does not score a pair if the key points on file are not the ones the judge saw.
 2. **Two reviews.** `claude-opus-5-5` gets the paper and the request, once with the skill text and once without.
 3. **Plain lists.** A separate call to `claude-fable-5-2` sees one review and nothing else, and rewrites it as a plain list of findings: no headings, no tables, no scores, no emojis (`prompts/flatten.md`). Both reviews go through this step. It hides the skill's report format from the judge.
 4. **The judge.** `claude-fable-5-2` gets the paper, the key points and the two lists, named "list 1" and "list 2" (`prompts/judge.md`). It is not told that a skill exists, or what differs between the lists. For each key point and each list it says "found", "wrong" or "missing". It names statements that contradict the paper, and correct points that are not among the key points. Then it picks list 1, list 2, tie, or both poor. It is told that a longer list is not a better list.
@@ -155,21 +155,22 @@ python3 evals/with-without/run_eval.py selftest
 A paid run needs macOS or Linux, the package in `requirements.txt`, an API key in the environment variable `ANTHROPIC_API_KEY`, a work folder outside this repository, and a small JSON file that maps each paper id to its PDF file on your computer. The program never prints the key. Only one run can use a work folder at a time.
 
 ```bash
-git show <commit>:research-critic/SKILL.md > <work folder>/skill.md
-shasum -a 256 <work folder>/skill.md
-
-python3 evals/with-without/run_eval.py run \
-  --stages keypoints,review,flatten --papers pilot --runs 1 --run-name pilot \
-  --work-dir <work folder> --pdf-map <work folder>/papers.local.json \
-  --skill-file <work folder>/skill.md --skill-sha256 <the sha256 from above>
+python3 evals/with-without/run_eval.py run --stages keypoints --papers pilot --run-name pilot \
+  --work-dir <work folder> --pdf-map <work folder>/papers.local.json
 ```
 
-Then check the drafted key points by hand, write a `P02.check.json` next to each draft, and go on:
+Then check the drafted key points against the paper by hand. Write a `P02.check.json` next to each draft, with one entry per drafted point: `{"checks": [{"keep": true, "note": ""}, ...]}`. Freeze the key points, and only then make the reviews:
 
 ```bash
 python3 evals/with-without/run_eval.py freeze --work-dir <work folder> --papers pilot
-python3 evals/with-without/run_eval.py run --stages judge,judge-check --papers pilot --runs 1 --run-name pilot \
-  --work-dir <work folder> --pdf-map <work folder>/papers.local.json
+
+git show <commit>:research-critic/SKILL.md > <work folder>/skill.md
+shasum -a 256 <work folder>/skill.md
+
+python3 evals/with-without/run_eval.py run --stages review,flatten,judge,judge-check \
+  --papers pilot --runs 1 --run-name pilot \
+  --work-dir <work folder> --pdf-map <work folder>/papers.local.json \
+  --skill-file <work folder>/skill.md --skill-sha256 <the sha256 from above>
 python3 evals/with-without/run_eval.py check-report --work-dir <work folder> --papers pilot --run-name pilot
 python3 evals/with-without/run_eval.py report --work-dir <work folder> --papers pilot --runs 1 --run-name pilot
 ```

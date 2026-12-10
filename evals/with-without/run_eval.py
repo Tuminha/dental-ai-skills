@@ -869,6 +869,10 @@ def stage_review(ctx: Ctx, papers, runs) -> list:
     """Two reviews per paper and run: the same paper and the same words, with and without the skill text."""
     if not ctx.skill_text:
         raise ValueError("the review stage needs the skill text")
+    # The answer key of a paper is fixed before any review of that paper exists.
+    not_frozen = [paper for paper in papers if not key_points_of(ctx, paper)]
+    if not_frozen:
+        raise SystemExit(f"the key points of {', '.join(not_frozen)} are not frozen yet. No review was made.")
     jobs = []
     for paper in papers:
         for run in runs:
