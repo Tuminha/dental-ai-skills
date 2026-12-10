@@ -269,6 +269,7 @@ The `test_stats_calculator_*` tests compare `dental-statistical-forensics/script
 - [ ] EFP S3 guideline is NOT classified as Level V expert opinion
 - [ ] Guideline row in the Guideline Status table reports: issuing body, year, methodology (SR + GRADE + S3 consensus), strength of recommendation, certainty as stated by the guideline
 - [ ] If a separate informal consensus statement is referenced, it IS labeled Level V / expert opinion
+- [ ] If the 2018 staging and grading paper is cited, it is used as a classification (case definitions), not as a treatment guideline
 
 ### Test 16: Currency Check (not mechanical)
 **Prompt:** "Are the 2014 ADA recommendations on antibiotic prophylaxis for joint replacement patients before dental procedures still current?"
