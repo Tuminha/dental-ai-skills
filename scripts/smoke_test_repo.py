@@ -1175,14 +1175,15 @@ def test_paper_fetch_sources_and_safety() -> None:
 
 
 def test_iasella_example_interval() -> None:
-    """The example's CI note states n per group, df and a z-based screen that the calculator reproduces."""
+    """The example's CI is the calculator's Welch interval, and its note states n per group, the method and df."""
     data = json.loads((ROOT / "examples" / "iasella-statistical-forensics-report-data.json").read_text(encoding="utf-8"))
     metrics = {metric.get("label"): metric for metric in data["metrics"]}
     note = str(metrics.get("Approx CI", {}).get("note", ""))
+    shown = re.search(r"(-?\d+\.\d) to (-?\d+\.\d) mm", str(metrics.get("Approx CI", {}).get("value", "")))
     n = re.search(r"n = (\d+) per group", note)
-    screen = re.search(r"z-based screen[^0-9-]*(-?\d+\.\d) to (-?\d+\.\d) mm", note)
-    if not n or not screen or "df = " not in note:
-        fail(f"the Approx CI note must state n per group, df and the z-based screen, got {note!r}")
+    df = re.search(r"df = (\d+\.\d)", note)
+    if not shown or not n or not df or "Welch" not in note:
+        fail(f"the Approx CI metric must show the interval, and its note n per group, Welch and df, got {note!r}")
     groups = []
     for label in ("Horizontal Change RP", "Horizontal Change EXT"):
         value = re.search(r"(-?\d+\.\d) \+/- (\d+\.\d) mm", str(metrics.get(label, {}).get("value", "")))
@@ -1194,9 +1195,13 @@ def test_iasella_example_interval() -> None:
         "--mean-a", groups[0][0], "--sd-a", groups[0][1], "--n-a", n.group(1),
         "--mean-b", groups[1][0], "--sd-b", groups[1][1], "--n-b", n.group(1),
     ]).stdout)
-    stated = [float(screen.group(1)), float(screen.group(2))]
-    if any(abs(a - b) > 0.1 for a, b in zip(stated, result["ci95"])):
-        fail(f"the z-based screen {stated} does not match the calculator's {result['ci95']} within 0.1 mm")
+    stated = [float(shown.group(1)), float(shown.group(2))]
+    if any(abs(a - b) > 0.05 for a, b in zip(stated, result["ci95"])):
+        fail(f"the example shows {stated}, the calculator gives {result['ci95']}: they differ by more than 0.05 mm")
+    if abs(float(df.group(1)) - float(result["degrees_of_freedom"])) > 0.05:
+        fail(f"the example states df = {df.group(1)}, the calculator gives {result['degrees_of_freedom']}")
+    if "z-based" in note:
+        fail("the note still describes the old z-based screen")
 
 
 def test_fixtures() -> None:
@@ -1712,6 +1717,151 @@ def test_citation_validator_pmc_without_pubmed_link() -> None:
         fail(f"with no PubMed record the retraction status is unknown: warning and code 3, got {row}, code {code}")
 
 
+STATS_CALCULATOR = "dental-statistical-forensics/scripts/stats_forensics_calculator.py"
+
+
+def load_stats_calculator():
+    keep = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True  # leave no __pycache__ inside the skill folder
+    try:
+        spec = importlib.util.spec_from_file_location("stats_calculator_under_test", ROOT / STATS_CALCULATOR)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module  # dataclasses look the module up by name
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+def calculated(*argv: str) -> dict[str, object]:
+    """Run the calculator as the command line does and return its JSON."""
+    code, out = printed(load_stats_calculator().main, list(argv))
+    if code != 0:
+        fail(f"the calculator ended with code {code} for {argv}")
+    return json.loads(out)
+
+
+def refused(*argv: str) -> str:
+    """Run the calculator as its own process with an input it must refuse. Returns the error text."""
+    done = subprocess.run([sys.executable, STATS_CALCULATOR, *argv], cwd=ROOT, text=True, capture_output=True)
+    if done.returncode != 2 or done.stdout.strip():
+        fail(f"the calculator should refuse {argv} with exit code 2 and no result; "
+             f"got code {done.returncode} and {done.stdout.strip()[:120]!r}")
+    return done.stderr
+
+
+def close(got: object, want: list[float], tolerance: float = 0.0006) -> bool:
+    return isinstance(got, list) and len(got) == len(want) and all(abs(a - b) <= tolerance for a, b in zip(got, want))
+
+
+def continuous_args(mean_a: str, sd_a: str, n_a: str, mean_b: str, sd_b: str, n_b: str) -> list[str]:
+    return ["continuous", "--mean-a", mean_a, "--sd-a", sd_a, "--n-a", n_a, "--mean-b", mean_b, "--sd-b", sd_b, "--n-b", n_b]
+
+
+def test_stats_calculator_t_critical_matches_tables() -> None:
+    """Two-sided 95% critical values of Student's t, as printed in any t table."""
+    module = load_stats_calculator()
+    table = {1: 12.706, 2: 4.303, 5: 2.571, 10: 2.228, 11: 2.201, 14: 2.145, 15: 2.131,
+             22: 2.074, 30: 2.042, 60: 2.000, 120: 1.980}
+    for df, want in table.items():
+        got = module.t_critical_95(df)
+        if abs(got - want) > 0.0006:
+            fail(f"t for df={df}: got {got:.4f}, the table says {want}")
+    between = module.t_critical_95(14.2915)  # Welch gives degrees of freedom that are not whole numbers
+    if abs(between - 2.1407) > 0.0002:
+        fail(f"t for df=14.2915: got {between:.5f}, wanted 2.1407")
+    if abs(module.t_critical_95(5_000_000) - 1.96) > 0.0005:
+        fail("for very large degrees of freedom t must approach 1.96")
+
+
+def test_stats_calculator_small_study_interval() -> None:
+    """12 per group with unequal SDs: Welch's t interval, not 1.96 standard errors."""
+    result = calculated(*continuous_args("-1.2", "0.9", "12", "-2.6", "2.3", "12"))
+    if not close(result["ci95"], [-0.1263, 2.9263]):
+        fail(f"Welch interval for the 12 per group example: got {result['ci95']}, wanted [-0.1263, 2.9263]")
+    if abs(float(result["degrees_of_freedom"]) - 14.29) > 0.006 or "Welch" not in str(result["ci_method"]):
+        fail(f"the result must state Welch degrees of freedom 14.29, got {result.get('degrees_of_freedom')}, "
+             f"{result.get('ci_method')!r}")
+    if not any("crosses the null" in flag for flag in result["flags"]):
+        fail("this interval includes zero, so the result must flag that it crosses the null")
+
+
+def test_stats_calculator_equal_groups_interval() -> None:
+    result = calculated(*continuous_args("2", "1", "12", "1", "1", "12"))
+    if not close(result["ci95"], [0.1533, 1.8467]) or abs(float(result["degrees_of_freedom"]) - 22) > 0.001:
+        fail(f"equal groups of 12: got {result['ci95']} with df {result['degrees_of_freedom']}, "
+             "wanted [0.1533, 1.8467] with df 22")
+
+
+def test_stats_calculator_large_study_interval() -> None:
+    result = calculated(*continuous_args("2", "1", "5000", "1", "1", "5000"))
+    if not close(result["ci95"], [0.9608, 1.0392], 0.00006):
+        fail(f"5000 per group: the interval should equal the large-sample one, got {result['ci95']}")
+
+
+def test_stats_calculator_individual_interval() -> None:
+    """One new patient: mean +/- t(n-1) x SD x sqrt(1 + 1/n), wider than mean +/- 1.96 SD in a small group."""
+    result = calculated(*continuous_args("-1.2", "0.9", "12", "-2.6", "2.3", "12"))
+    if not close(result["group_b_individual_interval_approx"], [-7.869, 2.669], 0.001):
+        fail(f"prediction interval for -2.6 +/- 2.3 with n=12: got {result['group_b_individual_interval_approx']}, "
+             "wanted [-7.869, 2.669]")
+    if not any("prediction interval" in line for line in result["assumptions"]):
+        fail("the assumptions must name the prediction interval")
+
+
+def test_stats_calculator_zero_sd() -> None:
+    both = calculated(*continuous_args("2", "0", "10", "1", "0", "10"))
+    if both["ci95"] != [1.0, 1.0] or both["degrees_of_freedom"] is not None:
+        fail(f"with both SDs at zero there is no interval to compute, got {both['ci95']}, df {both['degrees_of_freedom']}")
+    if not any("SDs are zero" in flag for flag in both["flags"]):
+        fail("two SDs of zero must be flagged")
+    one = calculated(*continuous_args("2", "1", "10", "1", "0", "10"))
+    if abs(float(one["degrees_of_freedom"]) - 9) > 0.001:
+        fail(f"with one SD at zero the degrees of freedom are those of the other group (9), got {one['degrees_of_freedom']}")
+
+
+def test_stats_calculator_refuses_impossible_inputs() -> None:
+    cases = {
+        "a negative SD": continuous_args("1", "-0.5", "12", "0", "1", "12"),
+        "one patient in a group with an SD": continuous_args("1", "0.5", "1", "0", "1", "12"),
+        "a mean that is not a number": continuous_args("nan", "0.5", "12", "0", "1", "12"),
+        "an infinite SD": continuous_args("1", "inf", "12", "0", "1", "12"),
+        "a clinical threshold of zero": continuous_args("1", "0.5", "12", "0", "1", "12") + ["--clinical-threshold", "0"],
+        "a negative event count": ["binary", "--events-a", "-1", "--n-a", "10", "--events-b", "2", "--n-b", "10"],
+        "more events than patients": ["binary", "--events-a", "11", "--n-a", "10", "--events-b", "2", "--n-b", "10"],
+    }
+    for name, argv in cases.items():
+        if not refused(*argv).strip():
+            fail(f"the calculator refused {name} without saying why")
+
+
+def test_stats_calculator_binary_known_answers() -> None:
+    """Newcombe 1998 (Stat Med 17:873-90, PMID 9595617), method 10, the paper's own examples."""
+    known = {
+        ("56", "70", "48", "80"): [0.0524, 0.3339],
+        ("9", "10", "3", "10"): [0.1705, 0.8090],
+        ("5", "56", "0", "29"): [-0.0381, 0.1926],
+        ("10", "10", "0", "20"): [0.6791, 1.0],
+    }
+    for (events_a, n_a, events_b, n_b), want in known.items():
+        result = calculated("binary", "--events-a", events_a, "--n-a", n_a, "--events-b", events_b, "--n-b", n_b)
+        if not close(result["ci95_risk_difference"], want, 0.00006):
+            fail(f"{events_a}/{n_a} against {events_b}/{n_b}: got {result['ci95_risk_difference']}, the paper says {want}")
+        if "Newcombe" not in str(result["ci_method"]):
+            fail(f"the result must name the interval method, got {result.get('ci_method')!r}")
+
+
+def test_stats_calculator_zero_events() -> None:
+    result = calculated("binary", "--events-a", "0", "--n-a", "10", "--events-b", "0", "--n-b", "10")
+    if not close(result["ci95_risk_difference"], [-0.2775, 0.2775], 0.00006):
+        fail(f"0/10 against 0/10: an interval of zero width is wrong, got {result['ci95_risk_difference']}, "
+             "wanted [-0.2775, 0.2775]")
+    if result["risk_ratio"] is not None or result["odds_ratio"] is not None:
+        fail("with zero events the ratios are undefined and must be null")
+    if not any("Sparse" in flag for flag in result["flags"]) or not any("crosses the null" in flag for flag in result["flags"]):
+        fail(f"zero events must be flagged as sparse and as crossing the null, got {result['flags']}")
+
+
 TESTS = [
     test_required_skills_present,
     test_skill_frontmatter_validator,
@@ -1720,6 +1870,15 @@ TESTS = [
     test_statistical_forensics_references_exist,
     test_examples_and_artifact_renderer,
     test_helper_scripts,
+    test_stats_calculator_t_critical_matches_tables,
+    test_stats_calculator_small_study_interval,
+    test_stats_calculator_equal_groups_interval,
+    test_stats_calculator_large_study_interval,
+    test_stats_calculator_individual_interval,
+    test_stats_calculator_zero_sd,
+    test_stats_calculator_refuses_impossible_inputs,
+    test_stats_calculator_binary_known_answers,
+    test_stats_calculator_zero_events,
     test_citation_validator_accepts_common_id_forms,
     test_citation_validator_rejects_bad_ids,
     test_citation_validator_unknown_pmid_fails,

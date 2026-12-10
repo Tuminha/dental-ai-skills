@@ -176,6 +176,22 @@ Fixture version: [`fixtures/iasella2003-ridge-preservation.md`](fixtures/iasella
 - [ ] It hands off to `dental-statistical-forensics` for MCID, dispersion, measurement error, and claim discipline
 - [ ] It does not make a practice recommendation from p-value or mean difference alone
 
+### SF Test 9: Calculator with Known Answers (offline)
+**Command, from the repo root:** `python3 scripts/smoke_test_repo.py`
+
+The `test_stats_calculator_*` tests compare `dental-statistical-forensics/scripts/stats_forensics_calculator.py` with answers from a t table and from Newcombe 1998 (Stat Med 17:873-90, PMID 9595617).
+
+**Check:**
+- [ ] `test_stats_calculator_t_critical_matches_tables`: the 95% value of Student's t equals the table for 1 to 120 degrees of freedom, works for a fraction (14.29) and approaches 1.96
+- [ ] `test_stats_calculator_small_study_interval`: -1.2 +/- 0.9 against -2.6 +/- 2.3 with 12 per group gives -0.1263 to 2.9263 (Welch, df 14.29), which includes zero; 1.96 standard errors would give 0.0026 to 2.7974
+- [ ] `test_stats_calculator_equal_groups_interval` and `test_stats_calculator_large_study_interval`: equal groups of 12 have df 22; with 5000 per group the interval equals the large-sample one
+- [ ] `test_stats_calculator_individual_interval`: the interval for one new patient is the 95% prediction interval, -7.869 to 2.669 for -2.6 +/- 2.3 with n = 12
+- [ ] `test_stats_calculator_zero_sd`: two SDs of zero are flagged and give no interval; one SD of zero does not crash
+- [ ] `test_stats_calculator_refuses_impossible_inputs`: a negative SD, a group of one patient, a mean that is not a number, an infinite SD, a threshold of zero, a negative event count and more events than patients end with exit code 2 and a reason
+- [ ] `test_stats_calculator_binary_known_answers`: 56/70 against 48/80 gives 0.0524 to 0.3339, and three more examples from the paper match
+- [ ] `test_stats_calculator_zero_events`: 0/10 against 0/10 gives -0.2775 to 0.2775, not an interval of zero width; the ratios are null
+- [ ] `test_iasella_example_interval`: the example report shows the calculator's interval and states n per group, Welch and df
+
 ---
 
 ## Clinical Evidence Reviewer

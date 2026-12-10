@@ -4,6 +4,18 @@
 This helper intentionally uses only Python's standard library. It is not a
 replacement for a full biostatistical analysis package; it provides transparent
 screening calculations that reduce arithmetic drift during paper critique.
+
+Methods:
+- Mean difference of two independent groups: Welch's t interval (unequal
+  variances, Welch-Satterthwaite degrees of freedom). In small groups it is
+  wider than mean difference +/- 1.96 standard errors.
+- One new patient: 95% prediction interval, mean +/- t(n-1) x SD x sqrt(1 + 1/n).
+- Risk difference: Newcombe's hybrid score interval (Newcombe 1998, Stat Med
+  17:873-90, PMID 9595617, method 10). It keeps a sensible width when a group
+  has zero events.
+
+Groups are treated as independent. Split-mouth, crossover and clustered data
+need the SD of the paired differences or a model that handles the clustering.
 """
 
 from __future__ import annotations
@@ -25,6 +37,8 @@ class ContinuousResult:
     mean_difference: float
     standard_error: float
     ci95: list[float]
+    ci_method: str
+    degrees_of_freedom: float | None
     group_a_individual_interval_approx: list[float]
     group_b_individual_interval_approx: list[float]
     sd_to_effect_ratio_a: float | None
@@ -46,6 +60,7 @@ class BinaryResult:
     odds_ratio: float | None
     nnt_or_nnh: float | None
     ci95_risk_difference: list[float]
+    ci_method: str
     flags: list[str]
     assumptions: list[str]
 
@@ -70,8 +85,75 @@ def rounded(value: float | None) -> float | None:
     return round(value, 4)
 
 
-def interval(center: float, spread: float) -> list[float]:
-    return [round(center - Z_95 * spread, 4), round(center + Z_95 * spread, 4)]
+def interval(center: float, spread: float, factor: float = Z_95) -> list[float]:
+    return [round(center - factor * spread, 4), round(center + factor * spread, 4)]
+
+
+def beta_continued_fraction(a: float, b: float, x: float) -> float:
+    """Continued fraction of the incomplete beta function (modified Lentz method)."""
+    tiny = 1e-300
+    c = 1.0
+    d = 1.0 - (a + b) * x / (a + 1.0)
+    d = 1.0 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 20001):
+        for numerator in (m * (b - m) * x / ((a + 2 * m - 1) * (a + 2 * m)),
+                          -(a + m) * (a + b + m) * x / ((a + 2 * m) * (a + 2 * m + 1))):
+            d = 1.0 + numerator * d
+            d = 1.0 / (d if abs(d) > tiny else tiny)
+            c = 1.0 + numerator / c
+            c = c if abs(c) > tiny else tiny
+            h *= d * c
+        if abs(d * c - 1.0) < 1e-15:
+            break
+    return h
+
+
+def regularized_incomplete_beta(a: float, b: float, x: float) -> float:
+    if x <= 0:
+        return 0.0
+    if x >= 1:
+        return 1.0
+    front = math.exp(math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log1p(-x))
+    if x < (a + 1.0) / (a + b + 2.0):
+        return front * beta_continued_fraction(a, b, x) / a
+    return 1.0 - front * beta_continued_fraction(b, a, 1.0 - x) / b
+
+
+def t_two_sided_tail(t_value: float, df: float) -> float:
+    """Chance that Student's t with df degrees of freedom falls beyond +/- t_value."""
+    return regularized_incomplete_beta(df / 2.0, 0.5, df / (df + t_value * t_value))
+
+
+def t_critical_95(df: float) -> float:
+    """Two-sided 95% critical value of Student's t. df may be a fraction, as Welch's method gives."""
+    if df > 1_000_000:
+        return Z_95
+    low, high = Z_95, 13.0  # the value for df = 1 is 12.71; it falls towards 1.96 as df grows
+    for _ in range(100):
+        middle = (low + high) / 2.0
+        if t_two_sided_tail(middle, df) > 0.05:
+            low = middle
+        else:
+            high = middle
+    return (low + high) / 2.0
+
+
+def wilson_interval(events: int, n: int) -> tuple[float, float]:
+    risk = events / n
+    centre = (risk + Z_95**2 / (2 * n)) / (1 + Z_95**2 / n)
+    half = Z_95 * math.sqrt(risk * (1 - risk) / n + Z_95**2 / (4 * n * n)) / (1 + Z_95**2 / n)
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def newcombe_interval(events_a: int, n_a: int, events_b: int, n_b: int) -> list[float]:
+    """Hybrid score interval for the difference of two independent proportions (Newcombe 1998, method 10)."""
+    risk_a, risk_b = events_a / n_a, events_b / n_b
+    low_a, high_a = wilson_interval(events_a, n_a)
+    low_b, high_b = wilson_interval(events_b, n_b)
+    lower = risk_a - risk_b - math.sqrt((risk_a - low_a) ** 2 + (high_b - risk_b) ** 2)
+    upper = risk_a - risk_b + math.sqrt((high_a - risk_a) ** 2 + (risk_b - low_b) ** 2)
+    return [round(max(-1.0, lower), 4), round(min(1.0, upper), 4)]
 
 
 def safe_div(num: float, den: float) -> float | None:
@@ -82,12 +164,21 @@ def safe_div(num: float, den: float) -> float | None:
 
 def continuous(args: argparse.Namespace) -> dict[str, Any]:
     effect = args.mean_a - args.mean_b
-    se = math.sqrt((args.sd_a**2 / args.n_a) + (args.sd_b**2 / args.n_b))
-    ci = interval(effect, se)
+    variance_a = args.sd_a**2 / args.n_a
+    variance_b = args.sd_b**2 / args.n_b
+    se = math.sqrt(variance_a + variance_b)
     abs_effect = abs(effect)
     threshold = args.clinical_threshold
     max_sd = max(args.sd_a, args.sd_b)
     flags: list[str] = []
+
+    if se == 0:
+        df = None
+        ci = [round(effect, 4), round(effect, 4)]
+        flags.append("Both SDs are zero, so no interval can be computed; check the reported values.")
+    else:
+        df = (variance_a + variance_b) ** 2 / (variance_a**2 / (args.n_a - 1) + variance_b**2 / (args.n_b - 1))
+        ci = interval(effect, se, t_critical_95(df))
 
     if abs_effect == 0:
         ratio_a = None
@@ -103,7 +194,7 @@ def continuous(args: argparse.Namespace) -> dict[str, Any]:
         elif max_ratio >= 0.5:
             flags.append("SD is substantial relative to the between-group effect; inspect ranges or individual data.")
 
-    if ci[0] <= 0 <= ci[1]:
+    if se > 0 and ci[0] <= 0 <= ci[1]:
         flags.append("Approximate 95% CI crosses the null.")
 
     crosses_threshold = None
@@ -119,8 +210,10 @@ def continuous(args: argparse.Namespace) -> dict[str, Any]:
         mean_difference=rounded(effect) or 0.0,
         standard_error=rounded(se) or 0.0,
         ci95=ci,
-        group_a_individual_interval_approx=interval(args.mean_a, args.sd_a),
-        group_b_individual_interval_approx=interval(args.mean_b, args.sd_b),
+        ci_method="Welch t interval for two independent groups (unequal variances)",
+        degrees_of_freedom=None if df is None else round(df, 2),
+        group_a_individual_interval_approx=prediction_interval(args.mean_a, args.sd_a, args.n_a),
+        group_b_individual_interval_approx=prediction_interval(args.mean_b, args.sd_b, args.n_b),
         sd_to_effect_ratio_a=rounded(ratio_a),
         sd_to_effect_ratio_b=rounded(ratio_b),
         max_sd_to_between_group_effect_ratio=rounded(max_ratio),
@@ -129,18 +222,25 @@ def continuous(args: argparse.Namespace) -> dict[str, Any]:
         flags=flags,
         assumptions=[
             "Approximate normal-theory calculations.",
-            "CI uses z=1.96 screening approximation, not exact t distribution.",
-            "Individual intervals are mean +/- 1.96 SD and assume approximate normality.",
+            "Groups are treated as independent. Split-mouth, crossover and clustered data need the SD of the paired "
+            "differences or a model that handles the clustering.",
+            "CI is Welch's t interval with Welch-Satterthwaite degrees of freedom; it does not assume equal variances.",
+            "Individual intervals are 95% prediction intervals for one new patient, mean +/- t(n-1) x SD x sqrt(1 + 1/n), "
+            "and assume approximate normality.",
         ],
     )
     return asdict(result)
+
+
+def prediction_interval(mean: float, sd: float, n: int) -> list[float]:
+    return interval(mean, sd * math.sqrt(1 + 1 / n), t_critical_95(n - 1))
 
 
 def binary(args: argparse.Namespace) -> dict[str, Any]:
     risk_a = args.events_a / args.n_a
     risk_b = args.events_b / args.n_b
     rd = risk_a - risk_b
-    se_rd = math.sqrt((risk_a * (1 - risk_a) / args.n_a) + (risk_b * (1 - risk_b) / args.n_b))
+    ci = newcombe_interval(args.events_a, args.n_a, args.events_b, args.n_b)
     rr = safe_div(risk_a, risk_b)
     odds_a = safe_div(args.events_a, args.n_a - args.events_a)
     odds_b = safe_div(args.events_b, args.n_b - args.events_b)
@@ -150,7 +250,7 @@ def binary(args: argparse.Namespace) -> dict[str, Any]:
 
     if min(args.events_a, args.events_b, args.n_a - args.events_a, args.n_b - args.events_b) < 5:
         flags.append("Sparse cells present; exact methods or continuity correction may be needed.")
-    if interval(rd, se_rd)[0] <= 0 <= interval(rd, se_rd)[1]:
+    if ci[0] <= 0 <= ci[1]:
         flags.append("Approximate 95% CI for risk difference crosses the null.")
 
     result = BinaryResult(
@@ -161,10 +261,13 @@ def binary(args: argparse.Namespace) -> dict[str, Any]:
         risk_ratio=rounded(rr),
         odds_ratio=rounded(or_value),
         nnt_or_nnh=rounded(nnt),
-        ci95_risk_difference=interval(rd, se_rd),
+        ci95_risk_difference=ci,
+        ci_method="Newcombe hybrid score interval (method 10) for two independent proportions",
         flags=flags,
         assumptions=[
-            "Approximate Wald CI for risk difference.",
+            "Groups are treated as independent; paired or clustered sites need another method.",
+            "CI for the risk difference is Newcombe's hybrid score interval (Newcombe 1998, PMID 9595617), built from "
+            "the Wilson score interval of each group. It stays usable with zero events.",
             "NNT/NNH is reported as absolute 1/risk difference magnitude and needs clinical direction from outcome desirability.",
         ],
     )
@@ -212,6 +315,41 @@ def positive_int(value: str) -> int:
     return parsed
 
 
+def group_size(value: str) -> int:
+    parsed = int(value)
+    if parsed < 2:
+        raise argparse.ArgumentTypeError("must be at least 2: one patient has no SD")
+    return parsed
+
+
+def event_count(value: str) -> int:
+    parsed = int(value)
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return parsed
+
+
+def finite_number(value: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise argparse.ArgumentTypeError("must be a finite number")
+    return parsed
+
+
+def standard_deviation(value: str) -> float:
+    parsed = finite_number(value)
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("an SD cannot be negative")
+    return parsed
+
+
+def positive_number(value: str) -> float:
+    parsed = finite_number(value)
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be > 0")
+    return parsed
+
+
 def proportion(value: str) -> float:
     parsed = float(value)
     if not 0 <= parsed <= 1:
@@ -223,20 +361,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    cont = sub.add_parser("continuous", help="Mean difference, approximate CI, dispersion flags")
-    cont.add_argument("--mean-a", type=float, required=True)
-    cont.add_argument("--sd-a", type=float, required=True)
-    cont.add_argument("--n-a", type=positive_int, required=True)
-    cont.add_argument("--mean-b", type=float, required=True)
-    cont.add_argument("--sd-b", type=float, required=True)
-    cont.add_argument("--n-b", type=positive_int, required=True)
-    cont.add_argument("--clinical-threshold", type=float)
+    cont = sub.add_parser("continuous", help="Mean difference of two independent groups, Welch t CI, dispersion flags")
+    cont.add_argument("--mean-a", type=finite_number, required=True)
+    cont.add_argument("--sd-a", type=standard_deviation, required=True)
+    cont.add_argument("--n-a", type=group_size, required=True)
+    cont.add_argument("--mean-b", type=finite_number, required=True)
+    cont.add_argument("--sd-b", type=standard_deviation, required=True)
+    cont.add_argument("--n-b", type=group_size, required=True)
+    cont.add_argument("--clinical-threshold", type=positive_number,
+                      help="Smallest difference that matters clinically, as a positive number in the outcome's unit")
     cont.set_defaults(func=continuous)
 
     binp = sub.add_parser("binary", help="Risk difference, RR, OR, NNT/NNH screening calculations")
-    binp.add_argument("--events-a", type=int, required=True)
+    binp.add_argument("--events-a", type=event_count, required=True)
     binp.add_argument("--n-a", type=positive_int, required=True)
-    binp.add_argument("--events-b", type=int, required=True)
+    binp.add_argument("--events-b", type=event_count, required=True)
     binp.add_argument("--n-b", type=positive_int, required=True)
     binp.set_defaults(func=binary)
 
@@ -251,7 +390,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if getattr(args, "events_a", 0) > getattr(args, "n_a", 1) or getattr(args, "events_b", 0) > getattr(args, "n_b", 1):
+    if args.command == "binary" and (args.events_a > args.n_a or args.events_b > args.n_b):
         parser.error("events cannot exceed n")
     print(json.dumps(args.func(args), indent=2, sort_keys=True))
     return 0
