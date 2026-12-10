@@ -897,6 +897,21 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(report["P01_oracle_null"]["passed"])
         self.assertFalse(report["P02_identity"]["passed"])  # this scripted judge always prefers list 1
 
+    def test_a_judge_check_made_with_other_key_points_has_no_result(self):
+        self.run_all(runs=(1,))
+        ev.stage_judge_check(self.ctx, self.PAPERS)
+        before = ev.judge_check_report(self.ctx, self.PAPERS)
+        self.assertEqual([before[name]["passed"] for name in ("P01_oracle_null", "P01_wrong_paper", "P01_repeat")],
+                         [True, False, True])
+        frozen = self.ctx.keypoints_dir / "P01.json"
+        data = json.loads(frozen.read_text())
+        data["key_points"][0]["point"] = "another first point"  # the ids stay, the words change
+        frozen.write_text(json.dumps(data))
+        report = ev.judge_check_report(self.ctx, self.PAPERS)
+        for name in ("P01_oracle_null", "P01_wrong_paper", "P01_repeat"):
+            self.assertIsNone(report[name]["passed"], name)
+        self.assertIsNotNone(report["P02_identity"]["passed"])  # the key points of the other paper did not change
+
 
 class CliTests(unittest.TestCase):
     """The commands as they are typed, with the scripted model in place of the API."""
@@ -1058,6 +1073,24 @@ class CliTests(unittest.TestCase):
         with mock.patch.object(ev, "judge_check_report", lambda ctx, papers: self.ALL_PASSED):
             self.assert_no_review_is_made("no pilot round", "--pilot-run-name", "second-pilot")
 
+    def test_the_full_run_cannot_use_the_folder_of_a_pilot_round(self):
+        self.freeze_the_key_points()
+        stages = "review,flatten,judge,judge-check"
+        self.assertEqual(self.cli("run", "--stages", stages, *self.paid, *self.skill_args)[0], 0)  # the pilot round
+        self.common[self.common.index("--runs") + 1] = "1,2,3"  # more than run 1: this is work of the full run
+        with mock.patch.object(ev, "judge_check_report", lambda ctx, papers: self.ALL_PASSED):
+            self.assert_no_review_is_made("is a pilot round")
+
+    def test_every_start_of_the_full_run_asks_for_the_judge_checks(self):
+        made = self.get_ready_for_a_full_run()
+        with mock.patch.object(ev, "judge_check_report", lambda ctx, papers: self.ALL_PASSED):
+            self.assertEqual(self.cli("run", "--stages", "review", *self.paid, *self.skill_args)[0], 0)
+            self.common[self.common.index("--papers") + 1] = "P02"  # run 1 of a pilot paper, inside the full run
+            self.assertEqual(self.cli("run", "--stages", "review", *self.paid, *self.skill_args)[0], 0)
+        self.assertEqual(len(self.client.requests), made + 4)
+        self.common[self.common.index("--papers") + 1] = "P09"
+        self.assert_no_review_is_made("not every judge check")  # the checks no longer pass: the folder stays closed
+
     def test_the_full_run_starts_after_every_judge_check_of_the_pilot_passed(self):
         made = self.get_ready_for_a_full_run()
         seen = []
@@ -1113,6 +1146,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Pairs scored: 2 of 2", text)
         self.assertIn("P02 run 1", text)
+        self.assertIn("This is a pilot round. Its pairs are not counted in the result.", text)
+        self.assertEqual(json.loads((self.work / "runs" / "pilot" / "results.json").read_text())["kind_of_run"],
+                         "pilot round")
         code, text = self.cli("check-report")
         self.assertEqual(code, 1)  # the scripted judge always prefers list 1, so the same-list check must fail
         self.assertIn("FAILED", text)

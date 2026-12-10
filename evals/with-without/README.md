@@ -54,7 +54,7 @@ The PDF files are not in this repository. Three of the ten papers print an open 
 
 The papers for the two human checks are fixed by the same seed. They are not the pilot papers, and no paper is in both groups.
 
-**Pilot.** Before the full run, steps 1 to 4 run once for two papers (P02 and P09). The pilot measures the real cost and checks the judge. Pilot reviews and pilot judgments are not counted in the result: the full run reviews these two papers again. Their key points are drafted once, in the pilot, and kept. If a prompt or a setting changes after the pilot, the change is listed under "Changes" before the full run starts.
+**Pilot.** Before the full run, steps 1 to 4 run once for two papers (P02 and P09). The pilot measures the real cost and checks the judge. Pilot reviews and pilot judgments are not counted in the result: the full run reviews these two papers again. The program keeps the two apart: the full run cannot use the run folder of a pilot round. Their key points are drafted once, in the pilot, and kept. If a prompt or a setting changes after the pilot, the change is listed under "Changes" before the full run starts.
 
 ## The main result and how it will be read
 
@@ -97,7 +97,7 @@ The pilot ends with seven extra judge calls. Each has a known right answer.
 
 The full run starts only when all seven checks pass. A check with no result does not count as passed. That happens when the judge's answer cannot be used, or when the list for the damaged-list check has fewer than 2 numbers to change. In both cases the judge prompt or the check is corrected, the change is listed under "Changes", and a new pilot round runs.
 
-The program enforces this. Until every judge check of a pilot round has passed, it makes reviews, plain lists and judgments only for run 1 of the two pilot papers. The checks count only when they were made with the same judge request as the full run uses: the same prompt, settings and answer format.
+The program enforces this. Until every judge check of a pilot round has passed, it makes reviews, plain lists and judgments only for run 1 of the two pilot papers. The checks count only when they were made with the same judge request as the full run uses: the same prompt, settings and answer format. A check made before a key point of its paper was changed has no result.
 
 ## When something goes wrong
 

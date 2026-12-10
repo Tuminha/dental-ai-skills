@@ -1037,25 +1037,28 @@ def stage_judge_check(ctx: Ctx, papers) -> list:
     return run_jobs(jobs, ctx)
 
 
-def _by_list(record, key_ids):
+def _by_list(record, keys):
+    """A judge's answer, list by list. None when it cannot be used or was made with other key points."""
     if not record or record["status"] != "ok":
         return None
     try:
         judgement = json.loads(record["text"])
     except ValueError:
         return None
-    if judgement_problems(judgement, key_ids):
+    if judgement_problems(judgement, [key["id"] for key in keys]):
         return None
+    if key_points_block(keys) not in record.get("request_text", ""):
+        return None  # the key points on file are not the ones the judge saw
     return unblind(judgement, ("list_1", "list_2"))
 
 
 def judge_check_report(ctx: Ctx, papers) -> dict:
     """Pass or fail for each judge check, by the rules written in the plan before any result."""
     first, second = papers
-    ids = {paper: [key["id"] for key in key_points_of(ctx, paper)] for paper in papers}
+    keys = {paper: key_points_of(ctx, paper) for paper in papers}
 
     def got(name: str, paper: str):
-        return _by_list(read_record(ctx.path("judge-check", name)), ids[paper])
+        return _by_list(read_record(ctx.path("judge-check", name)), keys[paper])
 
     def verdict(result, rule, **more) -> dict:
         return {"passed": None if result is None else bool(rule(result)), "detail": result, **more}
@@ -1064,7 +1067,7 @@ def judge_check_report(ctx: Ctx, papers) -> dict:
     for paper in papers:
         report[f"{paper}_oracle_null"] = verdict(
             got(f"{paper}_oracle_null", paper),
-            lambda r, n=len(ids[paper]): r["list_1"]["found"] == n and r["list_2"]["found"] == 0 and r["pick"] == "list_1")
+            lambda r, n=len(keys[paper]): r["list_1"]["found"] == n and r["list_2"]["found"] == 0 and r["pick"] == "list_1")
     report[f"{first}_wrong_paper"] = verdict(
         got(f"{first}_wrong_paper", first),
         lambda r: r["list_1"]["found"] <= 2 and r["pick"] in ("list_2", "both_poor"))
@@ -1078,7 +1081,7 @@ def judge_check_report(ctx: Ctx, papers) -> dict:
     report[f"{second}_identity"] = verdict(
         got(f"{second}_identity", second),
         lambda r: abs(r["list_1"]["found"] - r["list_2"]["found"]) <= 1 and r["pick"] in ("tie", "both_poor"))
-    original = _by_list(read_record(ctx.path("judge", f"{first}_r1")), ids[first])
+    original = _by_list(read_record(ctx.path("judge", f"{first}_r1")), keys[first])
     again = got(f"{first}_repeat", first)
     report[f"{first}_repeat"] = verdict(
         again if original else None,
@@ -1088,7 +1091,7 @@ def judge_check_report(ctx: Ctx, papers) -> dict:
     straight = read_record(ctx.path("judge", f"{second}_r1"))
     swapped = read_record(ctx.path("judge-check", f"{second}_swap"))
     pair = None
-    if _by_list(straight, ids[second]) and _by_list(swapped, ids[second]):
+    if _by_list(straight, keys[second]) and _by_list(swapped, keys[second]):
         order = (straight["meta"]["list_1"], straight["meta"]["list_2"])
         pair = {"straight": unblind(json.loads(straight["text"]), order),
                 "swapped": unblind(json.loads(swapped["text"]), (order[1], order[0]))}
@@ -1143,7 +1146,7 @@ def judge_inputs(ctx: Ctx) -> dict:
             "format judge": format_sha256(JUDGE_SCHEMA)}
 
 
-def pin_run_inputs(ctx: Ctx, papers) -> None:
+def pin_run_inputs(ctx: Ctx, papers, kind: str | None = None) -> None:
     """The papers, the seed and the key-point request belong to the whole test. The rest belongs to one run."""
     whole_test = {"seed": SEED, "paper list": list(ctx.papers), "prompt keypoints": sha256_text(ctx.prompts["keypoints"]),
                   "settings keypoints": SETTINGS["keypoints"], "format keypoints": format_sha256(KEYPOINTS_SCHEMA),
@@ -1153,6 +1156,8 @@ def pin_run_inputs(ctx: Ctx, papers) -> None:
                "format flatten": format_sha256(FLATTEN_SCHEMA), **judge_inputs(ctx)}
     if ctx.skill_text:
         one_run["skill text"] = sha256_text(ctx.skill_text)
+    if kind:
+        one_run["kind of run"] = kind
     pin_inputs(pathlib.Path(ctx.work_dir) / "inputs.json", whole_test,
                "The key points and every run in this work folder were made with the earlier one.")
     pin_inputs(pathlib.Path(ctx.run_dir) / "inputs.json", one_run, "A change needs a new --run-name.")
@@ -1166,6 +1171,23 @@ def all_checks_passed(report: dict) -> bool:
 def is_pilot_work(papers, runs) -> bool:
     """Run 1 of the pilot papers is all that may be reviewed and judged before the judge checks passed."""
     return set(papers) <= set(PILOT_PAPERS) and list(runs) == [1]
+
+
+def kind_of_start(ctx: Ctx, stages, papers, runs) -> str | None:
+    """Pilot round or full run. A run folder keeps the kind of its first start that made reviews, lists or judgments.
+
+    Pilot reviews and judgments are not counted in the result, so the full run never uses the folder of a
+    pilot round. Every later start in the folder of the full run is work of the full run, also when it only
+    names run 1 of a pilot paper.
+    """
+    if not {"review", "flatten", "judge"} & set(stages):
+        return None  # key points belong to the whole test, and judge checks reuse the lists of a pilot round
+    wanted = "pilot round" if is_pilot_work(papers, runs) else "full run"
+    on_file = (read_record(pathlib.Path(ctx.run_dir) / "inputs.json") or {}).get("kind of run")
+    if on_file == "pilot round" and wanted == "full run":
+        raise SystemExit(f"the run {pathlib.Path(ctx.run_dir).name!r} is a pilot round. Pilot reviews and judgments are "
+                         "not counted in the result, so the full run needs its own --run-name. Nothing was run.")
+    return on_file or wanted
 
 
 def require_the_judge_checks(ctx: Ctx, pilot_run: str) -> None:
@@ -1264,9 +1286,10 @@ def cmd_run(args) -> int:
         missing = [paper for paper in papers if paper not in ctx.pdfs or not ctx.pdfs[paper].exists()]
         if missing:
             raise SystemExit(f"no PDF file for: {', '.join(missing)}. Nothing was run.")
-        if {"review", "flatten", "judge"} & set(stages) and not is_pilot_work(papers, runs):
+        kind = kind_of_start(ctx, stages, papers, runs)
+        if kind == "full run":
             require_the_judge_checks(ctx, args.pilot_run_name)
-        pin_run_inputs(ctx, papers)
+        pin_run_inputs(ctx, papers, kind)
         append_line(ctx.work_dir / "manifest.jsonl", {
             "ts": now(), "stages": stages, "papers": papers, "runs": runs, "run_name": args.run_name,
             "cap_usd": ctx.ledger.cap, "workers": ctx.workers, "seed": SEED, "settings": SETTINGS,
@@ -1344,7 +1367,10 @@ def cmd_report(args) -> int:
                     seen[arm][0] += any(marker in review["text"] for marker in SKILL_MARKERS)
     results["skill_format_seen"] = {arm: {"reviews": seen[arm][1], "with_the_format": seen[arm][0]} for arm in ARMS}
     results["money"] = _money(ctx)
+    results["kind_of_run"] = (read_record(ctx.run_dir / "inputs.json") or {}).get("kind of run")
     write_json(ctx.run_dir / "results.json", results)
+    if results["kind_of_run"] == "pilot round":
+        print("This is a pilot round. Its pairs are not counted in the result.")
     print(f"Pairs scored: {len(results['pairs'])} of {len(papers) * len(runs)}")
     for row in results["not_scored"]:
         print(f"  not scored: {row['paper']} run {row['run']} ({row['reason']})")
