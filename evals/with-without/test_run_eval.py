@@ -196,6 +196,22 @@ class LedgerTests(unittest.TestCase):
         again.acquire()
         again.release()
 
+    def test_a_lock_file_that_is_still_empty_does_not_let_a_second_program_in(self):
+        folder = Path(self.dir.name)
+        first = ev.RunLock(folder)
+        first.acquire()
+        (folder / "run.lock").write_text("")  # what a second program sees before the first wrote its number
+        with self.assertRaises(RuntimeError):
+            ev.RunLock(folder).acquire()
+        first.release()
+
+    def test_a_lock_file_left_by_a_program_that_ended_does_not_block_the_next_one(self):
+        folder = Path(self.dir.name)
+        (folder / "run.lock").write_text("1")  # process 1 is always alive, but it does not hold this lock
+        lock = ev.RunLock(folder)
+        lock.acquire()
+        lock.release()
+
 
 class RequestTests(unittest.TestCase):
     def setUp(self):
@@ -393,6 +409,16 @@ class ScoreTests(unittest.TestCase):
         s = ev.summarize(pairs)
         self.assertEqual(s["papers_left_out"], ["P03"])
         self.assertEqual(s["papers_with_better"], 9)
+
+    def test_a_pair_of_a_left_out_paper_still_counts_in_the_other_figures(self):
+        pairs = [p for p in self.pairs(lambda p: 8, lambda p: 5) if not (p["paper"] == "P03" and p["run"] > 1)]
+        lonely = next(p for p in pairs if p["paper"] == "P03")
+        lonely["with"]["wrong_statements"], lonely["pick"] = 29, "tie"
+        s = ev.summarize(pairs)
+        self.assertEqual(s["papers_left_out"], ["P03"])
+        self.assertEqual((s["n_pairs"], s["n_pairs_in_main_result"]), (28, 27))
+        self.assertAlmostEqual(s["mean_wrong_statements"]["with"], 2.0)  # (27 x 1 + 29) / 28
+        self.assertEqual((s["picks"]["with"], s["picks"]["tie"]), (27, 1))
 
     def test_the_paper_score_is_the_mean_over_its_runs(self):
         pairs = self.pairs(lambda p: 8, lambda p: 5, papers=1)
@@ -710,6 +736,26 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual([pair["paper"] for pair in results["pairs"]], ["P02"])
         self.assertIn("key points", results["not_scored"][0]["reason"])
 
+    def test_a_key_point_cut_short_after_the_judgement_also_blocks_the_score(self):
+        self.run_all(runs=(1,))
+        path = self.ctx.keypoints_dir / "P01.json"
+        frozen = json.loads(path.read_text())
+        self.assertEqual(frozen["key_points"][0]["point"], "point 1")
+        frozen["key_points"][0]["point"] = "point"  # the new text is the start of the old one
+        path.write_text(json.dumps(frozen))
+        results = ev.build_results(self.ctx, self.PAPERS, (1,))
+        self.assertEqual([pair["paper"] for pair in results["pairs"]], ["P02"])
+        self.assertIn("key points", results["not_scored"][0]["reason"])
+
+    def test_the_scores_do_not_move_when_the_order_table_changes_after_the_judgement(self):
+        before = self.run_all()
+        table = ev.order_table(self.PAPERS)
+        turned = {key: (order[1], order[0]) for key, order in table.items()}
+        with mock.patch.object(ev, "order_table", lambda *args, **kwargs: turned):
+            after = ev.build_results(self.ctx, self.PAPERS, (1, 2, 3))
+        self.assertEqual(after["pairs"], before["pairs"])
+        self.assertEqual({tuple(pair["order"]) for pair in after["pairs"]}, set(table.values()))
+
     def test_frozen_key_points_are_not_replaced_without_saying_so(self):
         self.run_all(runs=(1,))
         check = self.ctx.work_dir / "keypoints" / "P01.check.json"
@@ -809,6 +855,58 @@ class CliTests(unittest.TestCase):
             code = ev.main(list(args) + self.common)
         return code, out.getvalue()
 
+    def assert_the_lock_is_free(self):
+        lock = ev.RunLock(self.work)
+        lock.acquire()
+        lock.release()
+
+    def test_the_money_spent_is_read_only_after_the_lock_is_taken(self):
+        take = ev.RunLock.acquire
+
+        def take_after_another_run_ended(lock):
+            take(lock)  # the other run wrote its last cost just before it gave the lock up
+            ev.append_line(self.work / "ledger.jsonl", {"kind": "call", "closes": "none", "cost_usd": 119.99})
+
+        with mock.patch.object(ev.RunLock, "acquire", take_after_another_run_ended):
+            code, text = self.cli("run", "--stages", "keypoints", *self.paid)
+        self.assertEqual(code, 2)
+        self.assertIn("119.99", text)
+        self.assertEqual(self.client.requests, [])
+
+    def test_a_run_cannot_go_on_with_another_skill_text(self):
+        self.assertEqual(self.cli("run", "--stages", "keypoints,review", *self.paid, *self.skill_args)[0], 0)
+        made = len(self.client.requests)
+        self.skill.write_text("ANOTHER SKILL TEXT")
+        other = ["--skill-file", str(self.skill), "--skill-sha256", ev.sha256_text("ANOTHER SKILL TEXT")]
+        with self.assertRaises(SystemExit) as stop:
+            self.cli("run", "--stages", "review,flatten", *self.paid, *other)
+        self.assertIn("skill text", str(stop.exception))
+        self.assertEqual(len(self.client.requests), made)
+        self.assert_the_lock_is_free()
+        self.common[self.common.index("pilot")] = "second"  # another run name is another run
+        self.assertEqual(self.cli("run", "--stages", "review", *self.paid, *other)[0], 0)
+        self.assertEqual(len(self.client.requests), made + 4)
+
+    def test_a_run_cannot_go_on_with_another_paper_file(self):
+        self.assertEqual(self.cli("run", "--stages", "keypoints", *self.paid)[0], 0)
+        made = len(self.client.requests)
+        Path(json.loads(self.pdf_map.read_text())["P02"]).write_bytes(b"%PDF-1.4 another file")
+        with self.assertRaises(SystemExit) as stop:
+            self.cli("run", "--stages", "review", *self.paid, *self.skill_args)
+        self.assertIn("paper file P02", str(stop.exception))
+        self.assertEqual(len(self.client.requests), made)
+
+    def test_a_run_cannot_go_on_with_other_prompts(self):
+        self.assertEqual(self.cli("run", "--stages", "keypoints,review", *self.paid, *self.skill_args)[0], 0)
+        made = len(self.client.requests)
+        prompts = ev.load_prompts(ev.HERE / "prompts")
+        changed = {**prompts, "flatten": prompts["flatten"] + " Be brief."}
+        with mock.patch.object(ev, "load_prompts", lambda folder: changed):
+            with self.assertRaises(SystemExit) as stop:
+                self.cli("run", "--stages", "flatten", *self.paid)
+        self.assertIn("prompt flatten", str(stop.exception))
+        self.assertEqual(len(self.client.requests), made)
+
     def test_the_pilot_runs_from_the_first_command_to_the_report(self):
         code, _ = self.cli("run", "--stages", "keypoints,review,flatten", *self.paid, *self.skill_args)
         self.assertEqual(code, 0)
@@ -826,8 +924,26 @@ class CliTests(unittest.TestCase):
         code, text = self.cli("check-report")
         self.assertEqual(code, 1)  # the scripted judge always prefers list 1, so the same-list check must fail
         self.assertIn("FAILED", text)
-        self.assertFalse((self.work / "run.lock").exists())
+        self.assert_the_lock_is_free()
         self.assertEqual(len(read_lines(self.work / "manifest.jsonl")), 2)
+
+    def test_a_judge_check_with_no_result_blocks_the_full_run(self):
+        rows = {"P02_oracle_null": {"passed": True, "detail": {}},
+                "P02_damaged": {"passed": None, "detail": None, "note": "this check says nothing"}}
+        with mock.patch.object(ev, "judge_check_report", lambda ctx, papers: rows):
+            code, text = self.cli("check-report")
+        self.assertEqual(code, 1)
+        self.assertIn("P02_damaged: no result", text)
+        self.assertIn("The full run must not start", text)
+
+    def test_the_full_run_may_start_only_when_every_judge_check_passed(self):
+        rows = {"P02_oracle_null": {"passed": True, "detail": {}}, "P02_damaged": {"passed": True, "detail": {}}}
+        with mock.patch.object(ev, "judge_check_report", lambda ctx, papers: rows):
+            code, text = self.cli("check-report")
+        self.assertEqual(code, 0)
+        self.assertIn("All 2 checks passed", text)
+        with mock.patch.object(ev, "judge_check_report", lambda ctx, papers: {}):
+            self.assertEqual(self.cli("check-report")[0], 1)  # no check at all is not a pass
 
     def test_a_start_without_a_key_makes_no_call(self):
         with mock.patch.dict(os.environ):
@@ -855,7 +971,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("STOPPED AT THE CAP", text)
         self.assertEqual(self.client.requests, [])
-        self.assertFalse((self.work / "run.lock").exists())
+        self.assert_the_lock_is_free()
 
     def test_a_cap_above_the_approved_amount_cannot_be_typed(self):
         with self.assertRaises(ValueError):

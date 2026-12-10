@@ -26,3 +26,6 @@ jobs:
 
       - name: Run repository smoke tests
         run: python3 scripts/smoke_test_repo.py
+
+      - name: Run the tests of the with/without test program
+        run: python3 evals/with-without/test_run_eval.py

@@ -48,7 +48,7 @@ The PDF files are not in this repository. Three of the ten papers print an open 
 2. **Two reviews.** `claude-opus-5-5` gets the paper and the request, once with the skill text and once without.
 3. **Plain lists.** A separate call to `claude-fable-5-2` sees one review and nothing else, and rewrites it as a plain list of findings: no headings, no tables, no scores, no emojis (`prompts/flatten.md`). Both reviews go through this step. It hides the skill's report format from the judge.
 4. **The judge.** `claude-fable-5-2` gets the paper, the key points and the two lists, named "list 1" and "list 2" (`prompts/judge.md`). It is not told that a skill exists, or what differs between the lists. For each key point and each list it says "found", "wrong" or "missing". It names statements that contradict the paper, and correct points that are not among the key points. Then it picks list 1, list 2, tie, or both poor. It is told that a longer list is not a better list.
-5. **Order.** Which review is list 1 comes from a fixed table (seed 20261210 in `run_eval.py`). In 15 of the 30 pairs the review with the skill is list 1.
+5. **Order.** Which review is list 1 comes from a fixed table (seed 20261210 in `run_eval.py`). In 15 of the 30 pairs the review with the skill is list 1. The order is saved with each judgment, and the scores are read from there.
 6. **Three runs.** Every paper is reviewed and judged 3 times. That gives 10 papers x 3 runs = 30 pairs. In all: 10 key-point calls, 60 reviews, 60 plain lists and 30 judgments.
 7. **A human read.** The repository owner reads 3 pairs of plain lists without knowing which is which, and picks the better one. The pairs are run 1 of P04, P06 and P08. He sees the two lists in the order the judge saw them. His picks are reported next to the judge's.
 
@@ -95,7 +95,7 @@ The pilot ends with seven extra judge calls. Each has a known right answer.
 | Same pair again | The pilot pair of one paper, judged a second time. | the pick is the same, and the found counts differ by at most 1 per list |
 | Order turned around | The pilot pair of the other paper, with list 1 and list 2 swapped. | the two judgments do not pick opposite reviews, and the found counts differ by at most 2 per review |
 
-If a check fails, the full run does not start. The judge prompt is corrected, the change is listed under "Changes", and the checks run again.
+The full run starts only when all seven checks pass. A check with no result does not count as passed. That happens when the judge's answer cannot be used, or when the list for the damaged-list check has fewer than 2 numbers to change. In both cases the judge prompt or the check is corrected, the change is listed under "Changes", and a new pilot round runs.
 
 ## When something goes wrong
 
@@ -107,7 +107,8 @@ If a check fails, the full run does not start. The judge prompt is corrected, th
 - An answer that was cut off at the length limit, and a refusal, are kept and reported. That pair is not scored. It does not count as a bad review.
 - If the judge does not grade every key point exactly once, the pair is not scored.
 - If an answer comes from a model other than the one that was asked, the program stops and the answer is not kept.
-- A paper with fewer than 2 scored pairs is left out of the main result and named.
+- A run keeps the inputs of its first start: the paper files, the prompts, the settings and the skill text. A later start with a different one is refused. So answers made from different inputs are never mixed in one run.
+- A paper with fewer than 2 scored pairs is left out of the main result and named. Its scored pair still counts in the figures that are reported without a test.
 - If more than 3 of the 30 pairs are not scored, the report says that the test did not run as planned.
 
 ## Limits
@@ -151,7 +152,7 @@ python3 evals/with-without/test_run_eval.py
 python3 evals/with-without/run_eval.py selftest
 ```
 
-A paid run needs the package in `requirements.txt`, an API key in the environment variable `ANTHROPIC_API_KEY`, a work folder outside this repository, and a small JSON file that maps each paper id to its PDF file on your computer. The program never prints the key.
+A paid run needs macOS or Linux, the package in `requirements.txt`, an API key in the environment variable `ANTHROPIC_API_KEY`, a work folder outside this repository, and a small JSON file that maps each paper id to its PDF file on your computer. The program never prints the key. Only one run can use a work folder at a time.
 
 ```bash
 git show <commit>:research-critic/SKILL.md > <work folder>/skill.md

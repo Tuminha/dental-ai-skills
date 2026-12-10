@@ -250,43 +250,36 @@ class Ledger:
 
 
 class RunLock:
-    """Two programs adding up the same ledger at once could pass the cap together, so only one may run."""
+    """Two programs adding up the same ledger at once could pass the cap together, so only one may run.
+
+    The operating system holds the lock for as long as this program keeps the file open. The lock ends
+    with the program, however the program ends, so a lock file that was left behind blocks nobody.
+    """
 
     def __init__(self, folder):
         self.path = pathlib.Path(folder) / "run.lock"
-        self.held = False
+        self._handle: int | None = None
 
     def acquire(self) -> None:
+        import fcntl  # macOS and Linux; a paid run is not supported on Windows
+
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        for _ in range(2):
-            try:
-                handle = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            except FileExistsError:
-                owner = self.path.read_text(encoding="utf-8").strip()
-                if owner.isdigit() and _alive(int(owner)):
-                    raise RuntimeError(f"another run (process {owner}) is using {self.path.parent}")
-                self.path.unlink(missing_ok=True)  # left behind by a run that has ended
-                continue
-            os.write(handle, str(os.getpid()).encode())
+        handle = os.open(self.path, os.O_CREAT | os.O_RDWR)
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            owner = os.pread(handle, 32, 0).decode("ascii", "replace").strip()
             os.close(handle)
-            self.held = True
-            return
-        raise RuntimeError(f"could not take the lock in {self.path.parent}")
+            raise RuntimeError(f"another run (process {owner or 'not known yet'}) is using "
+                               f"{self.path.parent}") from None
+        os.ftruncate(handle, 0)
+        os.pwrite(handle, str(os.getpid()).encode(), 0)  # only for the message above
+        self._handle = handle
 
     def release(self) -> None:
-        if self.held:
-            self.path.unlink(missing_ok=True)
-            self.held = False
-
-
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+        if self._handle is not None:
+            os.close(self._handle)  # closing the file gives the lock up; the file itself stays
+            self._handle = None
 
 
 # ------------------------------------------------------------------- requests
@@ -328,9 +321,14 @@ def numbered(items: list) -> str:
     return "\n".join(f"{i}. {' '.join(str(item).split())}" for i, item in enumerate(items, 1))
 
 
-def judge_request(pdf_b64: str, key_points: list, list_1: list, list_2: list, instructions: str) -> dict:
+def key_points_block(key_points: list) -> str:
+    """The key points exactly as the judge gets them. The same text shows later which key points the judge saw."""
     keys = "\n".join(f"{k['id']}. {k['point']}" for k in key_points)
-    text = (f"{instructions}\n\n<key_points>\n{keys}\n</key_points>\n\n"
+    return f"<key_points>\n{keys}\n</key_points>"
+
+
+def judge_request(pdf_b64: str, key_points: list, list_1: list, list_2: list, instructions: str) -> dict:
+    text = (f"{instructions}\n\n{key_points_block(key_points)}\n\n"
             f"<list_1>\n{numbered(list_1)}\n</list_1>\n\n<list_2>\n{numbered(list_2)}\n</list_2>")
     return _request("judge", [document_block(pdf_b64), {"type": "text", "text": text}], JUDGE_SCHEMA)
 
@@ -455,7 +453,11 @@ def _mean(values: list):
 
 
 def summarize(pairs: list) -> dict:
-    """The result as the plan defines it. The paper is the unit: its score is the mean over its runs."""
+    """The result as the plan defines it. The paper is the unit: its score is the mean over its runs.
+
+    A paper with too few scored pairs is left out of the main result only. The other figures are
+    counted per review, so they use every scored pair.
+    """
     by_paper: dict[str, list] = {}
     for pair in pairs:
         by_paper.setdefault(pair["paper"], []).append(pair)
@@ -475,10 +477,10 @@ def summarize(pairs: list) -> dict:
     verdict = "not shown"
     if p_value < 0.05:
         verdict = "shown: with the skill is better" if wins > losses else "shown: without the skill is better"
-    scored = [pair for pair in pairs if pair["paper"] in per_paper]
     mean_share = {arm: _mean([row[arm] for row in per_paper.values()]) for arm in ARMS}
     return {
-        "n_pairs": len(scored),
+        "n_pairs": len(pairs),
+        "n_pairs_in_main_result": sum(row["pairs"] for row in per_paper.values()),
         "papers_with_better": wins,
         "papers_without_better": losses,
         "papers_equal": sum(1 for row in per_paper.values() if row["winner"] == "equal"),
@@ -487,10 +489,10 @@ def summarize(pairs: list) -> dict:
         "verdict": verdict,
         "mean_share_found": mean_share,
         "mean_difference": mean_share["with"] - mean_share["without"] if per_paper else None,
-        "mean_key_points_wrong": {arm: _mean([pair[arm]["wrong"] for pair in scored]) for arm in ARMS},
-        "mean_wrong_statements": {arm: _mean([pair[arm]["wrong_statements"] for pair in scored]) for arm in ARMS},
-        "mean_extra_valid": {arm: _mean([pair[arm]["extra_valid"] for pair in scored]) for arm in ARMS},
-        "picks": {pick: sum(1 for pair in scored if pair["pick"] == pick)
+        "mean_key_points_wrong": {arm: _mean([pair[arm]["wrong"] for pair in pairs]) for arm in ARMS},
+        "mean_wrong_statements": {arm: _mean([pair[arm]["wrong_statements"] for pair in pairs]) for arm in ARMS},
+        "mean_extra_valid": {arm: _mean([pair[arm]["extra_valid"] for pair in pairs]) for arm in ARMS},
+        "picks": {pick: sum(1 for pair in pairs if pair["pick"] == pick)
                   for pick in ("with", "without", "tie", "both_poor")},
         "per_paper": per_paper,
     }
@@ -909,13 +911,16 @@ def stage_judge(ctx: Ctx, papers, runs) -> list:
             ctx.note(f"judge {paper}: skipped, no frozen key points")
             continue
         for run in runs:
-            lists = [findings_of(ctx, paper, arm, run) for arm in table[(paper, run)]]
+            order = table[(paper, run)]
+            lists = [findings_of(ctx, paper, arm, run) for arm in order]
             if lists[0] is None or lists[1] is None:
                 ctx.note(f"judge {paper} r{run}: skipped, the pair of plain lists is not complete")
                 continue
 
-            def job(paper=paper, run=run, keys=keys, lists=lists):
-                return ctx.call_once("judge", f"{paper}_r{run}", {"paper": paper, "run": run},
+            def job(paper=paper, run=run, keys=keys, lists=lists, order=order):
+                # The order goes on file with the judgment. The scores are read from there, not worked out again.
+                meta = {"paper": paper, "run": run, "list_1": order[0], "list_2": order[1]}
+                return ctx.call_once("judge", f"{paper}_r{run}", meta,
                                      lambda: judge_request(pdf_b64(ctx.pdfs[paper]), keys, lists[0], lists[1],
                                                            ctx.prompts["judge"]))
             jobs.append((f"judge {paper} r{run}", job))
@@ -949,14 +954,15 @@ def _why_not_scored(ctx: Ctx, paper: str, run: int, keys):
     problems = judgement_problems(judgement, [key["id"] for key in keys])
     if problems:
         return "judge: " + "; ".join(problems)
-    if any(f"{key['id']}. {key['point']}" not in judge.get("request_text", "") for key in keys):
+    if key_points_block(keys) not in judge.get("request_text", ""):
         return "judge: the key points on file are not the ones the judge saw"
+    if {judge["meta"].get("list_1"), judge["meta"].get("list_2")} != set(ARMS):
+        return "judge: the order of the two lists is not on file"
     return None
 
 
 def build_results(ctx: Ctx, papers, runs) -> dict:
     """Map every judged pair back to its two arms and compute the result. Unscored pairs are listed, not hidden."""
-    table = order_table(ctx.papers)
     pairs, not_scored = [], []
     for paper in papers:
         keys = key_points_of(ctx, paper)
@@ -965,8 +971,9 @@ def build_results(ctx: Ctx, papers, runs) -> dict:
             if reason:
                 not_scored.append({"paper": paper, "run": run, "reason": reason})
                 continue
-            judgement = json.loads(read_record(ctx.path("judge", f"{paper}_r{run}"))["text"])
-            order = table[(paper, run)]
+            judge = read_record(ctx.path("judge", f"{paper}_r{run}"))
+            judgement = json.loads(judge["text"])
+            order = (judge["meta"]["list_1"], judge["meta"]["list_2"])  # as it was when the judge saw the pair
             pairs.append({"paper": paper, "run": run, "n_key": len(keys), "order": list(order),
                           **unblind(judgement, order), "judge_reason": judgement["reason"]})
     results = {"pairs": pairs, "not_scored": not_scored, "ran_as_planned": len(not_scored) <= NOT_SCORED_LIMIT,
@@ -1027,7 +1034,6 @@ def _by_list(record, key_ids):
 def judge_check_report(ctx: Ctx, papers) -> dict:
     """Pass or fail for each judge check, by the rules written in the plan before any result."""
     first, second = papers
-    table = order_table(ctx.papers)
     ids = {paper: [key["id"] for key in key_points_of(ctx, paper)] for paper in papers}
 
     def got(name: str, paper: str):
@@ -1061,11 +1067,11 @@ def judge_check_report(ctx: Ctx, papers) -> dict:
         lambda r: (r["pick"] == original["pick"]
                    and all(abs(r[w]["found"] - original[w]["found"]) <= 1 for w in ("list_1", "list_2"))),
         first_judgement=original)
-    order = table[(second, 1)]
     straight = read_record(ctx.path("judge", f"{second}_r1"))
     swapped = read_record(ctx.path("judge-check", f"{second}_swap"))
     pair = None
     if _by_list(straight, ids[second]) and _by_list(swapped, ids[second]):
+        order = (straight["meta"]["list_1"], straight["meta"]["list_2"])
         pair = {"straight": unblind(json.loads(straight["text"]), order),
                 "swapped": unblind(json.loads(swapped["text"]), (order[1], order[0]))}
     report[f"{second}_swap"] = verdict(
@@ -1095,6 +1101,31 @@ def measured_costs(work_dir) -> dict:
         record = read_json(path)
         costs.setdefault(record["meta"]["stage"], []).append(record["cost_usd"])
     return costs
+
+
+def pin_inputs(path, inputs: dict, advice: str) -> None:
+    """Keep what a run was first started with. A later start with something else is refused,
+    so that answers made from different inputs are never mixed."""
+    on_file = read_record(path) or {}
+    changed = sorted(name for name, value in inputs.items() if name in on_file and on_file[name] != value)
+    if changed:
+        raise SystemExit(f"not the same as in an earlier start: {', '.join(changed)}. Nothing was run. {advice}")
+    if set(inputs) - set(on_file):
+        write_json(path, {**on_file, **inputs})
+
+
+def pin_run_inputs(ctx: Ctx, papers) -> None:
+    """The papers, the seed and the key-point request belong to the whole test. The rest belongs to one run."""
+    whole_test = {"seed": SEED, "paper list": list(ctx.papers), "prompt keypoints": sha256_text(ctx.prompts["keypoints"]),
+                  "settings keypoints": SETTINGS["keypoints"],
+                  **{f"paper file {paper}": _file_sha256(ctx.pdfs[paper]) for paper in papers}}
+    one_run = {**{f"prompt {name}": sha256_text(ctx.prompts[name]) for name in ("review_request", "flatten", "judge")},
+               **{f"settings {stage}": SETTINGS[stage] for stage in ("review", "flatten", "judge")}}
+    if ctx.skill_text:
+        one_run["skill text"] = sha256_text(ctx.skill_text)
+    pin_inputs(pathlib.Path(ctx.work_dir) / "inputs.json", whole_test,
+               "The key points and every run in this work folder were made with the earlier one.")
+    pin_inputs(pathlib.Path(ctx.run_dir) / "inputs.json", one_run, "A change needs a new --run-name.")
 
 
 def remaining_calls(ctx: Ctx, stages, papers, runs) -> dict:
@@ -1165,13 +1196,15 @@ def cmd_run(args) -> int:
     papers, runs = _paper_ids(args.papers, known_ids), _run_numbers(args.runs)
     import anthropic  # needed only for paid calls, so the tests run without it
 
-    ctx = _context(args, client=anthropic.Anthropic(max_retries=0), cap=args.cap_usd, verbose=True)
-    missing = [paper for paper in papers if paper not in ctx.pdfs or not ctx.pdfs[paper].exists()]
-    if missing:
-        raise SystemExit(f"no PDF file for: {', '.join(missing)}. Nothing was run.")
-    lock = RunLock(ctx.work_dir)
+    lock = RunLock(pathlib.Path(args.work_dir).expanduser().resolve())
     lock.acquire()
     try:
+        # The ledger is read only now. Until the lock was free, another run could still add to it.
+        ctx = _context(args, client=anthropic.Anthropic(max_retries=0), cap=args.cap_usd, verbose=True)
+        missing = [paper for paper in papers if paper not in ctx.pdfs or not ctx.pdfs[paper].exists()]
+        if missing:
+            raise SystemExit(f"no PDF file for: {', '.join(missing)}. Nothing was run.")
+        pin_run_inputs(ctx, papers)
         append_line(ctx.work_dir / "manifest.jsonl", {
             "ts": now(), "stages": stages, "papers": papers, "runs": runs, "run_name": args.run_name,
             "cap_usd": ctx.ledger.cap, "workers": ctx.workers, "seed": SEED, "settings": SETTINGS,
@@ -1286,7 +1319,12 @@ def cmd_check_report(args) -> int:
     words = {True: "passed", False: "FAILED", None: "no result"}
     for name, row in report.items():
         print(f"{name}: {words[row['passed']]} {row.get('note', '')}".rstrip())
-    return 0 if all(row["passed"] is not False for row in report.values()) else 1
+    # A check with no result is not a pass: the plan lets the full run start only when every check passed.
+    if report and all(row["passed"] is True for row in report.values()):
+        print(f"All {len(report)} checks passed. The full run may start.")
+        return 0
+    print("Not every check passed. The full run must not start.")
+    return 1
 
 
 def cmd_scan(args) -> int:
