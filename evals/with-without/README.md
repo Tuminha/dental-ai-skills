@@ -1,6 +1,6 @@
 # With and without the skill: a blind test of Research Critic
 
-**Status on 2026-12-10: plan only. No model has been called and there is no result yet.**
+**Status on 2026-12-10: the pilot is done and the full run has not started. There is no result yet.**
 
 This folder holds one test with one question:
 
@@ -122,6 +122,7 @@ The program enforces this. Until every judge check of a pilot round has passed, 
 - One request wording, one reviewer model, one thinking setting (adaptive thinking, medium effort).
 - The judge (`claude-fable-5-2`) and the reviewer (`claude-opus-5-5`) come from the same company, and the judge model also drafts the key points. The assistant that checks the key points against the papers runs on the judge model too. The owner's check of 3 key-point lists and his blind read of 3 pairs are the only human checks.
 - Key points drafted by a model may favour what a model notices without the skill. This is why correct points outside the key points are counted too.
+- Known from the pilot, before the full run: in the two pilot pairs the judge marked 39 of the 40 key points as found, 20 of 20 for the reviews without the skill and 19 of 20 for the reviews with it. If the other papers go the same way, the main result has little room to show a difference in either direction. The count of correct points outside the key points has the same problem: the judge names at most 8 per list, and all four pilot lists reached 8.
 - The judge checks statements against the paper only. A statement that rests on knowledge from outside the paper, for example a threshold from another study, is not counted as correct and not counted as wrong. So an invented reference or an invented threshold would not be caught here.
 - The plain-list step can lose or blur content. It is the same step for both reviews.
 - The plain lists can still carry traces of how a review was built, for example the order of its points. So the judge may be able to tell the two lists apart, even though it is not told what differs.
@@ -132,7 +133,23 @@ The program enforces this. Until every judge check of a pilot round has passed, 
 
 List prices on 2026-12-10, in USD per million tokens: `claude-opus-5-5` 4 for input and 20 for output, `claude-fable-5-2` 8 for input and 40 for output.
 
-Rough estimate before any call: 60 to 120 USD for everything. This is not measured. The pilot measures it, and the measured cost will be written here.
+Rough estimate before any call: 60 to 120 USD for everything.
+
+Measured in the pilot on 2026-12-10 (P02 and P09, 8 and 7 pages, one run each):
+
+| Call | Calls | Mean cost per call, USD |
+|---|---|---|
+| Key points | 2 | 0.50 |
+| Review with the skill | 2 | 0.52 |
+| Review without the skill | 2 | 0.25 |
+| Plain list of the review with the skill | 2 | 0.36 |
+| Plain list of the review without the skill | 2 | 0.20 |
+| Judgment | 2 | 0.60 |
+| Judge check | 7 | 0.48 |
+
+The pilot cost 8.26 USD in all. One pair (two reviews, two plain lists, one judgment) cost 1.94 USD on average. The skill text adds 15,053 input tokens to a review. The reviews with the skill were about twice as long as the reviews without it: 3,268 and 3,632 words against 1,677 and 2,010. That is why their calls cost about twice as much.
+
+Projection for the full run, not a measurement: the ten papers have 10 pages on average, against 7.5 in the pilot, and the paper goes along with every review and every judgment. With answers as long as in the pilot, that gives about 2.1 USD per pair, so about 63 USD for the 30 pairs, and about 5 USD for the key points of the other 8 papers. The whole test would then cost about 75 USD. The report will give the real figure.
 
 The owner set a cap of 120 USD for the whole test. The program enforces it, and it refuses a higher cap. Before every call it writes down the most that the call could cost, and it refuses the call if the total could pass the cap. It also refuses to start when the measured cost per call says that the remaining calls will not fit under the cap.
 
@@ -146,6 +163,7 @@ The program's count is on the safe side. A try that broke, ended early or hung a
 ## Changes
 
 - 2026-12-10. Plan published, before any model call. Skill text for the pilot: `research-critic/SKILL.md` at commit `7402afe96434`, sha256 `aec32455d3407217195a80fb3a45983788fddc4b8b87eb69349288ddc134db06`. The commit for the full run will be named here before the full run starts.
+- 2026-12-10. Pilot round run for P02 and P09, run 1. All seven judge checks passed. The key points of P02 and P09 are frozen and added to `keypoints/`, 10 for each paper. For P09, 13 of the 14 drafted points passed the check. The measured cost is written under "Cost", and what the pilot showed about the main result is written under "Limits". No prompt and no setting was changed.
 
 ## How to run it
 
