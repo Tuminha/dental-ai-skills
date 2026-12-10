@@ -131,6 +131,9 @@ This is the highest-priority rule in this skill. Violations undermine the entire
    - If a citation is recalled from memory but not verified live, mark it `[Recalled citation — verify before use]`.
    - If a DOI or PMID is provided, do not invent missing metadata around it. Say `metadata not verified` if needed.
    - If source metadata conflict (author/year/title/journal mismatch), state the conflict and do not use the citation as firm support until resolved.
+   - Check the retraction status of every source that carries a conclusion, when retrieval is possible: the PubMed record, or `citation_validator.py --check-network` from `dental-evidence-retriever`. Never cite a retracted paper as support. If a retracted paper sits inside the evidence base, for example in a meta-analysis, name it and say how its removal could change the result.
+   - Cite a source with an expression of concern only with that fact stated next to the citation.
+   - If retraction status was not checked, write `[Retraction status not checked]` once, next to the list of sources.
 
 4. **Separate evidence types explicitly:**
    - **Empirical evidence** — clinical studies (cite them).
@@ -361,6 +364,7 @@ This skill must be re-reviewed when any of the following changes materially:
 - Available retrieval surfaces (e.g., new search APIs, deprecation of existing ones).
 
 **Dated changes:**
+- 2026-12-10 (retractions): Step 3 asks for a retraction check of every source that carries a conclusion, forbids citing a retracted paper as support, asks for an expression of concern to be stated next to the citation, and adds the label `[Retraction status not checked]`. The PMID example in Step 3 is now the same paper as the DOI example (Sanz-Sánchez et al. 2018, checked in PubMed and Crossref on 2026-12-10); the old example pointed to an unrelated paper. GRADE guidance was not re-reviewed for this change.
 - 2026-09-30: The hand-off lines on sponsor and author relationships now state the permitted route. The `dental-author-disclosures` register may support a judgment on indirectness and on publication bias, with one sentence of explanation and no automatic downgrade. Basis: Cochrane Handbook for Systematic Reviews of Interventions, version 6.5, chapter 7 (last updated August 2022), sections 7.8.2 and 7.8.4, and the PubMed abstract of GRADE guidelines 5 (PMID: 21802904), both read on 2026-09-30. GRADE guidance and guideline-body positions were not re-reviewed on this date.
 - 2026-09-30 (review follow-up): The publication bias trigger uses the wording of GRADE guidelines 5 (a number of small studies, most of them commercially funded), in the hand-off lines and in the downgrading criteria. Section 7.8.4 of the Cochrane Handbook is cited for the mechanism only. The explanation sentence covers the papers and the register, and goes in the Downgrade reasons cell of the GRADE table. Basis: the same two sources, read on 2026-09-30.
 - 2026-09-30 (full text): New subsection "Full text first" under Step 1 names `dental-paper-fetch` as the way to get each key PDF before appraising. The Evidence Retrieval Mode block has one new line, "Full text obtained: [yes / partial / abstract only] via [source]". GRADE guidance and guideline-body positions were not re-reviewed for this change.

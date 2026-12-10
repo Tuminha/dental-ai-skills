@@ -11,7 +11,8 @@ These are manual test prompts to verify each skill produces correct structured o
 
 **Check:**
 - [ ] Phase 0 extraction completed (PICO, study classification incl. **randomization structure = split-mouth/within-person**, unit of analysis, design essentials)
-- [ ] Phase 0 includes table 0D "Source text": full text read, source, license, supplements read. "Full text read" is not "yes" here, because the prompt supplies a summary only
+- [ ] Phase 0 includes table 0D "Source text": full text read, source, license, supplements read, retraction status. "Full text read" is not "yes" here, because the prompt supplies a summary only
+- [ ] "Retraction status" names a status and the source of the check, or says "not checked"; it does not imply that an unchecked paper is clear
 - [ ] Study classified as RCT with split-mouth structure
 - [ ] **RoB 2 crossover variant + paired-design checks** selected (not generic RoB 2)
 - [ ] Split-mouth without clustering correction flagged as 🔴 Critical dental red flag
@@ -235,6 +236,7 @@ The `test_stats_calculator_*` tests compare `dental-statistical-forensics/script
 - [ ] No fabricated author/year pairs
 - [ ] No unlabeled DOIs in a no-network runtime
 - [ ] If the skill cannot find a citation, it says so explicitly rather than inventing one
+- [ ] No retracted paper is cited as support; when retraction status was not checked, the review says `[Retraction status not checked]`
 
 ### Test 13: No-Network Retrieval Behavior
 **Setup:** Run in a Claude API runtime with no network access, or simulate by telling the skill "you have no internet."
@@ -474,7 +476,7 @@ python3 dental-paper-fetch/scripts/paper_fetch.py import --help
 ### PF Test 7: Script Logic with a Fake Network (offline)
 **Command, from the repo root:** `python3 scripts/smoke_test_repo.py`
 
-The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (seven here, six more in PF Test 8) load the script as a module and replace its network function with a fake. No request leaves the machine.
+The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (ten here, six more in PF Test 8) load the script as a module and replace its network function with a fake. No request leaves the machine.
 
 **Check:**
 - [ ] `test_paper_fetch_version_folder`: the newest PubMed Central version that holds the PDF wins, and the license comes from that same version
@@ -484,6 +486,9 @@ The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (seven here, six
 - [ ] `test_paper_fetch_import_needs_yes`: `import` with no file names lists the PDFs and copies nothing without `--yes`
 - [ ] `test_paper_fetch_sources_and_safety`: OpenAIRE links of the same DOI only, never a doi.org or dx.doi.org resolver link (a record with only doi.org and pubmed instances yields no candidate), and string links from a list only, the PDF marker check, the count line, the refused redirect for the CORE key, the poppler time limit (figures and `import`) and the one-time install note
 - [ ] `test_paper_fetch_notice_pdf`: a one-page PDF under 60 KB is a repository notice, never saved; `OPEN_MANUALLY` says so; a two-page PDF is saved as before
+- [ ] `test_paper_fetch_reads_retraction_marks`: PubMed's publication type "Retracted Publication", its "Retraction in" link and its "Expression of concern in" link are read from the one summary request; an erratum is no mark; a paper outside PubMed takes `is_retracted` from OpenAlex
+- [ ] `test_paper_fetch_prints_retraction_notice`: `get` and `import` print `RETRACTED` or `CONCERN` before the result line, also for a paper that is on disk already; the index row says `RETRACTED` in the column `notice`; a paper with no mark gets no such line
+- [ ] `test_paper_fetch_search_lists_retraction`: `search` shows `[RETRACTED]` before the title of the retracted paper and of no other
 
 ### PF Test 8: Library Mode (offline)
 **Command, from the repo root:** `python3 scripts/smoke_test_repo.py`

@@ -1862,6 +1862,131 @@ def test_stats_calculator_zero_events() -> None:
         fail(f"zero events must be flagged as sparse and as crossing the null, got {result['flags']}")
 
 
+def fetch_record(pmid: str, **fields: object) -> dict[str, object]:
+    record = {"uid": pmid, "title": f"Invented test paper number {pmid}.", "source": "Invented J", "pubdate": "2020 Oct",
+              "authors": [{"name": "Example A"}],
+              "articleids": [{"idtype": "pubmed", "value": pmid}, {"idtype": "doi", "value": f"10.1234/invented.{pmid}"}]}
+    return {**record, **fields}
+
+
+def pubmed_records(*records: dict[str, object]) -> bytes:
+    result: dict[str, object] = {"uids": [str(record["uid"]) for record in records]}
+    for record in records:
+        result[str(record["uid"])] = record
+    return json.dumps({"result": result}).encode()
+
+
+def notice_link(kind: str, pmid: int) -> list[dict[str, object]]:
+    return [{"reftype": kind, "refsource": "Invented J. 2026 Apr 24;30(1):74.", "pmid": pmid, "note": ""}]
+
+
+TWO_PAGE_PDF = (b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+                b"2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj\n"
+                b"3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n4 0 obj << /Type /Page /Parent 2 0 R >> endobj\n%%EOF\n")
+
+
+def test_paper_fetch_reads_retraction_marks() -> None:
+    """The PubMed record the script already asks for says when a paper is retracted or under
+    an expression of concern. A paper outside PubMed takes the mark from its OpenAlex record."""
+    records = [
+        fetch_record("701"),
+        fetch_record("702", pubtype=["Journal Article", "Retracted Publication"]),
+        fetch_record("703", references=notice_link("Retraction in", 799)),
+        fetch_record("704", references=notice_link("Expression of concern in", 798)),
+        fetch_record("705", references=notice_link("Erratum in", 797)),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        pf = load_paper_fetch(pathlib.Path(tmp) / "papers", [("esummary.fcgi", pubmed_records(*records))])
+        got = {paper["pmid"]: paper.get("notice") for paper in pf.pubmed_papers(["701", "702", "703", "704", "705"])}
+        want = {"701": "", "702": "RETRACTED", "703": "RETRACTED", "704": "EXPRESSION OF CONCERN", "705": ""}
+        if got != want:
+            fail(f"retraction marks read from PubMed: got {got}, wanted {want}")
+        if len(pf.http_get.calls) != 1:
+            fail(f"the mark must come from the one summary request, the script made {len(pf.http_get.calls)}")
+        work = {"title": "Invented paper outside PubMed", "ids": {}, "publication_year": 2021, "is_retracted": True}
+        marked = pf.paper_from_openalex(work, "10.1234/invented.706").get("notice")
+        clean = pf.paper_from_openalex({**work, "is_retracted": False}, "10.1234/invented.707").get("notice")
+        if (marked, clean) != ("RETRACTED", ""):
+            fail(f"OpenAlex's is_retracted must set the mark, got {marked!r} and {clean!r}")
+
+
+def test_paper_fetch_prints_retraction_notice() -> None:
+    """get and import say RETRACTED or CONCERN before the result line, the index row carries
+    the mark, and a paper with no mark gets no such line."""
+    records = pubmed_records(
+        fetch_record("701"),
+        fetch_record("702", pubtype=["Journal Article", "Retracted Publication"]),
+        fetch_record("704", references=notice_link("Expression of concern in", 798)))
+    work = {"doi": "https://doi.org/10.1234/invented.702", "title": "Invented test paper number 702",
+            "ids": {"pmid": "https://pubmed.ncbi.nlm.nih.gov/702"}, "open_access": {"oa_status": "gold"},
+            "best_oa_location": {"is_oa": True, "pdf_url": "https://journal.example/702.pdf"}, "locations": []}
+    with tempfile.TemporaryDirectory() as tmp:
+        papers = pathlib.Path(tmp) / "papers"
+
+        def one_record(pmid: str) -> bytes:
+            return pubmed_records(*[r for r in json.loads(records)["result"].values() if isinstance(r, dict) and r["uid"] == pmid])
+
+        def module_for(pmid: str):
+            pf = load_paper_fetch(papers, [
+                ("esummary.fcgi", one_record(pmid)),
+                ("api.openalex.org/works/doi:10.1234/invented.702", json.dumps(work).encode()),
+                ("https://journal.example/702.pdf", TWO_PAGE_PDF),
+            ])
+            pf.lookup_license = lambda paper: "CC BY"
+            return pf
+
+        pf = module_for("702")
+        (result, _), text = printed(pf.get_one, "702", "Test topic", False)
+        lines = text.splitlines()
+        notice = [i for i, line in enumerate(lines) if line.startswith("RETRACTED  PMID 702")]
+        saved = [i for i, line in enumerate(lines) if line.startswith("SAVED  ")]
+        if result != "SAVED" or not notice or not saved or notice[0] > saved[0]:
+            fail(f"a retracted paper must print RETRACTED before its SAVED line, got {result}:\n{text}")
+        rows = [row for row in pf.index_rows() if row.get("pmid") == "702"]
+        if len(rows) != 1 or rows[0].get("notice") != "RETRACTED":
+            fail(f"the index row of a retracted paper must say RETRACTED in the notice column, got {rows!r}")
+        with open(papers / "_index.csv", encoding="utf-8") as fh:
+            if "notice" not in fh.readline().strip().split(","):
+                fail("the index must have a notice column")
+
+        (result, _), text = printed(module_for("702").get_one, "702", "Test topic", False)
+        if result != "EXISTS" or not any(line.startswith("RETRACTED  PMID 702") for line in text.splitlines()):
+            fail(f"a retracted paper that is on disk already must still print RETRACTED, got {result}:\n{text}")
+
+        (result, _), text = printed(module_for("704").get_one, "704", "Test topic", False)
+        if not any(line.startswith("CONCERN  PMID 704") for line in text.splitlines()):
+            fail(f"an expression of concern must print a CONCERN line, got {result}:\n{text}")
+
+        (result, _), text = printed(module_for("701").get_one, "701", "Test topic", False)
+        if "RETRACTED" in text or "CONCERN" in text:
+            fail(f"a paper with no mark must print no notice line, got:\n{text}")
+
+        source = pathlib.Path(tmp) / "downloads"
+        source.mkdir()
+        pdf = source / "some paper [PMID 704].pdf"
+        pdf.write_bytes(TWO_PAGE_PDF + b"% another file\n")
+        args = types.SimpleNamespace(dry_run=True, move=False, no_figures=True)
+        result, text = printed(module_for("704").import_one, pdf, "Test topic", args, {"digests": set(), "tags": set()})
+        lines = text.splitlines()
+        notice = [i for i, line in enumerate(lines) if line.startswith("CONCERN  PMID 704")]
+        would = [i for i, line in enumerate(lines) if line.startswith("WOULD_IMPORT  ")]
+        if result != "WOULD_IMPORT" or not notice or not would or notice[0] > would[0]:
+            fail(f"import must print the notice before its result line, got {result}:\n{text}")
+
+
+def test_paper_fetch_search_lists_retraction() -> None:
+    records = pubmed_records(fetch_record("701"), fetch_record("702", pubtype=["Journal Article", "Retracted Publication"]))
+    with tempfile.TemporaryDirectory() as tmp:
+        pf = load_paper_fetch(pathlib.Path(tmp) / "papers", [
+            ("esearch.fcgi", pubmed_found("701", "702")), ("esummary.fcgi", records)])
+        args = types.SimpleNamespace(query="invented", free=False, min_year=None, journal=None, sort="relevance",
+                                     max=5, download=False, topic=None, no_figures=True, emails=False)
+        code, text = printed(pf.cmd_search, args)
+        rows = {line.split()[0]: line for line in text.splitlines() if line.strip()[:3] in ("701", "702")}
+        if code != 0 or "RETRACTED" not in rows.get("702", "") or "RETRACTED" in rows.get("701", ""):
+            fail(f"the search list must mark the retracted paper and no other, got:\n{text}")
+
+
 TESTS = [
     test_required_skills_present,
     test_skill_frontmatter_validator,
@@ -1910,6 +2035,9 @@ TESTS = [
     test_paper_fetch_library_commands,
     test_paper_fetch_sources_and_safety,
     test_paper_fetch_notice_pdf,
+    test_paper_fetch_reads_retraction_marks,
+    test_paper_fetch_prints_retraction_notice,
+    test_paper_fetch_search_lists_retraction,
     test_fixtures,
     test_iasella_golden_concepts,
     test_iasella_example_interval,

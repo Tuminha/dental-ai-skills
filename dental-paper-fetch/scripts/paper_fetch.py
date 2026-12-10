@@ -50,6 +50,11 @@ OpenAlex (gold, hybrid, green, bronze, diamond, closed, or unknown when no recor
 
 Result lines: SAVED, EXISTS, OPEN_MANUALLY (free, but the script could not download it: a
 person must open the link), NO_FREE_COPY (no free legal copy found) or NOT_FOUND.
+A paper that PubMed marks as retracted, or links to an expression of concern, gets a line
+RETRACTED or CONCERN before its result line, and the mark goes in the index column
+"notice". The mark is read from the record the script asks for anyway (PubMed, or OpenAlex
+for a paper outside PubMed, which knows retractions only). It is the state on the day of the
+run: a paper saved earlier may have been retracted since, and an empty cell is not proof.
 A run of `get` or `search --download` ends with one count line, for example:
   SAVED 12: PubMed Central 10, OpenAlex 2 | OPEN_MANUALLY 8 | NO_FREE_COPY 20
 
@@ -104,7 +109,7 @@ from pathlib import Path
 # Everything is saved under PAPERS_DIR; without it, under ./papers in the current directory
 ROOT = Path(os.environ.get("PAPERS_DIR") or "papers").expanduser().absolute()
 INDEX_FIELDS = ["saved_at", "topic", "pmid", "pmcid", "doi", "year", "first_author",
-                "journal", "title", "license", "source", "file", "sha256", "oa_status"]
+                "journal", "title", "license", "source", "file", "sha256", "oa_status", "notice"]
 # One honest identity for every request: APIs, repositories and publisher sites alike
 USER_AGENT = "dental-paper-fetch/1.0 (+https://github.com/Tuminha/dental-ai-skills)"
 # Optional contact address, sent to PubMed (email), OpenAlex and Crossref (mailto) only
@@ -205,6 +210,15 @@ def pubmed_search(term, n, sort="relevance"):
     return r.get("idlist", []), int(r.get("count", 0))
 
 
+def pubmed_notice(record):
+    """RETRACTED, EXPRESSION OF CONCERN or "": PubMed marks a retracted paper by publication
+    type and links the notice. A correction (Erratum in) is no such mark."""
+    links = {ref.get("reftype") for ref in record.get("references") or [] if isinstance(ref, dict)}
+    if "Retracted Publication" in (record.get("pubtype") or []) or "Retraction in" in links:
+        return "RETRACTED"
+    return "EXPRESSION OF CONCERN" if "Expression of concern in" in links else ""
+
+
 def pubmed_papers(pmids):
     if not pmids:
         return []
@@ -225,6 +239,7 @@ def pubmed_papers(pmids):
             "year": (r.get("pubdate") or "")[:4],
             # PubMed names look like "Liu Z" or "van der Berg J": drop the initials
             "first_author": authors[0]["name"].rsplit(" ", 1)[0] if authors else "",
+            "notice": pubmed_notice(r),
         })
     return papers
 
@@ -275,6 +290,7 @@ def paper_from_openalex(w, doi):
         "year": str(w.get("publication_year") or ""),
         "first_author": " ".join((authors[0]["author"].get("display_name") or "").split()[-1:])
         if authors else "",
+        "notice": "RETRACTED" if w.get("is_retracted") else "",
     }
 
 
@@ -987,6 +1003,18 @@ def describe(paper):
     return " | ".join(p for p in parts if p)
 
 
+def print_notice(paper):
+    """One loud line before the result line when the registry marks the paper. The paper is
+    still fetched: a reader may need it to see what a review relied on."""
+    notice = paper.get("notice")
+    if notice == "RETRACTED":
+        print(f"RETRACTED  {describe(paper)}\n"
+              f"       This paper is marked as retracted. Do not use it as valid evidence.")
+    elif notice:
+        print(f"CONCERN  {describe(paper)}\n"
+              f"       An expression of concern is linked to this paper. Read the notice before you use it.")
+
+
 # ---------- commands ----------
 
 def get_one(ident, topic, with_figures=True, show_emails=False):
@@ -998,6 +1026,7 @@ def get_one(ident, topic, with_figures=True, show_emails=False):
         return "NOT_FOUND", ""
     if note:
         print(note)
+    print_notice(paper)
     existing = find_existing(paper)
     if existing:
         print(f"EXISTS  {existing}")
@@ -1320,6 +1349,7 @@ def import_one(pdf, topic, args, seen):
               f"       To file it by hand: rename it with \"[PMID n]\", put it in the topic folder, "
               f"then run: python3 paper_fetch.py get <PMID> --topic \"{topic}\"")
         return result
+    print_notice(paper)
     existing = find_existing(paper)
     if existing or file_tag(paper) in seen["tags"]:
         where = existing or f"[{file_tag(paper)}] from an earlier file in this run"
@@ -1445,7 +1475,7 @@ def cmd_search(args):
     for p in papers:
         print(f"{p['pmid']:>9}  {p['year']:4}  {cites.get(p['pmid'], ''):>5}  "
               f"{'PMC' if p['pmcid'] else '   '}  {p['first_author'][:18]:<18}  "
-              f"{p['journal'][:22]:<22}  {p['title']}")
+              f"{p['journal'][:22]:<22}  {'[' + p['notice'] + '] ' if p.get('notice') else ''}{p['title']}")
     if not args.download:
         return 0
     print()

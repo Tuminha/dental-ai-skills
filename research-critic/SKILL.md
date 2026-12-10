@@ -109,6 +109,9 @@ Record what was read. The reader of the critique must be able to tell an apprais
 | **Source** | user-provided PDF / `dental-paper-fetch` result and source (for example "SAVED, PubMed Central open-access copy") / publisher page |
 | **License** | As stated by the source, for example CC BY or CC BY-NC-ND. If no license is stated, write "not stated". |
 | **Supplements read** | yes / no. If the paper has no supplements, write "none published". |
+| **Retraction status** | not retracted / RETRACTED / expression of concern / not checked. Name the source and the date of the check: the PubMed record, the publisher page, `citation_validator.py --check-network` from `dental-evidence-retriever`, or a `RETRACTED` or `CONCERN` line from `dental-paper-fetch`. |
+
+If the paper is retracted, say so in the first line of the critique and in the Quick Verdict, and name the retraction notice. A retracted paper is not usable evidence, whatever its score: appraise it only to explain what went wrong. If an expression of concern is linked, state it in the Quick Verdict and read the notice before you judge the data. If the status could not be checked in this runtime, write "not checked" and do not imply that the paper is clear.
 
 **Do not proceed to critique until Phase 0 is complete.**
 
@@ -272,6 +275,7 @@ The reviewer writes one sentence saying how the funding and relationship record 
 - Self-citation bias?
 - Peer-reviewed sources?
 - Is contradictory literature acknowledged or conspicuously absent?
+- Does the paper cite retracted publications as support? In dentistry, 84 of 136 retracted publications were cited after their retraction, and 5.4% of the citations analysed noted the retraction (Theis-Mahon and Bakker 2020, PMID 32843870). Check the key references when retrieval is possible. If not, write "references not checked for retraction".
 
 ---
 
@@ -364,7 +368,7 @@ Pass this payload:
 ### Design Essentials Checklist
 [completed checklist]
 ### Source Text
-[completed table 0D: full text read (yes / partial / abstract only), source, license, supplements read]
+[completed table 0D: full text read (yes / partial / abstract only), source, license, supplements read, retraction status]
 
 ---
 
@@ -492,6 +496,7 @@ This skill must be re-reviewed when any of the following changes materially:
 - Cochrane Handbook guidance on funding and conflicts of interest (chapter 7, section 7.8).
 
 **Dated changes:**
+- 2026-12-10 (retractions): Table 0D has a new row, "Retraction status", with the source and date of the check. A retracted paper is named as such in the first line and in the Quick Verdict and is not usable evidence, whatever its score; an expression of concern is stated in the Quick Verdict. Phase 8 asks whether the paper cites retracted publications (Theis-Mahon and Bakker 2020, PMID 32843870, PubMed record read on 2026-12-10). The appraisal tools were not re-reviewed for this change.
 - 2026-09-30: Conflict of interest removed from the Study Credibility Score. The score now has five domains (Design, Methods, Statistics, Bias, Citations) and a total of /15, with bands 13–15, 9–12, 5–8 and 0–4. Phase 7 reports funding and relationships and gives no score. The red flag on sponsorship became a reporting deficiency. Basis: Cochrane Handbook for Systematic Reviews of Interventions, version 6.5, chapter 7 (last updated August 2022), section 7.8.3, read on 2026-09-30. The other appraisal tools were not re-reviewed on this date.
 - 2026-09-30 (review follow-up): Phase 7 limits the permitted route to relationships that are declared in the paper or externally documented, financial, dated within the study period or the journal's stated disclosure period, and tied to a product under study or its maker. The explanation sentence covers the paper and the register. An abstract or excerpt gets "not in the supplied text" and no severity tag. A paper with no disclosure statement counts as a reporting gap. A native tool item on funding or conflict reporting is rated as the tool says. Basis: Cochrane Handbook, version 6.5, chapter 7, sections 7.8.3, 7.8.5 and 7.8.6, and the AMSTAR 2 paper (Shea et al., BMJ 2017;358:j4008, PMID: 28935701), items 10 and 16 and boxes 1 and 2, both read on 2026-09-30.
 - 2026-09-30 (full text): New section "Full text first" names `dental-paper-fetch` as the way to get the PDF before appraising. Phase 0 has a fourth table, "0D. Source text", and the output format has a "Source Text" block under Phase 0. It records whether the full text, part of it or only the abstract was read, the source, the license and whether supplements were read. No appraisal tool was re-reviewed for this change.

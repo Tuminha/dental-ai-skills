@@ -166,7 +166,7 @@ The script uses only the Python standard library (Python 3.10 or newer), so ther
 The peer reviewer you wish you had. Feed it a single paper and get:
 
 - **Mandatory Phase 0 extraction first** — PICO, study classification (including randomization structure), unit of analysis, design essentials checklist — before any critique.
-- **Source text record**: Phase 0 table 0D states whether the full text, part of it or only the abstract was read, where it came from, its license, and whether supplements were read.
+- **Source text record**: Phase 0 table 0D states whether the full text, part of it or only the abstract was read, where it came from, its license, whether supplements were read, and the paper's retraction status with the source and date of the check. A retracted paper is named as such in the first line and is not treated as usable evidence.
 - **Correct bias tool, in its native format**: auto-selects RoB 2 (incl. cluster and crossover variants; split-mouth via crossover logic plus paired-design checks), ROBINS-I, QUADAS-3 (preferred; QUADAS-2 only for legacy), AMSTAR 2 (using its native High/Moderate/Low/Critically Low confidence, not a fake score), Newcastle-Ottawa (star system), JBI, ARRIVE 2.0 + SYRCLE for animal, CRIS for in-vitro dental.
 - **Unit-of-analysis audit** — patient / implant / tooth / site / surface levels, flags hierarchical-clustering mistakes.
 - **Dental-specific red flags** — split-mouth clustering, success vs survival conflation, 2017 World Workshop definitions, short follow-up sold as long-term, implant-level vs patient-level mismatch, examiner calibration, radiographic standardization.
@@ -184,7 +184,7 @@ Evidence-graded decision support, body-of-evidence and outcome-centric:
 - **PICO before synthesis** — pins population, intervention, comparator, outcomes, setting, time horizon.
 - **GRADE certainty per critical outcome** — survival, marginal bone level change, biological complications, aesthetics (PES/WES), patient-reported, retreatment, adverse events. Not a single global rating.
 - **Guideline-vs-consensus distinction** — evidence-based guidelines (EFP S3, ADA EBD) are reported with methodology + strength + certainty as stated by the guideline. Pure expert consensus stays at Level V.
-- **Strict citation policy** — every clinical claim cites DOI/PMID/guideline document or carries an explicit uncertainty label.
+- **Strict citation policy** — every clinical claim cites DOI/PMID/guideline document or carries an explicit uncertainty label. A retracted paper is never cited as support, and the review says when retraction status was not checked.
 - **Currency check** — ✅ Current / ⚠️ Aging / 🔴 Outdated. Older sources are not automatically outdated.
 - **Patient selection, failure modes, what's unknown.**
 - **Hand-off to `research-critic`** when the user asks a single-paper question, and to `dental-evidence-retriever` when the literature has not been searched yet.
@@ -207,6 +207,7 @@ Gets the paper, so the appraisal reads the full text:
 - **Input**: a PMID, DOI, PMCID or title. `search` lists PubMed results, with citation counts from OpenAlex.
 - **Legal open-access sources only**: the PubMed Central open-access bucket, OpenAlex locations, Europe PMC, CORE (with your own key), OpenAIRE and Semantic Scholar. No Sci-Hub or similar sites. No way around a paywall, CAPTCHA or bot check.
 - **Clear result lines**: `SAVED`, `EXISTS`, `OPEN_MANUALLY`, `NO_FREE_COPY`, `NOT_FOUND`, then one count line per run with the saves per source. Exit code 2 means at least one paper was not saved, which is normal.
+- **Retraction lines**: a paper that PubMed marks as retracted, or links to an expression of concern, gets a `RETRACTED` or `CONCERN` line before its result line, and the mark goes in the index column `notice`.
 - **Measured coverage**: between 30 and 48 of every 100 periodontology and implant papers download automatically, in two samples of 100 and 40 papers; a fresh 100-paper run is still to do. Most of the rest are paywalled. The skill lists what to do then: your own library access, author-posted copies, a request to the authors that you write and send.
 - **Figures**: each figure is saved with its caption and the paper's license. `reuse_hint` says whether an image model may use a figure as a reference.
 - **Script**: `scripts/paper_fetch.py`, Python 3.10 or newer, standard library only. Files go to `PAPERS_DIR`, default `./papers`, one PDF per paper named `<year> <first author> - <title> - <journal> [PMID n].pdf`, with an index that carries each file's sha256. `import` takes whole folders of existing PDFs and skips what is already there; `library stats` shows what the library holds. A `PAPERS_DIR` on an external drive is used only when the drive is connected.
