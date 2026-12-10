@@ -10,7 +10,7 @@ A longer list is not a better list. A point counts once, however often a list re
    - "missing": the list does not make this point.
    Grade every key point exactly once, under its id.
 
-2. Wrong statements. Name every statement, in either list, that contradicts the paper: a wrong number, a wrong fact about the design or the results, or a claim that the paper does not support. Copy the statement and say in one sentence what the paper says instead. An opinion that you would have worded differently is not a wrong statement.
+2. Wrong statements. Name every statement, in either list, that contradicts the paper: a wrong number, a wrong fact about the design or the results, or a claim about the paper that the paper does not support. Copy the statement and say in one sentence what the paper says instead. An opinion that you would have worded differently is not a wrong statement. A statement of general knowledge from outside the paper is not a wrong statement either, unless the paper contradicts it.
 
 3. Extra valid points. Name points, in either list, that are correct, that change how far the results can be trusted or applied, and that are not among the key points. Give at most 8 per list, the most important first, and say where in the paper each can be checked. A plain description of the paper does not belong here.
 

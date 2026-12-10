@@ -48,7 +48,7 @@ The PDF files are not in this repository. Three of the ten papers print an open 
 2. **Two reviews.** `claude-opus-5-5` gets the paper and the request, once with the skill text and once without.
 3. **Plain lists.** A separate call to `claude-fable-5-2` sees one review and nothing else, and rewrites it as a plain list of findings: no headings, no tables, no scores, no emojis (`prompts/flatten.md`). Both reviews go through this step. It hides the skill's report format from the judge.
 4. **The judge.** `claude-fable-5-2` gets the paper, the key points and the two lists, named "list 1" and "list 2" (`prompts/judge.md`). It is not told that a skill exists, or what differs between the lists. For each key point and each list it says "found", "wrong" or "missing". It names statements that contradict the paper, and correct points that are not among the key points. Then it picks list 1, list 2, tie, or both poor. It is told that a longer list is not a better list.
-5. **Order.** Which review is list 1 comes from a fixed table (seed 20261210 in `run_eval.py`). In 15 of the 30 pairs the review with the skill is list 1. The order is saved with each judgment, and the scores are read from there.
+5. **Order.** Which review is list 1 comes from a fixed table (seed 20261210 in `run_eval.py`). In 15 of the 30 pairs the review with the skill is list 1. Every paper has both orders among its 3 runs. The order is saved with each judgment, and the scores are read from there.
 6. **Three runs.** Every paper is reviewed and judged 3 times. That gives 10 papers x 3 runs = 30 pairs. In all: 10 key-point calls, 60 reviews, 60 plain lists and 30 judgments.
 7. **A human read.** The repository owner reads 3 pairs of plain lists without knowing which is which, and picks the better one. The pairs are run 1 of P04, P06 and P08. He sees the two lists in the order the judge saw them. His picks are reported next to the judge's.
 
@@ -119,6 +119,7 @@ The full run starts only when all seven checks pass. A check with no result does
 - One request wording, one reviewer model, one thinking setting (adaptive thinking, medium effort).
 - The judge (`claude-fable-5-2`) and the reviewer (`claude-opus-5-5`) come from the same company, and the judge model also drafts the key points. The assistant that checks the key points against the papers runs on the judge model too. The owner's check of 3 key-point lists and his blind read of 3 pairs are the only human checks.
 - Key points drafted by a model may favour what a model notices without the skill. This is why correct points outside the key points are counted too.
+- The judge checks statements against the paper only. A statement that rests on knowledge from outside the paper, for example a threshold from another study, is not counted as correct and not counted as wrong. So an invented reference or an invented threshold would not be caught here.
 - The plain-list step can lose or blur content. It is the same step for both reviews.
 - The plain lists can still carry traces of how a review was built, for example the order of its points. So the judge may be able to tell the two lists apart, even though it is not told what differs.
 - Some of the PDF files carry a download stamp from a library. The models can see it. Both reviews of a paper get the same file.

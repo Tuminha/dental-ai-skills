@@ -1043,6 +1043,16 @@ class FileTests(unittest.TestCase):
         for needle in (OPUS, FABLE, f"seed {ev.SEED}", "120 USD", "sign test"):
             self.assertIn(needle, readme)
 
+    def test_every_paper_of_the_plan_has_both_orders_among_its_runs(self):
+        ids = [paper["id"] for paper in ev.load_papers()]
+        table = ev.order_table(ids)
+        for paper in ids:
+            firsts = [table[(paper, run)][0] for run in range(1, ev.N_RUNS + 1)]
+            self.assertIn(firsts.count("with"), (1, 2), paper)
+        for run in range(1, ev.N_RUNS + 1):
+            self.assertEqual(sum(table[(paper, run)][0] == "with" for paper in ids), 5)
+        self.assertIn("Every paper has both orders among its 3 runs", (HERE / "README.md").read_text(encoding="utf-8"))
+
     def test_the_readme_names_the_papers_for_the_human_checks(self):
         readme = (HERE / "README.md").read_text(encoding="utf-8")
         ids = [paper["id"] for paper in json.loads((HERE / "papers.json").read_text())["papers"]]
