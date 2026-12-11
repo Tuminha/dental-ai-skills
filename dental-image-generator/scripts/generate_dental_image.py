@@ -175,16 +175,30 @@ def api_error_message(error: HTTPError, api_key: str) -> str:
     return f"HTTP {error.code}: {str(message).replace(api_key, '<OPENAI_API_KEY>')}"
 
 
-def save_image(payload: dict, output: str) -> Path:
-    """Write data[0].b64_json to the output file and return its path."""
+def save_image(payload: dict, output: str, overwrite: bool = False) -> Path:
+    """Write data[0].b64_json and return the path of the file written. Without overwrite the
+    file is only ever created, never replaced: when the output file appeared while the request
+    ran, it stays as it is and the paid image goes to the next free name beside it
+    (name-1.png, name-2.png, ...)."""
     items = payload.get("data") or []
     b64 = items[0].get("b64_json") if items and isinstance(items[0], dict) else None
     if not b64:
         raise ValueError("The API returned no image (no data[0].b64_json in the answer).")
+    image = base64.b64decode(b64)
     path = Path(output)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(base64.b64decode(b64))
-    return path
+    if overwrite:
+        path.write_bytes(image)
+        return path
+    target, number = path, 0
+    while True:
+        try:
+            with open(target, "xb") as handle:  # "x": fails when the file exists, replaces nothing
+                handle.write(image)
+            return target
+        except FileExistsError:
+            number += 1
+            target = path.with_name(f"{path.stem}-{number}{path.suffix}")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -265,11 +279,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        path = save_image(payload, args.output)
+        path = save_image(payload, args.output, args.overwrite)
     except ValueError as error:
         print(error)
         return 1
 
+    if path != Path(args.output):
+        print(f"{args.output} appeared while the image was being made and was left as it is. "
+              f"The new image is in {path}.")
     usage = payload.get("usage") or {}
     print(f"Saved {path} ({path.stat().st_size / 1024:.0f} KB)")
     print(

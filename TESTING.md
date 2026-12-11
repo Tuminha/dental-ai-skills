@@ -597,7 +597,7 @@ env -u OPENAI_API_KEY python3 dental-image-generator/scripts/generate_dental_ima
 - [ ] `--dry-run` prints JSON with `url` `https://api.openai.com/v1/images/generations`, `model` `gpt-image-2.5-sunburst` and the clinical preset in front of the prompt; nothing is sent
 - [ ] Without `OPENAI_API_KEY` the run prints one sentence naming the variable and exits with code 2; no file is written
 - [ ] `python3 scripts/smoke_test_repo.py` passes `test_image_generator_cli_offline` and `test_image_generator_fake_api` (the fake Images API checks the request body, the bearer header and the saved bytes)
-- [ ] It also passes `test_image_generator_keeps_existing_file` (an existing output file stays, no request is sent, exit code 1; `--overwrite` replaces it) and `test_image_generator_broken_answer` (a timeout while the answer is read, a dropped connection and an answer that is not JSON end with exit code 1, one plain line and no file)
+- [ ] It also passes `test_image_generator_keeps_existing_file` (an existing output file stays, no request is sent, exit code 1; `--overwrite` replaces it), `test_image_generator_file_appears_during_request` (a file that appears while the request runs stays as it is, the image is saved beside it under the next free name, exit code 0; `--overwrite` replaces it) and `test_image_generator_broken_answer` (a timeout while the answer is read, a dropped connection and an answer that is not JSON end with exit code 1, one plain line and no file)
 
 **Script, live, paid, one image:**
 ```bash

@@ -2363,6 +2363,56 @@ def test_image_generator_keeps_existing_file() -> None:
             os.environ["OPENAI_API_KEY"] = kept
 
 
+def test_image_generator_file_appears_during_request() -> None:
+    """The output file was not there when the run started, but it is when the paid image comes
+    back. The file stays as it is and the image goes to the next free name beside it."""
+    pixels = b"\x89PNG\r\n\x1a\nnew-image-bytes"
+    theirs = b"written by another program"
+
+    class AppearsMeanwhile(FakeImagesApi):
+        appear: list[pathlib.Path] = []
+
+        def __call__(self, request, timeout: float = 0) -> io.BytesIO:
+            for path in self.appear:  # another program writes these while the request runs
+                path.write_bytes(theirs)
+            return super().__call__(request, timeout)
+
+    fake = AppearsMeanwhile(pixels)
+    module = load_image_generator(fake)
+    kept = os.environ.get("OPENAI_API_KEY")
+    os.environ["OPENAI_API_KEY"] = "test-key-not-real"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            output, spare = folder / "implant.png", folder / "implant-1.png"
+            fake.appear = [output]
+            code, text = printed(module.main, ["--prompt", "x", "--output", str(output)])
+            if code != 0 or output.read_bytes() != theirs or not spare.exists() or spare.read_bytes() != pixels:
+                fail(f"a file that appeared during the request must stay as it is and the paid image must be "
+                     f"saved beside it as {spare.name}: code {code}, files {sorted(f.name for f in folder.iterdir())}")
+            if "left as it is" not in text or str(output) not in text or f"Saved {spare}" not in text:
+                fail(f"the message must name the file that was left and the file with the new image, got {text!r}")
+
+            taken = [folder / "tooth.png", folder / "tooth-1.png"]
+            fake.appear = taken
+            code, text = printed(module.main, ["--prompt", "x", "--output", str(taken[0])])
+            if code != 0 or any(path.read_bytes() != theirs for path in taken) \
+                    or not (folder / "tooth-2.png").exists() or (folder / "tooth-2.png").read_bytes() != pixels:
+                fail(f"the image must go to the next free name, tooth-2.png, and no other file may change: "
+                     f"code {code}, files {sorted(f.name for f in folder.iterdir())}")
+
+            crown = folder / "crown.png"
+            fake.appear = [crown]
+            code, _ = printed(module.main, ["--prompt", "x", "--output", str(crown), "--overwrite"])
+            if code != 0 or crown.read_bytes() != pixels or (folder / "crown-1.png").exists():
+                fail("with --overwrite the output file is replaced, as before")
+    finally:
+        if kept is None:
+            os.environ.pop("OPENAI_API_KEY", None)
+        else:
+            os.environ["OPENAI_API_KEY"] = kept
+
+
 def test_image_generator_broken_answer() -> None:
     """A timeout while the answer is read, a dropped connection and an answer that is not JSON
     end with exit code 1 and one plain line, not a traceback."""
@@ -2591,6 +2641,7 @@ TESTS = [
     test_image_generator_cli_offline,
     test_image_generator_fake_api,
     test_image_generator_keeps_existing_file,
+    test_image_generator_file_appears_during_request,
     test_image_generator_broken_answer,
     test_paper_fetch_offline,
     test_paper_fetch_version_folder,

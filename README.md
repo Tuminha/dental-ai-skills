@@ -163,7 +163,7 @@ export OPENAI_API_KEY="your-key-from-platform.openai.com/api-keys"
 python3 scripts/generate_dental_image.py --prompt "Your description" --style clinical --output image.png
 ```
 
-The script uses only the Python standard library (Python 3.10 or newer), so there is nothing to install. The API is paid: OpenAI bills each image by output tokens. `--dry-run` prints the request without calling the API, and `--help` works without a key. An output file that exists is not replaced unless you add `--overwrite`; the run stops before any request is sent.
+The script uses only the Python standard library (Python 3.10 or newer), so there is nothing to install. The API is paid: OpenAI bills each image by output tokens. `--dry-run` prints the request without calling the API, and `--help` works without a key. An output file that exists is not replaced unless you add `--overwrite`; the run stops before any request is sent. A file that appears while the request runs is left as it is, and the image is saved beside it as `name-1.png`.
 
 ---
 
