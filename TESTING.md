@@ -559,7 +559,7 @@ Six more tests with the same fake network. The title guard test builds seven fil
 **Prompt:** "Create post-op instructions for a patient who just had a sinus lift."
 
 **Check:**
-- [ ] Reading level appropriate for patients (no unexplained jargon)
+- [ ] Reading level appropriate for patients (no unexplained jargon); if a readability score is given, it is the Flesch-Kincaid Grade Level (8 or less), not a Reading Ease score in its place
 - [ ] "When to Contact Your Dentist" section present
 - [ ] Reassuring but honest tone
 - [ ] Disclaimer at bottom

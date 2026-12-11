@@ -67,7 +67,7 @@ For every content request, produce the full bundle:
 ### Content Types
 
 #### Patient Education Materials
-- Reading level: 8th grade or lower (Flesch-Kincaid Grade Level of 8 or less; on the other Flesch scale, Reading Ease, that is a score of roughly 60 or more). Both formulas are for English text
+- Reading level: 8th grade or lower. The target is a Flesch-Kincaid Grade Level of 8 or less, and that score itself is checked. A Flesch Reading Ease of about 60 or more is a separate, looser guide and never a substitute: a text can pass it and still read above grade 8. Both formulas are for English text
 - No jargon without immediate explanation
 - Use analogies patients relate to
 - Always include "When to call your dentist" section
@@ -193,7 +193,7 @@ Re-review this skill when any of the following changes materially:
 - Readability guidance for patient materials.
 
 **Dated changes:**
-- 2026-12-10: Fast mode keeps every guardrail and asks for statements that could be sourced; it no longer reads "pure engagement content". The Convert intent no longer asks for social proof and urgency, and guardrail 6 covers advertising rules (Meade et al. 2023, PMID 36669461, PubMed record read on 2026-12-10). The reading-level line names the two Flesch scales correctly. Instagram hashtags changed from 15–20 to 3–5: a limit of five per post was reported in December 2025 by the trade press, quoting Instagram, and was not found on an official Instagram page. The first rating of the "so what" scale is now "Likely to change practice". The Scope line no longer names skills that are not in this repository. Since 2026-12-11 evidence-backed mode says what counts as a source (retrieved in this session, or given by the user) and what to do when citations cannot be checked: say so, write no DOI or PMID from memory, and keep the label `[Uncited — low confidence]` on each claim with no source.
+- 2026-12-10: Fast mode keeps every guardrail and asks for statements that could be sourced; it no longer reads "pure engagement content". The Convert intent no longer asks for social proof and urgency, and guardrail 6 covers advertising rules (Meade et al. 2023, PMID 36669461, PubMed record read on 2026-12-10). The reading-level line names the two Flesch scales. Corrected on 2026-12-11: it no longer gives a Reading Ease of 60 or more as the same thing as Grade Level 8. The target is the Grade Level itself, and Reading Ease is a looser guide (by the two formulas, 30 words per sentence at 1.3 syllables per word score 66.4 on Reading Ease and 11.45 on Grade Level). Instagram hashtags changed from 15–20 to 3–5: a limit of five per post was reported in December 2025 by the trade press, quoting Instagram, and was not found on an official Instagram page. The first rating of the "so what" scale is now "Likely to change practice". The Scope line no longer names skills that are not in this repository. Since 2026-12-11 evidence-backed mode says what counts as a source (retrieved in this session, or given by the user) and what to do when citations cannot be checked: say so, write no DOI or PMID from memory, and keep the label `[Uncited — low confidence]` on each claim with no source.
 
 ---
 
