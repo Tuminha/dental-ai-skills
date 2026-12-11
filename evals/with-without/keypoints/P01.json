@@ -1,0 +1,68 @@
+{
+ "paper": "P01",
+ "drafted_by": "claude-fable-5-2",
+ "candidates": 14,
+ "passed_the_check": 14,
+ "key_points": [
+  {
+   "id": "K1",
+   "point": "Participants are said to be blinded, but the two operations differ visibly in flap, duration and swelling and no blinding method is described, so the self-reported pain and quality-of-life results are open to expectation bias.",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K2",
+   "point": "Several p-values in Table 5 cannot be right for 10 patients per group (1 versus 4 perforations cannot give p<0.001, and Mann-Whitney is cited for proportions), which undermines trust in the reported statistics.",
+   "kind": "weakness",
+   "page": 12
+  },
+  {
+   "id": "K3",
+   "point": "The primary-outcome table is internally incoherent (the LW group has mean pain 1.7 with SD 0.0, the OD group mean 0.0 with SD 1.9), so the main pain result cannot be verified from the reported data.",
+   "kind": "weakness",
+   "page": 7
+  },
+  {
+   "id": "K4",
+   "point": "Pain, OHIP totals, super-domains and seven domains were each tested separately on eight days with no multiplicity correction or repeated-measures model, so borderline results such as p=0.049 on Day 1 may be chance findings.",
+   "kind": "weakness",
+   "page": 0
+  },
+  {
+   "id": "K5",
+   "point": "The sample of 10 per group rests on an assumed very large effect (d=1.4) with no pilot data, leaving the trial imprecise and underpowered for anything smaller, including complications and implant outcomes.",
+   "kind": "weakness",
+   "page": 6
+  },
+  {
+   "id": "K6",
+   "point": "The claim that the two techniques are similarly effective rests only on all 20 implants integrating; there was no equivalence design and no measurement of bone height gained, so the claim is not supported.",
+   "kind": "weakness",
+   "page": 1
+  },
+  {
+   "id": "K7",
+   "point": "The arms differed in more than surgical access (graft form, drilling protocol, membrane use), so differences in implant stability or healing cannot be attributed to the sinus-lift approach alone.",
+   "kind": "weakness",
+   "page": 9
+  },
+  {
+   "id": "K8",
+   "point": "One unblinded surgeon, who is the lead author, did every operation and restoration, so results such as surgery time and perforation rate reflect one operator's skill and may be biased or not reproducible elsewhere.",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K9",
+   "point": "Allocation used a computer-generated list with sealed opaque envelopes opened just before surgery, which protects against selection bias in assigning patients.",
+   "kind": "strength",
+   "page": 3
+  },
+  {
+   "id": "K10",
+   "point": "The lateral window group started with less residual bone (2.4 versus 2.9 mm); with only 10 per group, p=0.098 does not rule out a real imbalance that made control cases harder.",
+   "kind": "weakness",
+   "page": 6
+  }
+ ]
+}

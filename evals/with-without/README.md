@@ -1,6 +1,6 @@
 # With and without the skill: a blind test of Research Critic
 
-**Status on 2026-12-10: the pilot is done and the full run has not started. There is no result yet.**
+**Status on 2026-12-11: the pilot is done. The key points of 7 of the 10 papers are frozen, and the other 3 wait for the owner's check. The full run has not started. There is no result yet.**
 
 This folder holds one test with one question:
 
@@ -151,6 +151,8 @@ The pilot cost 8.26 USD in all. One pair (two reviews, two plain lists, one judg
 
 Projection for the full run, not a measurement: the ten papers have 10 pages on average, against 7.5 in the pilot, and the paper goes along with every review and every judgment. With answers as long as in the pilot, that gives about 2.1 USD per pair, so about 63 USD for the 30 pairs, and about 5 USD for the key points of the other 8 papers. The whole test would then cost about 75 USD. The report will give the real figure.
 
+Measured on 2026-12-11: the key points of the other 8 papers cost 4.75 USD, 0.59 USD per paper on average. The program's count then stood at 13.01 USD.
+
 The owner set a cap of 120 USD for the whole test. The program enforces it, and it refuses a higher cap. Before every call it writes down the most that the call could cost, and it refuses the call if the total could pass the cap. It also refuses to start when the measured cost per call says that the remaining calls will not fit under the cap.
 
 The program's count is on the safe side. A try that broke, ended early or hung after it started is charged at its worst case, because it may have been billed. So is a call that was running when the program itself was stopped. The real bill can be lower than the program's count. It should not be higher.
@@ -164,6 +166,7 @@ The program's count is on the safe side. A try that broke, ended early or hung a
 
 - 2026-12-10. Plan published, before any model call. Skill text for the pilot: `research-critic/SKILL.md` at commit `7402afe96434`, sha256 `aec32455d3407217195a80fb3a45983788fddc4b8b87eb69349288ddc134db06`. The commit for the full run will be named here before the full run starts.
 - 2026-12-10. Pilot round run for P02 and P09, run 1. All seven judge checks passed. The key points of P02 and P09 are frozen and added to `keypoints/`, 10 for each paper. For P09, 13 of the 14 drafted points passed the check. The measured cost is written under "Cost", and what the pilot showed about the main result is written under "Limits". No prompt and no setting was changed.
+- 2026-12-11. Key points drafted for the other 8 papers. The assistant checked every drafted point of P01, P04, P06, P08 and P10 against its paper. All 14 drafted points passed for P01, P04, P06 and P08, and 13 of 14 for P10. The key points of these five papers are frozen and added to `keypoints/`, 10 for each paper. The lists of P03, P05 and P07 are not frozen yet: they wait for the owner's check. No prompt and no setting was changed.
 
 ## How to run it
 
