@@ -177,7 +177,11 @@ def continuous(args: argparse.Namespace) -> dict[str, Any]:
         ci = [round(effect, 4), round(effect, 4)]
         flags.append("Both SDs are zero, so no interval can be computed; check the reported values.")
     else:
-        df = (variance_a + variance_b) ** 2 / (variance_a**2 / (args.n_a - 1) + variance_b**2 / (args.n_b - 1))
+        # Welch-Satterthwaite needs only the ratio of the two terms. Divided by the larger one
+        # first, their squares cannot become 0 (very small SDs) or overflow (very large SDs).
+        largest = max(variance_a, variance_b)
+        share_a, share_b = variance_a / largest, variance_b / largest
+        df = (share_a + share_b) ** 2 / (share_a**2 / (args.n_a - 1) + share_b**2 / (args.n_b - 1))
         ci = interval(effect, se, t_critical_95(df))
 
     if abs_effect == 0:

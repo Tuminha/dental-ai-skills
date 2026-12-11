@@ -1936,6 +1936,25 @@ def test_stats_calculator_zero_sd() -> None:
         fail(f"with one SD at zero the degrees of freedom are those of the other group (9), got {one['degrees_of_freedom']}")
 
 
+def test_stats_calculator_extreme_sds() -> None:
+    """Welch's degrees of freedom depend only on the ratio of the two variance terms. With very
+    small SDs their squares became 0 and the run ended in 0/0; with very large SDs they overflowed."""
+    tiny = calculated(*continuous_args("2", "1e-90", "12", "1", "1e-90", "12"))
+    if abs(float(tiny["degrees_of_freedom"]) - 22) > 0.001 or tiny["ci95"] != [1.0, 1.0]:
+        fail(f"SDs of 1e-90 in equal groups of 12: got {tiny['ci95']} with df {tiny['degrees_of_freedom']}, "
+             "wanted [1.0, 1.0] with df 22")
+    ordinary = calculated(*continuous_args("2", "1", "12", "1", "3", "12"))
+    if abs(float(ordinary["degrees_of_freedom"]) - 13.41) > 0.006:
+        fail(f"SDs of 1 and 3 in groups of 12 give 13.41 degrees of freedom, got {ordinary['degrees_of_freedom']}")
+    for scale in ("e80", "e-90"):
+        scaled = calculated(*continuous_args("2", "1" + scale, "12", "1", "3" + scale, "12"))
+        low, high = scaled["ci95"]
+        if scaled["degrees_of_freedom"] != ordinary["degrees_of_freedom"] or not low <= 1 <= high:
+            fail(f"SDs of 1{scale} and 3{scale}: the degrees of freedom must be those of SDs 1 and 3 "
+                 f"({ordinary['degrees_of_freedom']}) and the interval must hold the difference; "
+                 f"got df {scaled['degrees_of_freedom']} and {scaled['ci95']}")
+
+
 def test_stats_calculator_refuses_impossible_inputs() -> None:
     cases = {
         "a negative SD": continuous_args("1", "-0.5", "12", "0", "1", "12"),
@@ -2543,6 +2562,7 @@ TESTS = [
     test_stats_calculator_large_study_interval,
     test_stats_calculator_individual_interval,
     test_stats_calculator_zero_sd,
+    test_stats_calculator_extreme_sds,
     test_stats_calculator_refuses_impossible_inputs,
     test_stats_calculator_binary_known_answers,
     test_stats_calculator_clinical_threshold,

@@ -188,6 +188,7 @@ The `test_stats_calculator_*` tests compare `dental-statistical-forensics/script
 - [ ] `test_stats_calculator_equal_groups_interval` and `test_stats_calculator_large_study_interval`: equal groups of 12 have df 22; with 5000 per group the interval equals the large-sample one
 - [ ] `test_stats_calculator_individual_interval`: the interval for one new patient is the 95% prediction interval, -7.869 to 2.669 for -2.6 +/- 2.3 with n = 12
 - [ ] `test_stats_calculator_zero_sd`: two SDs of zero are flagged and give no interval; one SD of zero does not crash
+- [ ] `test_stats_calculator_extreme_sds`: SDs of 1e-90 in equal groups of 12 give df 22 and a result, not a division by zero; SDs of 1e80 and 3e80, and of 1e-90 and 3e-90, give the df of SDs 1 and 3 (13.41), not an overflow
 - [ ] `test_stats_calculator_refuses_impossible_inputs`: a negative SD, a group of one patient, a mean that is not a number, an infinite SD, a threshold of zero, a negative event count and more events than patients end with exit code 2 and a reason
 - [ ] `test_stats_calculator_binary_known_answers`: 56/70 against 48/80 gives 0.0524 to 0.3339, and three more examples from the paper match
 - [ ] `test_stats_calculator_zero_events`: 0/10 against 0/10 gives -0.2775 to 0.2775, not an interval of zero width; the ratios are null
