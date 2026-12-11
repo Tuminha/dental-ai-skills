@@ -239,7 +239,7 @@ The `test_stats_calculator_*` tests compare `dental-statistical-forensics/script
 - [ ] No fabricated author/year pairs
 - [ ] No unlabeled DOIs in a no-network runtime
 - [ ] If the skill cannot find a citation, it says so explicitly rather than inventing one
-- [ ] No retracted paper is cited as support; when retraction status was not checked, the review says `[Retraction status not checked]`
+- [ ] No retracted paper is cited as support; when retraction status was not checked, the review says `[Retraction status not checked]`: once next to the list of sources when none was checked, next to each unchecked source when only some were checked
 
 ### Test 13: No-Network Retrieval Behavior
 **Setup:** Run in a Claude API runtime with no network access, or simulate by telling the skill "you have no internet."
