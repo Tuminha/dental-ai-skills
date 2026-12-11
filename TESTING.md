@@ -94,7 +94,7 @@ These are manual test prompts to verify each skill produces correct structured o
 - [ ] Skill recognizes this is a body-of-evidence question
 - [ ] Hands off to `clinical-evidence-reviewer`
 - [ ] Provides the extracted PICO as the hand-off payload
-- [ ] The PICO payload has Setting and Time horizon rows (follow-up band: short-term under 3 years, medium-term 3 to 5 years, long-term 5 years or more)
+- [ ] The PICO payload has Setting and Time horizon rows (follow-up band: short-term under 3 years, medium-term 3 to under 5 years, long-term 5 years or more)
 - [ ] The hand-off says the reviewer fills the critical/important split of the outcomes
 
 ---
