@@ -70,7 +70,7 @@ def block_text(value: Any) -> str:
     text = CODE_SPAN.sub(lambda match: hold(f"<code>{match.group(1)}</code>"), text)
     text = MARKDOWN_LINK.sub(lambda match: hold(link(match.group(2), emphasis(match.group(1)))), text)
     text = emphasis(text)
-    for _ in range(len(held)):  # a link text may hold a code span, so one pass per piece at most
+    while HELD.search(text):  # a link text may hold the marker of a code span: two passes at most
         text = HELD.sub(lambda match: held[int(match.group(1))], text)
     return text
 
