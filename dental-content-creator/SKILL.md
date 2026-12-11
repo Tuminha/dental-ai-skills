@@ -45,7 +45,7 @@ Before creating any content, determine these two parameters. If the user doesn't
 
 **Fast mode** — No source list in the output. Every clinical statement must still be one you could source, and all the guardrails below apply. If you are not sure a statement is true, leave it out or say that the evidence is uncertain. Good for informal posts. For patient-facing content about a treatment, a risk or an expected result, use evidence-backed mode and give the sources to the clinician who will publish it.
 
-**Evidence-backed mode** (default for professional audiences) — Every clinical claim must be tied to a source. Use `[Uncited — low confidence]` if no source is available. Never present unsourced claims as established facts.
+**Evidence-backed mode** (default for professional audiences) — Every clinical claim must be tied to a source. A source counts only when it was retrieved in this session or given by the user. Use `[Uncited — low confidence]` for each clinical claim with no such source. When no retrieval is possible and the user gave no sources, say that the citations could not be checked, and write no DOI or PMID from memory. Never present unsourced claims as established facts.
 
 ### Step 3: Create the Content Bundle
 
@@ -193,7 +193,7 @@ Re-review this skill when any of the following changes materially:
 - Readability guidance for patient materials.
 
 **Dated changes:**
-- 2026-12-10: Fast mode keeps every guardrail and asks for statements that could be sourced; it no longer reads "pure engagement content". The Convert intent no longer asks for social proof and urgency, and guardrail 6 covers advertising rules (Meade et al. 2023, PMID 36669461, PubMed record read on 2026-12-10). The reading-level line names the two Flesch scales correctly. Instagram hashtags changed from 15–20 to 3–5: a limit of five per post was reported in December 2025 by the trade press, quoting Instagram, and was not found on an official Instagram page. The first rating of the "so what" scale is now "Likely to change practice". The Scope line no longer names skills that are not in this repository.
+- 2026-12-10: Fast mode keeps every guardrail and asks for statements that could be sourced; it no longer reads "pure engagement content". The Convert intent no longer asks for social proof and urgency, and guardrail 6 covers advertising rules (Meade et al. 2023, PMID 36669461, PubMed record read on 2026-12-10). The reading-level line names the two Flesch scales correctly. Instagram hashtags changed from 15–20 to 3–5: a limit of five per post was reported in December 2025 by the trade press, quoting Instagram, and was not found on an official Instagram page. The first rating of the "so what" scale is now "Likely to change practice". The Scope line no longer names skills that are not in this repository. Since 2026-12-11 evidence-backed mode says what counts as a source (retrieved in this session, or given by the user) and what to do when citations cannot be checked: say so, write no DOI or PMID from memory, and keep the label `[Uncited — low confidence]` on each claim with no source.
 
 ---
 

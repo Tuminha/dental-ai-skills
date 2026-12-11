@@ -549,6 +549,7 @@ Six more tests with the same fake network. The title guard test builds seven fil
 **Check:**
 - [ ] Audience identified as specialist
 - [ ] Evidence-backed mode used (claims cite sources or have uncertainty labels)
+- [ ] Every cited source was retrieved in this session or given by the user; when neither was possible, the output says that the citations could not be checked and carries no DOI or PMID from memory
 - [ ] Full bundle produced: main piece + LinkedIn + X/Twitter + Instagram
 - [ ] 5 hook variants provided
 - [ ] CTA options (soft/medium/hard) provided
