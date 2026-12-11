@@ -2219,6 +2219,28 @@ def test_report_renderer_identifier_edges() -> None:
         fail(f"the sources table lacks {missing}")
 
 
+def test_report_renderer_doi_address_with_query() -> None:
+    """In a doi.org address a raw "?" starts a query, and the link keeps it as one. A "%3F" in
+    an address, a "?" after "doi:" and a "#" are characters of the DOI and stay encoded."""
+    html = rendered_report(citations=[
+        {"label": "A", "detail": "Tracked: https://doi.org/10.1038/nphys1170?utm_source=journal&utm_medium=email."},
+        {"label": "B", "detail": "Hash: https://doi.org/10.1234/invented#part and bare doi:10.1234/invented?part."},
+        {"label": "C", "detail": "Encoded: https://doi.org/10.1234/invented%3Fpart and https://doi.org/10.1234/invented%3Fpart?nosfx=y%20z here."},
+    ])
+    wanted = [
+        f'Tracked: <a href="https://doi.org/10.1038/nphys1170?utm_source=journal&amp;utm_medium=email" {LINK}>'
+        "https://doi.org/10.1038/nphys1170?utm_source=journal&amp;utm_medium=email</a>.",
+        f'Hash: <a href="https://doi.org/10.1234/invented%23part" {LINK}>https://doi.org/10.1234/invented#part</a> and',
+        f'bare <a href="https://doi.org/10.1234/invented%3Fpart" {LINK}>doi:10.1234/invented?part</a>.',
+        f'Encoded: <a href="https://doi.org/10.1234/invented%3Fpart" {LINK}>https://doi.org/10.1234/invented%3Fpart</a> and',
+        f'and <a href="https://doi.org/10.1234/invented%3Fpart?nosfx=y%20z" {LINK}>'
+        "https://doi.org/10.1234/invented%3Fpart?nosfx=y%20z</a> here.",
+    ]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the sources table lacks {missing}")
+
+
 def test_report_renderer_link_with_brackets() -> None:
     """A Markdown link may hold a bracket pair in its address, as old DOIs do."""
     html = rendered_report(sections=[{"heading": "h", "body":
@@ -2507,6 +2529,7 @@ TESTS = [
     test_report_renderer_source_links,
     test_report_renderer_markup_inside_links,
     test_report_renderer_identifier_edges,
+    test_report_renderer_doi_address_with_query,
     test_report_renderer_link_with_brackets,
     test_report_renderer_stars_that_are_not_markup,
     test_report_renderer_escapes_every_field,

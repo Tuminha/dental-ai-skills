@@ -110,4 +110,4 @@ When asked to create an artifact, provide:
 Re-review this skill when the JSON shape read by `scripts/render_evidence_report.py` changes, when the template changes, or when one of the analysis skills changes the output it hands over.
 
 **Dated changes:**
-- 2026-12-10: The renderer reads four Markdown-lite marks (`**bold**`, `*emphasis*`, `` `code` ``, `[text](https://...)`), links a citation's optional `url`, `PMID 12345678`, `doi:10.xxxx/...` and `doi.org` addresses in the sources table, and fills the template in one pass. Before, the script printed all text as typed and the sources had no links.
+- 2026-12-10: The renderer reads four Markdown-lite marks (`**bold**`, `*emphasis*`, `` `code` ``, `[text](https://...)`), links a citation's optional `url`, `PMID 12345678`, `doi:10.xxxx/...` and `doi.org` addresses in the sources table, and fills the template in one pass. Before, the script printed all text as typed and the sources had no links. Since 2026-12-11 the query of a `doi.org` address (`https://doi.org/10.xxxx/...?utm_source=...`) stays a query in the link. Before, its `?` was encoded as a character of the DOI, so the link asked doi.org for another DOI.

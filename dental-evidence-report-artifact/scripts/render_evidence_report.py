@@ -105,13 +105,19 @@ def linked_text(value: Any) -> str:
         if match.group(1):
             url = f"https://pubmed.ncbi.nlm.nih.gov/{match.group(1)}/"
         else:
-            doi = trim_doi(match.group(2))
+            typed = trim_doi(match.group(2))
+            address = shown.lower().startswith("http")
+            # In an address a raw "?" starts a query. A "%3F" there, every "?" after "doi:" and
+            # every "#" are characters of the DOI itself.
+            doi, _, query = typed.partition("?") if address else (typed, "", "")
             if not DOI.fullmatch(doi):
                 continue
-            shown = shown[:len(shown) - (len(match.group(2)) - len(doi))]
-            if shown.lower().startswith("http"):  # an address may be percent-encoded already
+            shown = shown[:len(shown) - (len(match.group(2)) - len(typed))]
+            if address:  # an address may be percent-encoded already
                 doi = urllib.parse.unquote(doi)
             url = "https://doi.org/" + urllib.parse.quote(doi, safe="/:;()-._~!$&'*+,=@")
+            if query:  # kept as typed: "%" stays, so nothing is encoded twice
+                url += "?" + urllib.parse.quote(query, safe="/?:;()-._~!$&'*+,=@%")
         chunks.append(esc(text[position:match.start()]) + link(esc(url), esc(shown)))
         position = match.start() + len(shown)
     return "".join(chunks) + esc(text[position:])
