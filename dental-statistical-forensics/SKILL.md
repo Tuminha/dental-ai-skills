@@ -38,7 +38,7 @@ Do not bulk-load all references unless the paper spans multiple statistical doma
 
 When arithmetic precision matters, use `scripts/stats_forensics_calculator.py` instead of recalculating by hand. It can produce JSON for continuous outcomes, binary outcomes, and diagnostic accuracy screening calculations. Treat its output as a transparent screening aid, not a substitute for full statistical modeling.
 
-For a mean difference the helper uses Welch's t interval, which stays valid in small groups. For one new patient it gives a 95% prediction interval. For a risk difference it uses Newcombe's hybrid score interval, which stays usable with zero events. It treats the two groups as independent: do not apply it unchanged to split-mouth, crossover or clustered data.
+For a mean difference the helper uses Welch's t interval, which in small groups is wider than the mean difference +/- 1.96 standard errors. For one new patient it gives a 95% prediction interval. Both are approximate normal-theory calculations: with small groups and skewed data they are rough, and the prediction interval assumes approximate normality of the values. For a risk difference it uses Newcombe's hybrid score interval, which stays usable with zero events. It treats the two groups as independent: do not apply it unchanged to split-mouth, crossover or clustered data.
 
 ---
 
@@ -262,7 +262,7 @@ Re-review this skill when any of the following changes materially:
 - Dental outcome thresholds, MCIDs, or measurement-error standards.
 
 **Dated changes:**
-- 2026-12-10 (helper): `scripts/stats_forensics_calculator.py` now uses Welch's t interval for a mean difference instead of 1.96 standard errors, a 95% prediction interval for one new patient instead of mean +/- 1.96 SD, and Newcombe's hybrid score interval (Stat Med 1998, PMID 9595617, method 10) for a risk difference instead of the Wald interval. It refuses a negative SD, a group of one patient, negative event counts and numbers that are not finite. The section "Optional Deterministic Helper" names these methods and the independence assumption. The skill's own statistical guidance was not re-reviewed for this change.
+- 2026-12-10 (helper): `scripts/stats_forensics_calculator.py` now uses Welch's t interval for a mean difference instead of 1.96 standard errors, a 95% prediction interval for one new patient instead of mean +/- 1.96 SD, and Newcombe's hybrid score interval (Stat Med 1998, PMID 9595617, method 10) for a risk difference instead of the Wald interval. It refuses a negative SD, a group of one patient, negative event counts and numbers that are not finite. The section "Optional Deterministic Helper" names these methods and the independence assumption. Corrected on 2026-12-11: that section no longer says that Welch's interval "stays valid in small groups". It now says what the helper's own assumptions say: both intervals are approximate normal-theory calculations, rough with small groups and skewed data. The skill's own statistical guidance was not re-reviewed for this change.
 - 2026-09-30 (full text): New section "Full text first" names `dental-paper-fetch` as the way to get the PDF before auditing, mirroring `research-critic`. Step 1 and the output template open with the line "Source text: full / partial / abstract only, via [source]". No statistical guidance was re-reviewed for this change.
 
 ---

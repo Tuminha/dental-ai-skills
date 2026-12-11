@@ -230,7 +230,7 @@ The numbers reviewer. Use it when the mean looks good but the SD, CI, MCID, miss
 - **Dental hierarchy checks** — patient / implant / tooth / site / surface / sinus / scan / histologic-field clustering.
 - **Domain modules** — ridge preservation and esthetic zone, sinus lift, periodontal treatment, implant outcomes, diagnostic accuracy, digital dentistry, and meta-analysis.
 - **Claim-to-number discipline** — separates average treatment effects from individual-patient reliability and flags overinterpretation.
-- **Deterministic helper** — `scripts/stats_forensics_calculator.py` computes, without third-party packages: Welch's t interval for a mean difference (valid in small groups), a 95% prediction interval for one new patient, Newcombe's hybrid score interval for a risk difference (usable with zero events), SD/effect ratios, binary effect measures, and diagnostic likelihood ratios. It treats the two groups as independent and refuses impossible inputs such as a negative SD.
+- **Deterministic helper** — `scripts/stats_forensics_calculator.py` computes, without third-party packages: Welch's t interval for a mean difference (wider than 1.96 standard errors in small groups), a 95% prediction interval for one new patient (both are normal-theory approximations, rough with small groups and skewed data), Newcombe's hybrid score interval for a risk difference (usable with zero events), SD/effect ratios, binary effect measures, and diagnostic likelihood ratios. It treats the two groups as independent and refuses impossible inputs such as a negative SD.
 
 ### Dental Evidence Report Artifact
 
