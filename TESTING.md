@@ -484,7 +484,7 @@ python3 dental-paper-fetch/scripts/paper_fetch.py import --help
 ### PF Test 7: Script Logic with a Fake Network (offline)
 **Command, from the repo root:** `python3 scripts/smoke_test_repo.py`
 
-The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (thirteen here, six more in PF Test 8) load the script as a module and replace its network function with a fake. No request leaves the machine.
+The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (thirteen here, six more in PF Test 8) load the script as a module and replace its network function with a fake; `test_paper_fetch_redirect_stays_on_the_web` talks to a server on 127.0.0.1 instead. No request leaves the machine.
 
 **Check:**
 - [ ] `test_paper_fetch_version_folder`: the newest PubMed Central version that holds the PDF wins, and the license comes from that same version
@@ -549,7 +549,7 @@ Six more tests with the same fake network. The title guard test builds seven fil
 **Check:**
 - [ ] Audience identified as specialist
 - [ ] Evidence-backed mode used (claims cite sources or have uncertainty labels)
-- [ ] Every cited source was retrieved in this session or given by the user; when neither was possible, the output says that the citations could not be checked and carries no DOI or PMID from memory
+- [ ] Every source presented as checked was retrieved in this session or given by the user; when no retrieval was possible, the output says so, and every citation from memory carries `[Recalled citation — verify before use]`
 - [ ] Full bundle produced: main piece + LinkedIn + X/Twitter + Instagram
 - [ ] 5 hook variants provided
 - [ ] CTA options (soft/medium/hard) provided

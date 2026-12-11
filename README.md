@@ -246,7 +246,7 @@ Turns completed analysis into polished HTML/PDF-ready reports:
 Content that sounds professional, not AI-generated:
 
 - **Audience modes** — adjusts tone, depth, and jargon for GPs, specialists, students, patients, or industry
-- **Evidence-backed mode** — clinical claims cite sources (default for professional audiences)
+- **Evidence-backed mode** — clinical claims cite sources (default for professional audiences); when no retrieval is possible the output says so, and a citation from memory carries `[Recalled citation — verify before use]`
 - **Full content bundle** — main piece + LinkedIn + X/Twitter + Instagram + 5 hooks + CTA variants
 - **No-overclaim guardrails** — no absolute outcome claims, no unsourced brand comparisons, case-selection caveats required
 - **Advertising guardrail**: for a clinical service the skill asks where the content will run; when the local rules are not known it leaves out testimonials, time-limited offers and outcome promises, and says that the content was not checked against local advertising rules

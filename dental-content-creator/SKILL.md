@@ -45,7 +45,7 @@ Before creating any content, determine these two parameters. If the user doesn't
 
 **Fast mode** — No source list in the output. Every clinical statement must still be one you could source, and all the guardrails below apply. If you are not sure a statement is true, leave it out or say that the evidence is uncertain. Good for informal posts. For patient-facing content about a treatment, a risk or an expected result, use evidence-backed mode and give the sources to the clinician who will publish it.
 
-**Evidence-backed mode** (default for professional audiences) — Every clinical claim must be tied to a source. A source counts only when it was retrieved in this session or given by the user. Use `[Uncited — low confidence]` for each clinical claim with no such source. When no retrieval is possible and the user gave no sources, say that the citations could not be checked, and write no DOI or PMID from memory. Never present unsourced claims as established facts.
+**Evidence-backed mode** (default for professional audiences) — Every clinical claim must be tied to a source. Present a source as checked only when it was retrieved in this session or given by the user. When no retrieval is possible, say so in the output, and give every citation that comes from memory the label `[Recalled citation — verify before use]`, as `clinical-evidence-reviewer` does: no DOI or PMID from memory stands without it. Use `[Uncited — low confidence]` for a clinical claim with no source. Never present unsourced claims as established facts.
 
 ### Step 3: Create the Content Bundle
 
@@ -67,7 +67,7 @@ For every content request, produce the full bundle:
 ### Content Types
 
 #### Patient Education Materials
-- Reading level: 8th grade or lower. The target is a Flesch-Kincaid Grade Level of 8 or less, and that score itself is checked. A Flesch Reading Ease of about 60 or more is a separate, looser guide and never a substitute: a text can pass it and still read above grade 8. Both formulas are for English text
+- Reading level: 8th grade or lower. The target is a Flesch-Kincaid Grade Level of 8 or less. A Flesch Reading Ease of about 60 or more is a different score and never a substitute: a text can pass one and fail the other. Both formulas are for English text
 - No jargon without immediate explanation
 - Use analogies patients relate to
 - Always include "When to call your dentist" section
@@ -193,7 +193,7 @@ Re-review this skill when any of the following changes materially:
 - Readability guidance for patient materials.
 
 **Dated changes:**
-- 2026-12-10: Fast mode keeps every guardrail and asks for statements that could be sourced; it no longer reads "pure engagement content". The Convert intent no longer asks for social proof and urgency, and guardrail 6 covers advertising rules (Meade et al. 2023, PMID 36669461, PubMed record read on 2026-12-10). The reading-level line names the two Flesch scales. Corrected on 2026-12-11: it no longer gives a Reading Ease of 60 or more as the same thing as Grade Level 8. The target is the Grade Level itself, and Reading Ease is a looser guide (by the two formulas, 30 words per sentence at 1.3 syllables per word score 66.4 on Reading Ease and 11.45 on Grade Level). Instagram hashtags changed from 15–20 to 3–5: a limit of five per post was reported in December 2025 by the trade press, quoting Instagram, and was not found on an official Instagram page. The first rating of the "so what" scale is now "Likely to change practice". The Scope line no longer names skills that are not in this repository. Since 2026-12-11 evidence-backed mode says what counts as a source (retrieved in this session, or given by the user) and what to do when citations cannot be checked: say so, write no DOI or PMID from memory, and keep the label `[Uncited — low confidence]` on each claim with no source.
+- 2026-12-10: Fast mode keeps every guardrail and asks for statements that could be sourced; it no longer reads "pure engagement content". The Convert intent no longer asks for social proof and urgency, and guardrail 6 covers advertising rules (Meade et al. 2023, PMID 36669461, PubMed record read on 2026-12-10). The reading-level line names the two Flesch scales. Corrected on 2026-12-11: it no longer gives a Reading Ease of 60 or more as the same thing as Grade Level 8. The target is the Grade Level itself, and Reading Ease is a different score: by the two formulas, 30 words per sentence at 1.3 syllables per word score 66.4 on Reading Ease and 11.45 on Grade Level, and 5 words per sentence at 1.8 syllables per word score 49.5 and 7.60, so a text can pass one and fail the other. Instagram hashtags changed from 15–20 to 3–5: a limit of five per post was reported in December 2025 by the trade press, quoting Instagram, and was not found on an official Instagram page. The first rating of the "so what" scale is now "Likely to change practice". The Scope line no longer names skills that are not in this repository. Since 2026-12-12 evidence-backed mode says what counts as a checked source (retrieved in this session, or given by the user) and what to do when no retrieval is possible: say so, and give every citation from memory the label `[Recalled citation — verify before use]`, the one `clinical-evidence-reviewer` uses. `[Uncited — low confidence]` stays the label for a claim with no source.
 
 ---
 
