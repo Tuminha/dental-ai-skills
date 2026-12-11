@@ -120,9 +120,9 @@ indexed twice, even under two names.
 **Retraction lines.** A paper that PubMed marks as retracted, or links to an expression of
 concern, gets one more line before its result line: `RETRACTED` or `CONCERN`. `search` shows
 `[RETRACTED]` or `[EXPRESSION OF CONCERN]` before the title, and the index column `notice`
-holds the same mark. The paper is still fetched, because a reader may need it to see what a
-review relied on. Tell the user about this line before anything else, and never present a
-retracted paper as valid evidence.
+holds the mark found on the day the file was saved. The paper is still fetched, because a
+reader may need it to see what a review relied on. Tell the user about this line before
+anything else, and never present a retracted paper as valid evidence.
 
 The mark is read on the day of the run, from the PubMed record the tool asks for anyway, or
 from OpenAlex for a paper outside PubMed (OpenAlex knows retractions only). A paper saved
@@ -381,9 +381,11 @@ Re-review this skill when any of the following changes materially:
 - 2026-12-10 (retractions): `get`, `search` and `import` read PubMed's retraction mark and
   its expression-of-concern link from the summary record they already request, with no
   extra request. They print `RETRACTED` or `CONCERN` before the result line and write the
-  mark to the new index column `notice`. For a paper outside PubMed the mark comes from
-  OpenAlex's `is_retracted`. Checked live on 2026-12-10 with PMID 40358774 (retracted) and
-  PMID 38664778 (expression of concern).
+  mark to the new index column `notice`. The cell is written when the file is saved and is
+  not refreshed later: `get` on a paper that is on disk prints the current mark and leaves
+  the cell as it is (made exact in the text on 2026-12-11). For a paper outside PubMed the
+  mark comes from OpenAlex's `is_retracted`. Checked live on 2026-12-10 with PMID 40358774
+  (retracted) and PMID 38664778 (expression of concern).
 - 2026-09-30: First public version. Storage moved to `PAPERS_DIR`, default `./papers`. One
   User-Agent for every request. Author addresses are printed only with `--emails`. Checked
   live on 2026-09-30: the CORE key registration page, the AWS Open Data registry entry for
