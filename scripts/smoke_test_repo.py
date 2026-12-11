@@ -10,16 +10,19 @@ from __future__ import annotations
 import base64
 import contextlib
 import http.client
+import http.server
 import importlib.util
 import io
 import json
 import os
 import pathlib
 import re
+import socket
 import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import types
 import urllib.error
 import urllib.request
@@ -430,6 +433,8 @@ def test_paper_fetch_certificate_retry() -> None:
             fail(f"curl must keep certificate checking on and have a time limit: {command!r}")
         if "--fail" not in command:
             fail(f"curl must not return an HTTP error page as a body: --fail missing in {command!r}")
+        if "--proto-redir" not in command or command[command.index("--proto-redir") + 1] != "=http,https":
+            fail(f"curl must follow redirects to http and https only: --proto-redir =http,https missing in {command!r}")
 
         # curl fails too: OPEN_MANUALLY names the certificate problem, not a script block
         pf.subprocess = FakeProcesses(returncode=60, stdout=b"")
@@ -2350,8 +2355,8 @@ def test_paper_fetch_download_guards() -> None:
             else:
                 fail(f"the download helper opened {address}: it must open http and https addresses only")
 
-        keep = urllib.request.urlopen
-        urllib.request.urlopen = lambda request, timeout=0: web_answer(b"%PDF-1.4 " + b"x" * 91)  # 100 bytes
+        keep = pf.open_url
+        pf.open_url = lambda request, timeout=0, keyed=False: web_answer(b"%PDF-1.4 " + b"x" * 91)  # 100 bytes
         try:
             pf.MAX_DOWNLOAD_BYTES = 100
             if len(pf.real_http_get("https://journal.example/small.pdf", tries=1)) != 100:
@@ -2365,7 +2370,7 @@ def test_paper_fetch_download_guards() -> None:
             else:
                 fail("a download over the size limit must be refused")
         finally:
-            urllib.request.urlopen = keep
+            pf.open_url = keep
 
         # the curl retry carries the same limit
         pf.MAX_DOWNLOAD_BYTES = 99
@@ -2382,9 +2387,9 @@ def test_paper_fetch_cut_download() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         pf = load_paper_fetch(pathlib.Path(tmp) / "papers")
         whole = len(TWO_PAGE_PDF)
-        keep = urllib.request.urlopen
+        keep = pf.open_url
         try:
-            urllib.request.urlopen = lambda request, timeout=0: web_answer(TWO_PAGE_PDF[:whole - 40], promised=whole)
+            pf.open_url = lambda request, timeout=0, keyed=False: web_answer(TWO_PAGE_PDF[:whole - 40], promised=whole)
             try:
                 pf.real_http_get("https://journal.example/cut.pdf", tries=1)
             except http.client.IncompleteRead as error:
@@ -2392,11 +2397,66 @@ def test_paper_fetch_cut_download() -> None:
                     fail(f"the error should say that 40 bytes are missing, got {error.expected}")
             else:
                 fail("a download that ends before the promised length must raise an error")
-            urllib.request.urlopen = lambda request, timeout=0: web_answer(TWO_PAGE_PDF)
+            pf.open_url = lambda request, timeout=0, keyed=False: web_answer(TWO_PAGE_PDF)
             if pf.real_http_get("https://journal.example/whole.pdf", tries=1) != TWO_PAGE_PDF:
                 fail("a complete download must come back as it was sent")
         finally:
-            urllib.request.urlopen = keep
+            pf.open_url = keep
+
+
+def test_paper_fetch_redirect_stays_on_the_web() -> None:
+    """A redirect to an address that is not http or https is refused before any connection is
+    made: Python's own redirect rule follows one to ftp://. A redirect to another web address
+    is followed as before. Everything here stays on 127.0.0.1."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    target = f"ftp://127.0.0.1:{listener.getsockname()[1]}/paper.pdf"
+
+    class Answers(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - the name http.server asks for
+            moved = {"/to-ftp.pdf": target, "/old.pdf": "/new.pdf"}.get(self.path)
+            body = b"" if moved else TWO_PAGE_PDF
+            self.send_response(302 if moved else 200)
+            if moved:
+                self.send_header("Location", moved)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Answers)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    refusal = None
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            pf = load_paper_fetch(pathlib.Path(tmp) / "papers")
+            if pf.real_http_get(base + "/old.pdf", timeout=2, tries=1) != TWO_PAGE_PDF:
+                fail("a redirect to another http address must still be followed")
+            try:
+                pf.real_http_get(base + "/to-ftp.pdf", timeout=2, tries=1)
+            except urllib.error.HTTPError as error:
+                refusal = str(error)
+                error.close()
+            except Exception:  # noqa: BLE001 - without the rule: an FTP error, after the connection was made
+                pass
+        listener.settimeout(0.2)
+        try:
+            listener.accept()[0].close()
+            reached = True
+        except OSError:
+            reached = False
+    finally:
+        server.shutdown()
+        server.server_close()
+        listener.close()
+    if reached:
+        fail("a redirect to ftp:// was followed: the download helper must stay on http and https")
+    if refusal is None or "refused" not in refusal:
+        fail(f"a redirect to ftp:// must be refused with a clear error, got {refusal!r}")
 
 
 TESTS = [
@@ -2470,6 +2530,7 @@ TESTS = [
     test_paper_fetch_search_lists_retraction,
     test_paper_fetch_download_guards,
     test_paper_fetch_cut_download,
+    test_paper_fetch_redirect_stays_on_the_web,
     test_fixtures,
     test_iasella_golden_concepts,
     test_iasella_example_interval,

@@ -274,7 +274,8 @@ before anything is published.
   link is tried once with the system curl, also with checking on. The tool never switches
   the check off and never passes `-k` or `--insecure` to curl.
 - The tool opens `http` and `https` addresses only. A link of any other kind in a repository
-  record, for example `file://`, is refused. A download over 200 MB is refused too.
+  record, for example `file://`, is refused, and so is a redirect to one. A download over
+  200 MB is refused too.
 - Never use Sci-Hub, LibGen, mirrors or proxies. Never add them to the script.
 - No way around a paywall, CAPTCHA, login wall or bot check. The tool prints the link and
   stops.
@@ -372,7 +373,11 @@ Re-review this skill when any of the following changes materially:
 - 2026-12-10 (download guards): The download helper refuses any address that is not `http`
   or `https`, and any download over 200 MB (`MAX_DOWNLOAD_BYTES`), also on the curl retry
   (`--max-filesize`). Before, a `file://` link in a repository record would have been read
-  from this computer.
+  from this computer. Since 2026-12-11 a redirect to an address that is not `http` or
+  `https` is refused too, before any connection is made, also on the curl retry
+  (`--proto-redir =http,https`). Python and curl both follow a redirect to `ftp://` when
+  nothing stops them: read in the source of Python 3.14.7 and seen with curl 8.7.1 against
+  a local server.
 - 2026-12-10 (retractions): `get`, `search` and `import` read PubMed's retraction mark and
   its expression-of-concern link from the summary record they already request, with no
   extra request. They print `RETRACTED` or `CONCERN` before the result line and write the

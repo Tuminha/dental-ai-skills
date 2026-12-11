@@ -482,13 +482,13 @@ python3 dental-paper-fetch/scripts/paper_fetch.py import --help
 ### PF Test 7: Script Logic with a Fake Network (offline)
 **Command, from the repo root:** `python3 scripts/smoke_test_repo.py`
 
-The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (twelve here, six more in PF Test 8) load the script as a module and replace its network function with a fake. No request leaves the machine.
+The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (thirteen here, six more in PF Test 8) load the script as a module and replace its network function with a fake. No request leaves the machine.
 
 **Check:**
 - [ ] `test_paper_fetch_version_folder`: the newest PubMed Central version that holds the PDF wins, and the license comes from that same version
 - [ ] `test_paper_fetch_webp_figures`: a `.webp` figure from the bucket is saved with its label and caption
 - [ ] `test_paper_fetch_pmid_without_doi`: a PMID with no DOI in PubMed gets its DOI from one OpenAlex call, `works/pmid:<pmid>`, a record with another title is refused, and an answer of `null` or `[]` leaves the paper without a DOI
-- [ ] `test_paper_fetch_certificate_retry`: a certificate error is retried once with curl, with `-q` first, `--fail`, and never `-k` or `--insecure`; when curl fails the check too (exit 60), `OPEN_MANUALLY` names the certificate problem; a time limit (curl exit 28, or Python) says "did not answer in time"; an HTTP error (exit 22) says the site blocks scripts
+- [ ] `test_paper_fetch_certificate_retry`: a certificate error is retried once with curl, with `-q` first, `--fail`, `--proto-redir =http,https`, and never `-k` or `--insecure`; when curl fails the check too (exit 60), `OPEN_MANUALLY` names the certificate problem; a time limit (curl exit 28, or Python) says "did not answer in time"; an HTTP error (exit 22) says the site blocks scripts
 - [ ] `test_paper_fetch_import_needs_yes`: `import` with no file names lists the PDFs and copies nothing without `--yes`
 - [ ] `test_paper_fetch_sources_and_safety`: OpenAIRE links of the same DOI only, never a doi.org or dx.doi.org resolver link (a record with only doi.org and pubmed instances yields no candidate), and string links from a list only, the PDF marker check, the count line, the refused redirect for the CORE key, the poppler time limit (figures and `import`) and the one-time install note
 - [ ] `test_paper_fetch_notice_pdf`: a one-page PDF under 60 KB is a repository notice, never saved; `OPEN_MANUALLY` says so; a two-page PDF is saved as before
@@ -497,6 +497,7 @@ The `test_paper_fetch_*` tests after `test_paper_fetch_offline` (twelve here, si
 - [ ] `test_paper_fetch_search_lists_retraction`: `search` shows `[RETRACTED]` before the title of the retracted paper and of no other
 - [ ] `test_paper_fetch_download_guards`: the download helper refuses a `file://` address, an `ftp://` address and a bare path; a download of exactly the size limit passes and one byte more is refused; the curl retry gets `--max-filesize`
 - [ ] `test_paper_fetch_cut_download`: a download that ends before the length its header promises raises an error (Python's own response object, 40 bytes short); a complete one comes back as sent
+- [ ] `test_paper_fetch_redirect_stays_on_the_web`: a server on 127.0.0.1 answers with a redirect to an `ftp://` address; the download helper refuses it with an error and the `ftp` port gets no connection
 
 ### PF Test 8: Library Mode (offline)
 **Command, from the repo root:** `python3 scripts/smoke_test_repo.py`

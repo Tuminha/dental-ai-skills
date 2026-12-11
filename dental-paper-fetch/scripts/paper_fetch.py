@@ -148,18 +148,35 @@ class SameHostRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+class WebRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuses a redirect to an address that is not http or https. Python's own rule also
+    follows a redirect to ftp://. Used for every request without an API key."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme.lower() not in ("http", "https"):
+            raise urllib.error.HTTPError(
+                req.full_url, code, "redirect to an address that is not http or https refused",
+                headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def open_url(req, timeout, keyed=False):
+    """Open one request under the redirect rule for its kind: with an API key it stays on its
+    host, without one it stays on http and https."""
+    return urllib.request.build_opener(SameHostRedirects if keyed else WebRedirects).open(req, timeout=timeout)
+
+
 def http_get(url, timeout=60, tries=3, accept="*/*", headers=None):
     # A link from a repository record is data from outside: open web addresses only, never a
-    # file on this computer (file://) or another protocol
+    # file on this computer (file://) or another protocol. open_url holds redirects to the same.
     if urllib.parse.urlsplit(url).scheme.lower() not in ("http", "https"):
         raise ValueError(f"only http and https addresses are opened, got: {url[:80]}")
     keyed = any(h.lower() == "authorization" for h in headers or {})
-    open_url = urllib.request.build_opener(SameHostRedirects).open if keyed else urllib.request.urlopen
     for attempt in range(tries):
         try:
             req = urllib.request.Request(
                 url, headers={"User-Agent": USER_AGENT, "Accept": accept, **(headers or {})})
-            with open_url(req, timeout=timeout) as resp:
+            with open_url(req, timeout, keyed) as resp:
                 data = resp.read(MAX_DOWNLOAD_BYTES + 1)
                 promised = resp.headers.get("Content-Length") or ""
             if len(data) > MAX_DOWNLOAD_BYTES:
@@ -536,7 +553,8 @@ def curl_get(url, timeout=120):
     certificate, which Python cannot. -q in first place skips any curl config file, so no
     setting from there can switch the check off. --fail returns no body for an HTTP error
     page. --retry 1 repeats the transfer once after a timeout or a 5xx answer, because the
-    one publisher seen with this fault takes 30 to 60 seconds per PDF.
+    one publisher seen with this fault takes 30 to 60 seconds per PDF. --proto-redir keeps
+    redirects on http and https: curl alone would also follow one to ftp.
 
     Returns (bytes, reason). The reason is "" when curl answered or the server refused,
     "certificate" when curl is missing or its certificate check failed too, and "timeout"
@@ -546,7 +564,7 @@ def curl_get(url, timeout=120):
         return b"", "certificate"
     try:
         done = subprocess.run([curl, "-q", "-sSL", "--fail", "--retry", "1", "--max-time", str(timeout),
-                               "--max-filesize", str(MAX_DOWNLOAD_BYTES),
+                               "--max-filesize", str(MAX_DOWNLOAD_BYTES), "--proto-redir", "=http,https",
                                "-A", USER_AGENT, url], capture_output=True, timeout=2 * timeout + 10)
     except subprocess.TimeoutExpired:
         return b"", "timeout"
