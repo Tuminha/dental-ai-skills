@@ -47,8 +47,17 @@ DOI_RE = re.compile(r"^10\.[0-9]{4,9}/\S+$")
 PMID_RE = re.compile(r"^[1-9][0-9]{0,8}$")
 PMCID_RE = re.compile(r"^PMC[1-9][0-9]{0,9}$")
 
-PUBMED_LINK_RE = re.compile(r"(?:pubmed\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov/pubmed)/(\d+)", re.IGNORECASE)
-PMC_LINK_RE = re.compile(r"ncbi\.nlm\.nih\.gov/(?:pmc/)?articles/(PMC\d+)", re.IGNORECASE)
+# A PubMed or PMC link counts only when the whole value is the address of one record: an
+# optional label, scheme and www., the exact host, the identifier, then at most a slash and a
+# query or fragment. Looked for anywhere in the value, it gave the number of another paper.
+LINK_START = r"(?:https?://)?(?:www\.)?"
+LINK_END = r"/?(?:[?#]\S*)?$"
+PUBMED_LINK_RE = re.compile(
+    r"^(?:pmid\s*:?\s*)?" + LINK_START + r"(?:pubmed\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov/pubmed)/(\d+)" + LINK_END,
+    re.IGNORECASE)
+PMC_LINK_RE = re.compile(
+    r"^(?:pmcid\s*:?\s*)?" + LINK_START + r"(?:pmc\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov/pmc)/articles/(PMC\d+)" + LINK_END,
+    re.IGNORECASE)
 DOI_LINK_RE = re.compile(r"^(?:https?://)?(?:dx\.)?doi\.org/(.+)$", re.IGNORECASE)
 PMCID_LABEL_RE = re.compile(r"^(?:pmcid\s*:?\s*)?(pmc\s*\d*)$", re.IGNORECASE)
 PMID_LABEL_RE = re.compile(r"^pmid\s*:?\s*(.*)$", re.IGNORECASE)
@@ -80,10 +89,10 @@ class ValidationResult:
 def normalize_identifier(raw: str) -> tuple[str, str]:
     """Return the kind of identifier (pmid, pmcid, doi or unknown) and its bare value."""
     value = raw.strip().rstrip(".,;")  # the end of a sentence or of a list entry, not of the identifier
-    link = PUBMED_LINK_RE.search(value)
+    link = PUBMED_LINK_RE.match(value)
     if link:
         return "pmid", link.group(1)
-    link = PMC_LINK_RE.search(value)
+    link = PMC_LINK_RE.match(value)
     if link:
         return "pmcid", link.group(1).upper()
     link = DOI_LINK_RE.match(value)

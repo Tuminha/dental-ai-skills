@@ -331,6 +331,7 @@ The `test_citation_validator_*` tests load `dental-evidence-retriever/scripts/ci
 **Check:**
 - [ ] `test_citation_validator_accepts_common_id_forms`: bare, labelled and link forms of a PMID, a DOI and a PMCID are read (`PMID 29926491`, `doi:10.1111/jcpe.12957`, `https://dx.doi.org/...`, `https://pubmed.ncbi.nlm.nih.gov/29926491/`, `PMC5734306`), also with the end punctuation of a sentence (`PMID: 29926491.`) and as `DOI: https://doi.org/...`; nothing is looked up without `--check-network`
 - [ ] `test_citation_validator_rejects_bad_ids`: a malformed identifier, and one written with the digits of another script, is refused with a warning and exit code 1
+- [ ] `test_citation_validator_reads_a_link_as_a_whole`: a PubMed or PMC link is read only when the whole value is the address of one record, with an optional label, query or fragment; text after the number, a further path (`/extra`, `/pdf/`) or another host in front is refused with a warning and exit code 1; `10.1000/pubmed.ncbi.nlm.nih.gov/123` is read as a DOI
 - [ ] `test_citation_validator_unknown_pmid_fails` and `test_citation_validator_unknown_doi_fails`: an identifier that the registry does not know gets `resolves: false` and exit code 1
 - [ ] `test_citation_validator_shows_paper_details`: a known PMID prints title, first author, journal and year
 - [ ] `test_citation_validator_marks_retracted_pmid` and `test_citation_validator_marks_expression_of_concern`: PubMed's retraction mark and its expression-of-concern link are reported apart, each with the notice and exit code 1

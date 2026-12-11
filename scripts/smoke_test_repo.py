@@ -1555,6 +1555,43 @@ def test_citation_validator_rejects_bad_ids() -> None:
             fail(f"{row['input']!r} should be refused with a warning, got {row}")
 
 
+def test_citation_validator_reads_a_link_as_a_whole() -> None:
+    """A PubMed or PMC link counts only when the whole value is the address of one record.
+    Looked for anywhere in the value, it gave the identifier of another paper: text after the
+    number, a further path, another host in front, or a DOI that holds the host name."""
+    module = load_citation_validator()
+    code, rows = checked(module,
+                         "https://pubmed.ncbi.nlm.nih.gov/29926491junk",
+                         "https://pubmed.ncbi.nlm.nih.gov/29926491/extra",
+                         "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5734306junk",
+                         "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5734306/pdf/",
+                         "https://evil.example/pubmed.ncbi.nlm.nih.gov/29926491",
+                         "https://evil.example/?next=https://pmc.ncbi.nlm.nih.gov/articles/PMC5734306/",
+                         network=False)
+    for row in rows:
+        if row["syntax_valid"] or row["normalized"] is not None or not row["warning"]:
+            fail(f"{row['input']!r} is not the address of one record and should be refused, got {row}")
+    if code != 1:
+        fail(f"the validator ended with code {code} for links that are not the address of one record, wanted 1")
+    forms = {
+        "10.1000/pubmed.ncbi.nlm.nih.gov/123": ("doi", "10.1000/pubmed.ncbi.nlm.nih.gov/123"),
+        "pubmed.ncbi.nlm.nih.gov/29926491": ("pmid", "29926491"),
+        "https://pubmed.ncbi.nlm.nih.gov/29926491/#abstract": ("pmid", "29926491"),
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC5734306/?report=classic": ("pmcid", "PMC5734306"),
+        # a label before the link, as "DOI: https://doi.org/..." is read
+        "PMID: https://pubmed.ncbi.nlm.nih.gov/29926491/": ("pmid", "29926491"),
+        "PMCID: https://pmc.ncbi.nlm.nih.gov/articles/PMC5734306/": ("pmcid", "PMC5734306"),
+    }
+    code, rows = checked(module, *forms, network=False)
+    for row in rows:
+        want = forms[str(row["input"])]
+        got = (row["identifier_type"], row["normalized"])
+        if not row["syntax_valid"] or got != want:
+            fail(f"{row['input']!r} was read as {got}, syntax_valid={row['syntax_valid']}; wanted {want}")
+    if code != 0:
+        fail(f"the validator ended with code {code} for well-formed links")
+
+
 def test_citation_validator_unknown_pmid_fails() -> None:
     module = load_citation_validator([("esummary.fcgi?db=pubmed", pubmed_answer(missing=("99999999",)))])
     code, rows = checked(module, "PMID 99999999")
@@ -2490,6 +2527,7 @@ TESTS = [
     test_stats_calculator_zero_events,
     test_citation_validator_accepts_common_id_forms,
     test_citation_validator_rejects_bad_ids,
+    test_citation_validator_reads_a_link_as_a_whole,
     test_citation_validator_unknown_pmid_fails,
     test_citation_validator_shows_paper_details,
     test_citation_validator_marks_retracted_pmid,
