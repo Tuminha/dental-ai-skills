@@ -127,7 +127,8 @@ anything else, and never present a retracted paper as valid evidence.
 The mark is read on the day of the run, from the PubMed record the tool asks for anyway, or
 from OpenAlex for a paper outside PubMed (OpenAlex knows retractions only). A paper saved
 earlier may have been retracted since, and an empty `notice` cell is not proof: run `get`
-again to read the current mark, or check the PubMed record.
+again to read the current mark, or check the PubMed record. `import` prints the line for a
+file it looks up. A file that ends as `DUPLICATE_BYTES` is not looked up, so it gets none.
 
 `import` prints one line per file: `IMPORTED`, `EXISTS` (the paper is on disk, under any
 name), `DUPLICATE_BYTES` (a file with the same sha256 is in the index), `NO_MATCH` (no tag

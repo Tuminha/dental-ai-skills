@@ -2072,7 +2072,8 @@ def test_paper_fetch_reads_retraction_marks() -> None:
 
 def test_paper_fetch_prints_retraction_notice() -> None:
     """get and import say RETRACTED or CONCERN before the result line, the index row carries
-    the mark, and a paper with no mark gets no such line."""
+    the mark, and a paper with no mark gets no such line. import says it for a file it looks
+    up: a file with the bytes of a library file is not looked up and gets no such line."""
     records = pubmed_records(
         fetch_record("701"),
         fetch_record("702", pubtype=["Journal Article", "Retracted Publication"]),
@@ -2132,6 +2133,19 @@ def test_paper_fetch_prints_retraction_notice() -> None:
         would = [i for i, line in enumerate(lines) if line.startswith("WOULD_IMPORT  ")]
         if result != "WOULD_IMPORT" or not notice or not would or notice[0] > would[0]:
             fail(f"import must print the notice before its result line, got {result}:\n{text}")
+
+        other = source / "the same paper, other bytes [PMID 702].pdf"
+        other.write_bytes(TWO_PAGE_PDF + b"% other bytes\n")
+        result, text = printed(module_for("702").import_one, other, "Test topic", args, {"digests": set(), "tags": set()})
+        if result != "EXISTS" or not text.startswith("RETRACTED  PMID 702"):
+            fail(f"import of a paper that is on disk already must print the notice before EXISTS, got {result}:\n{text}")
+        same = source / "the bytes of the library file.pdf"
+        same.write_bytes(TWO_PAGE_PDF)
+        pf = module_for("702")
+        result, text = printed(pf.import_one, same, "Test topic", args, {"digests": set(), "tags": set()})
+        if result != "DUPLICATE_BYTES" or "RETRACTED" in text or pf.http_get.calls:
+            fail(f"a file with the bytes of a library file is not looked up: DUPLICATE_BYTES, no notice and "
+                 f"no request, got {result} with {len(pf.http_get.calls)} requests:\n{text}")
 
 
 def test_paper_fetch_search_lists_retraction() -> None:
