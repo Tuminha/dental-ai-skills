@@ -1,0 +1,205 @@
+{
+ "paper": "R06",
+ "drafted_by": "claude-fable-5-2",
+ "checked_by": "claude-opus-5-5",
+ "candidates": 18,
+ "kept": 15,
+ "reports": [
+  {
+   "report": 1,
+   "doi": "10.5256/f1000research.181080.r394190"
+  },
+  {
+   "report": 2,
+   "doi": "10.5256/f1000research.181080.r395768"
+  }
+ ],
+ "key_flaws": [
+  {
+   "id": "K1",
+   "flaw": "The claim that subjects had pristine gingiva is not well accepted, since the latest classification of periodontal disease considers BOP <10% a healthy periodontium.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The claim of the authors that subjects with pristine gingiva is not well accepted even by the latest classification of periodontal disease which consider those with BOP <10% as healthy periodontium."
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "flaw": "No clear case definition of \"pristine\" or healthy gingiva was stated.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "In connection with the previous comment, no clear case definition of “pristine” or healthy gingiva were stated."
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "flaw": "The study has no group of RA patients with healthy periodontium to control the confounding factors that may affect the level of salivary biomarkers.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The study should include a group of RA patients with healthy periodontium to control all confounding factors that may affect the level of salivary biomarkers."
+    }
+   ]
+  },
+  {
+   "id": "K4",
+   "flaw": "The selection was limited to sites with CAL greater than or equal to 4 mm although the stage of periodontitis was not considered.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "If the stage of periodontitis was not considered, why the selection was limited to sites with CAL greater or equal to 4mm?"
+    }
+   ]
+  },
+  {
+   "id": "K5",
+   "flaw": "It is not stated who measured the clinical parameters or whether the examiner was calibrated.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Who measured the clinical parameters? Was the examiner calibrated?"
+    }
+   ]
+  },
+  {
+   "id": "K6",
+   "flaw": "Subgingival plaque from healthy sites was collected with a curette, which is traumatic; paper points should be used instead.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "When collecting subgingival plaque samples from healthy sites, it is not recommended to use curette which is traumatic."
+    }
+   ]
+  },
+  {
+   "id": "K7",
+   "flaw": "The PI value of the healthy group is relatively high.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Value of PI that belongs the healthy group is relatively high."
+    }
+   ]
+  },
+  {
+   "id": "K8",
+   "flaw": "ROC curves are inserted without further interpretation or enough discussion, and their clinical benefit is not explained.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "What is the point of inserting ROC curves without further interpretation?"
+    },
+    {
+     "report": 2,
+     "sentence": "ROC curve figures are referenced but not discussed in enough detail."
+    }
+   ]
+  },
+  {
+   "id": "K9",
+   "flaw": "The abstract's results lack p-values or effect sizes.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Missing p-values or effect sizes in the results."
+    }
+   ]
+  },
+  {
+   "id": "K10",
+   "flaw": "The inclusion criterion of BMI < 25 kg/m² is restrictive and is not justified.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "BMI < 25 kg/m² inclusion is restrictive; could have justified it."
+    }
+   ]
+  },
+  {
+   "id": "K11",
+   "flaw": "It is not clear whether the tests were two-tailed.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Clarify whether tests were two-tailed and if adjustments were made for multiple comparisons."
+    }
+   ]
+  },
+  {
+   "id": "K12",
+   "flaw": "It is not clear whether adjustments were made for multiple comparisons.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Clarify whether tests were two-tailed and if adjustments were made for multiple comparisons."
+    }
+   ]
+  },
+  {
+   "id": "K13",
+   "flaw": "Some tables use \"mean rank\" instead of actual values, which can obscure clinical relevance.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Use of “mean rank” instead of actual values in some tables can obscure clinical relevance."
+    }
+   ]
+  },
+  {
+   "id": "K14",
+   "flaw": "The claim that \"RA exacerbates periodontal inflammation\" is not qualified as holding \"in this cohort\".",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Claim: “RA exacerbates periodontal inflammation” is supported, but better to qualify it as \"in this cohort\"."
+    }
+   ]
+  },
+  {
+   "id": "K15",
+   "flaw": "The discussion does not distinguish well enough between correlation and causation.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Better distinction needed between correlation and causation."
+    }
+   ]
+  }
+ ],
+ "dropped": [
+  {
+   "flaw": "Table 1 does not state the unit (days, months, years) in which the duration of RA was measured.",
+   "why": "The unit is in the text (page 7: mean disease duration 7.0 years). Its absence from the table is a matter of layout."
+  },
+  {
+   "flaw": "P values are expressed as 0.0000, which is not appropriate.",
+   "why": "How a p value is written is a matter of format, not of the analysis."
+  },
+  {
+   "flaw": "It is not mentioned whether normality was assessed before parametric tests were applied.",
+   "why": "The paper reports the check: the Shapiro Wilk test (page 6)."
+  }
+ ],
+ "paper_doi": "10.12688/f1000research.164552.1",
+ "source": "https://f1000research.com/articles/14-615/v1",
+ "frozen_at": "2026-12-12T17:08:46Z"
+}

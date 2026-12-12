@@ -1,0 +1,109 @@
+{
+ "paper": "R07",
+ "drafted_by": "claude-fable-5-2",
+ "checked_by": "claude-opus-5-5",
+ "candidates": 8,
+ "kept": 7,
+ "reports": [
+  {
+   "report": 1,
+   "doi": "10.5256/f1000research.197850.r477155"
+  },
+  {
+   "report": 2,
+   "doi": "10.5256/f1000research.197850.r477157"
+  }
+ ],
+ "key_flaws": [
+  {
+   "id": "K1",
+   "flaw": "The study is described as cross-sectional although the same patients were assessed at baseline and at several postoperative time points, so the choice of design is not explained and its classification is incorrect.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The introduction is comprehensive; however, the rationale for selecting a cross-sectional design should be explained more clearly, particularly considering that baseline and postoperative assessments were performed over time."
+    },
+    {
+     "report": 2,
+     "sentence": "Tracking the same subjects across multiple time points defines a longitudinal or cohort study, which means the paper's core methodological classification is incorrect."
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "flaw": "The study does not introduce a new protocol and completely lacks a comparison group, so it adds very little novel data to the existing literature.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Because the study does not introduce a new protocol and completely lacks a comparison group (e.g., conventional crestal approaches vs. lateral window techniques), it adds very little novel data to the existing literature."
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "flaw": "HRQOL scores from Day 5 onward and post-intervention OHIP scores are reported as exactly 1.000 with a standard deviation of 0.000, which is implausible for 34 individuals and suggests a data entry error, a misunderstanding of the questionnaire, or data manipulation.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "In subjective, questionnaire-based human research involving 34 distinct individuals, achieving absolute zero variability is biologically and psychologically implausible."
+    }
+   ]
+  },
+  {
+   "id": "K4",
+   "flaw": "The study was conducted at a single university-based tertiary care center, which severely restricts the external validity and generalizability of the findings.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "This single-center approach severely restricts the external validity and generalizability of the findings to broader clinical populations."
+    }
+   ]
+  },
+  {
+   "id": "K5",
+   "flaw": "Claims of superiority and predictability are unjustified because the study lacks a control group or active comparator and comparative and longitudinal data.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Claims of superiority and predictability require comparative and longitudinal data, which this study lacks."
+    }
+   ]
+  },
+  {
+   "id": "K6",
+   "flaw": "Repeated measures ANOVA was performed on data with zero variance at later time points, which is mathematically questionable and violates the assumptions of normality and homogeneity of variance.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "However, performing an ANOVA on data with zero variance at later time points is mathematically questionable, as it violates the assumptions of normality and homogeneity of variance required for parametric testing."
+    }
+   ]
+  },
+  {
+   "id": "K7",
+   "flaw": "The post hoc pairwise comparisons in Table 4 report NaN for comparisons between Days 5, 6 and 7, showing that the data distribution is unsuitable for this type of statistical analysis.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "This occurs because the software cannot calculate a t-value when there is zero difference and zero variance between groups, further highlighting that the data distribution is unsuitable for this type of statistical analysis."
+    }
+   ]
+  }
+ ],
+ "dropped": [
+  {
+   "flaw": "The timing of the OHIP-14 administration is unclear: it is not stated whether the baseline questionnaire was given before surgery or retrospectively after treatment completion.",
+   "why": "The paper does state it, in its limitations on page 9: \"retrospective baseline OHIP-14 assessment may be subject to recall bias\", next to \"a single post-treatment assessment\". The model check read this as a hint only. A review that reports the retrospective baseline is right, so a line that says the timing is not stated cannot stay in the key."
+  }
+ ],
+ "paper_doi": "10.12688/f1000research.179345.1",
+ "source": "https://f1000research.com/articles/15-579/v1",
+ "frozen_at": "2026-12-12T17:08:46Z"
+}

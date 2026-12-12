@@ -1,0 +1,194 @@
+{
+ "paper": "R09",
+ "drafted_by": "claude-fable-5-2",
+ "checked_by": "claude-opus-5-5",
+ "candidates": 13,
+ "kept": 13,
+ "reports": [
+  {
+   "report": 1,
+   "doi": "10.5256/f1000research.198996.r504469"
+  },
+  {
+   "report": 2,
+   "doi": "10.5256/f1000research.198996.r507357"
+  }
+ ],
+ "key_flaws": [
+  {
+   "id": "K1",
+   "flaw": "The review includes only five cross-sectional studies, far fewer than previous reviews, and relevant studies (including a 2024 randomized clinical trial in its own reference list) are absent without justification.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Several studies that appear directly relevant to pediatric dentist attire, children's preferences, parental perceptions, and dental anxiety are also absent."
+    },
+    {
+     "report": 2,
+     "sentence": "A particularly important concern is that the reference list itself includes a 2024 randomized clinical trial evaluating child-friendly dental attire, but this study was apparently not included in the review."
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "flaw": "The review conflates children's preference for a type of attire with an effect of that attire on dental anxiety or behavior, although the included studies mostly assess associations between anxiety status and preference.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "A major conceptual concern is that the review appears to conflate children's preference for a particular type of dentist attire with an effect of that attire on dental anxiety or behavior."
+    },
+    {
+     "report": 2,
+     "sentence": "The review included only five cross-sectional studies involving 2,304 children, yet the manuscript repeatedly interprets associations and attire preferences as evidence that child-friendly attire reduces anxiety and improves cooperation."
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "flaw": "The manuscript uses causal language (attire reduces anxiety and improves cooperation) although the cross-sectional design of the included studies limits causal inference.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Nevertheless, the manuscript repeatedly uses language suggesting that child-friendly or colorful attire reduces anxiety and improves cooperation."
+    },
+    {
+     "report": 2,
+     "sentence": "This causal interpretation is not justified by the predominantly observational evidence."
+    }
+   ]
+  },
+  {
+   "id": "K4",
+   "flaw": "Statements describing attire as a behavioral management intervention or suggesting it may reduce the need for pharmacological or advanced behavioral techniques are not supported by the evidence.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Statements describing attire as a behavioral management intervention or suggesting that it may reduce the need for pharmacological or advanced behavioral techniques are not adequately supported by the evidence presented."
+    },
+    {
+     "report": 2,
+     "sentence": "Finally, statements suggesting that child-friendly attire may reduce reliance on pharmacological or advanced behavioural techniques are unsupported by the included evidence."
+    }
+   ]
+  },
+  {
+   "id": "K5",
+   "flaw": "The review's interpretation is more consistent and favorable toward colorful or child-friendly attire than the broader literature, and discrepancies with previous studies and reviews with heterogeneous findings are not discussed.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The overall interpretation of the present review appears more consistent and favorable toward colorful or child-friendly attire than the broader literature would suggest."
+    }
+   ]
+  },
+  {
+   "id": "K6",
+   "flaw": "The tables of included studies do not give enough detail on study-level results, such as which comparisons were statistically significant, the direction and magnitude of findings, and p-values or effect estimates.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The tables describing the included studies should provide considerably more detailed information about the actual results."
+    }
+   ]
+  },
+  {
+   "id": "K7",
+   "flaw": "The exact dates on which each database was searched are not reported, and the complete search results are not provided, which limits reproducibility.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Although the authors provide the main search strings and the number of records retrieved from each database, the exact dates on which PubMed/MEDLINE, Scopus, and Web of Science were searched are not reported."
+    }
+   ]
+  },
+  {
+   "id": "K8",
+   "flaw": "The eligibility criteria specify children aged 6–12 years, but one included study involves children aged 5–12 years.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The eligibility criteria specify children aged 6–12 years, whereas one included study involves children aged 5–12 years."
+    },
+    {
+     "report": 2,
+     "sentence": "The eligibility criteria specify children aged 6–12 years, whereas one included study is reported as involving children aged 5–12 years."
+    }
+   ]
+  },
+  {
+   "id": "K9",
+   "flaw": "The application of the Newcastle–Ottawa Scale is insufficiently reported: the criteria used, the study-level assessments, and how risk of bias was incorporated into the interpretation are not given.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "In addition, the authors should provide greater detail regarding the application of the Newcastle–Ottawa Scale, including the specific criteria used, individual study-level assessments, and how risk of bias was incorporated into the interpretation of the findings."
+    },
+    {
+     "report": 2,
+     "sentence": "There are also important methodological concerns regarding the restricted search strategy, English-language limitation, use and reporting of the Newcastle–Ottawa Scale, inadequate study-level risk-of-bias reporting, and limited characterization of heterogeneity."
+    }
+   ]
+  },
+  {
+   "id": "K10",
+   "flaw": "The methodology of the semi-quantitative analysis is not sufficiently described, including how heterogeneous anxiety measures, attire classifications and outcomes were compared across studies.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The manuscript states that a qualitative synthesis with additional semi-quantitative analysis was performed, but the methodology for the latter is not sufficiently described."
+    }
+   ]
+  },
+  {
+   "id": "K11",
+   "flaw": "The different attire categories are not clearly defined.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "There are also several issues that should be addressed during revision, including inconsistencies in reference numbering between the tables and reference list, clearer definitions of the different attire categories, more consistent terminology, and a more balanced discussion of cultural and methodological heterogeneity."
+    }
+   ]
+  },
+  {
+   "id": "K12",
+   "flaw": "Heterogeneity (cultural and methodological) is only limitedly characterized and not discussed in a balanced way.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "There are also several issues that should be addressed during revision, including inconsistencies in reference numbering between the tables and reference list, clearer definitions of the different attire categories, more consistent terminology, and a more balanced discussion of cultural and methodological heterogeneity."
+    },
+    {
+     "report": 2,
+     "sentence": "There are also important methodological concerns regarding the restricted search strategy, English-language limitation, use and reporting of the Newcastle–Ottawa Scale, inadequate study-level risk-of-bias reporting, and limited characterization of heterogeneity."
+    }
+   ]
+  },
+  {
+   "id": "K13",
+   "flaw": "The search strategy is restricted and limited to English-language publications.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "There are also important methodological concerns regarding the restricted search strategy, English-language limitation, use and reporting of the Newcastle–Ottawa Scale, inadequate study-level risk-of-bias reporting, and limited characterization of heterogeneity."
+    }
+   ]
+  }
+ ],
+ "dropped": [],
+ "paper_doi": "10.12688/f1000research.180391.1",
+ "source": "https://f1000research.com/articles/15-873/v1",
+ "frozen_at": "2026-12-12T17:08:46Z"
+}
