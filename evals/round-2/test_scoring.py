@@ -253,15 +253,16 @@ class PairRowTests(unittest.TestCase):
 
 
 def pair(paper, run, found_with, found_without, *, n_key=10, first_with=None, first_without=None, wrong_with=0,
-         wrong_without=0, guess="right"):
-    def side(found, first, wrong):
+         wrong_without=0, extra_with=2, extra_without=2, guess="right"):
+    def side(found, first, wrong, extra):
         return {"found": found, "wrong_way": 0, "missing": n_key - found,
                 "found_first_10": found if first is None else first,
-                "kinds": {"key_flaw": found, "extra_important": 2, "minor": 1, "wrong": wrong, "outside": 1},
-                "wrong_statements": wrong, "n_findings": found + 4 + wrong, "kind_changes": 0,
+                "kinds": {"key_flaw": found, "extra_important": extra, "minor": 1, "wrong": wrong, "outside": 1},
+                "wrong_statements": wrong, "n_findings": found + extra + 2 + wrong, "kind_changes": 0,
                 "found_ids": [], "wrong_way_ids": []}
     return {"paper": paper, "run": run, "order": ["with", "without"], "n_key": n_key,
-            "with": side(found_with, first_with, wrong_with), "without": side(found_without, first_without, wrong_without),
+            "with": side(found_with, first_with, wrong_with, extra_with),
+            "without": side(found_without, first_without, wrong_without, extra_without),
             "guess": guess, "by_type": {"bias": {"n": n_key, "with": found_with, "without": found_without}}}
 
 
@@ -355,6 +356,23 @@ class SummarizeTests(unittest.TestCase):
         self.assertIsNone(result["verdict"])
         self.assertIsNone(result["gain_from_length"])
         self.assertAlmostEqual(result["found"]["mean_gap"], 0.2)
+
+    def test_important_findings_outside_the_key_are_counted_per_paper_like_the_main_number(self):
+        pairs = [pair("R01", 1, 5, 5, extra_with=8, extra_without=2), pair("R01", 2, 5, 5, extra_with=4, extra_without=2),
+                 pair("R02", 1, 5, 5), pair("R02", 2, 5, 5)]
+        result = scoring.summarize(pairs, ["R01", "R02"])
+        self.assertAlmostEqual(result["per_paper"]["R01"]["extra_important"]["with"], 6.0)
+        self.assertAlmostEqual(result["per_paper"]["R01"]["extra_important"]["gap"], 4.0)
+        self.assertEqual(result["extra_important"]["gaps"], {"R01": 4.0, "R02": 0.0})
+        self.assertAlmostEqual(result["extra_important"]["mean"]["with"], 4.0)
+        self.assertAlmostEqual(result["extra_important"]["mean"]["without"], 2.0)
+
+    def test_important_findings_outside_the_key_get_the_same_test_and_never_change_the_word(self):
+        pairs = [pair(paper, run, 5, 5, extra_with=6, extra_without=2) for paper in PAPERS for run in (1, 2, 3)]
+        result = scoring.summarize(pairs, PAPERS)
+        self.assertAlmostEqual(result["extra_important"]["mean_gap"], 4.0)
+        self.assertAlmostEqual(result["extra_important"]["p"], 2 / 1024)
+        self.assertEqual(result["verdict"], "Not shown")
 
     def test_the_other_figures_use_every_scored_pair(self):
         pairs = [pair("R01", 1, 8, 4, guess="right"), pair("R01", 2, 6, 4, guess="wrong"),

@@ -144,6 +144,7 @@ A skill counts as opened when a step in the machine names its `SKILL.md` file, o
 - **Main number.** Of every 100 flaws that the reviewers named, how many each side found. For each paper, the score is the mean of its scored runs: 3, or 2 when one pair could not be scored.
 - **Fairness number.** The same count, but only a flaw found within the first 10 findings of a list counts. Both sides then have the same number of tries. A longer review finds more just by listing more.
 - **Error number.** Wrong statements per review.
+- **Extra number.** Correct and important findings outside the key, per review: flaws that the judge calls correct and important and that the reviewers did not name. It gets the same test as the main number. It never changes the verdict word. It was added after the pilot round and before the full run (see "Changes").
 - Also reported: findings by kind, correct findings outside the key, claims that cannot be checked from the paper, flaws found by type, length, cost, time, which skills were opened, which scripts were run, which scripts were only asked for their help text, and how often the guess named the right side.
 
 The paper is the unit, not the pair, because 3 runs on one paper are not independent.
@@ -174,7 +175,7 @@ The verdict belongs to the whole plan: all 10 papers and all 3 runs. The program
 
 In every other case the report shows the figures, names the condition that failed, and gives no verdict. The report of a pilot round gives no verdict either. In a report without a verdict, a paper with fewer than 2 scored pairs is left out of the main numbers and named.
 
-With the verdict "Not shown", the result page still reports the error number and its test. The report also shows a plain sign test (on how many papers each side found more) as an extra figure.
+With the verdict "Not shown", the result page still reports the error number and the extra number, each with its test. The report also shows a plain sign test (on how many papers each side found more) as an extra figure.
 
 ## Checks of the judge before the full run
 
@@ -245,6 +246,7 @@ The full run starts only when all seven checks pass. A check with no result does
 - Which review is list 1 is even over the 30 pairs, but not for each paper. If no paper is replaced, the review with the skills is never list 1 for R08.
 - The leak check does not read text inside pictures. The look by eye covers three pages of each paper.
 - The count of opened skills is a lower bound.
+- The count of scripts run is read from the text of the steps. It misses a script that was started through a variable, and it counts a command that was only printed or written to a file. The steps are saved, so the count can be checked.
 - Only one of the 9 skills' jobs is tested: the appraisal of one paper.
 - The judge's sorting of findings into "important" and "small" moves between two judgments of the same list. In the judge checks of the pilot round, one list got 15 important findings outside the key in one judgment and 29 in the other. The count of reviewer flaws found did not move in any check. So the count of important findings outside the key is a rough figure.
 - The uploaded copy of a skill may lack front matter keys that the API does not take. If so, the keys are named under "Changes".
@@ -270,6 +272,8 @@ The program counts tokens at the published prices and stops at the cap. The bill
 - 2026-12-12. A second assistant reviewed the program and this plan, still before any paid call. After that review the plan says more exactly: when a run gives a verdict, what the leak check looks for, the one second ask for a helper step, the output limits, the room of the judge checks, and that all answer keys are frozen before the pilot round.
 - 2026-12-12. The 10 answer keys were frozen (139 flaws) and the pilot round was started. During the pilot round another assistant reviewed the program a second time. Three rules were made exact, before the full run. (1) Reviews by a model other than the one that the papers were checked for in the memory check are refused in this work folder. (2) The report names the model that the run was made with, not the one named on the command line of the report. (3) A script counts as run only when it was started with work to do: a start that only asks for its help text is counted apart, and code that opens the file of a script reads it. Rule 3 changes what the report says about the pilot reviews; their saved steps are unchanged, and the pilot report was made again. No prompt, setting, answer key or paper changed.
 - 2026-12-12. The pilot round ended. All seven judge checks passed. Its two pairs are not counted in the result.
+- 2026-12-12. After the pilot round and before the full run, one more number got a test. The count of correct and important findings outside the key now gets the same exact paired test as the main number, as an extra number. Reason: in the two pilot pairs both sides found about the same reviewer flaws (17 and 16 of 23), and the side with the skills listed more findings outside the key. Without a test fixed before the full run, a gap in that count could not be read afterwards. The verdict rule did not change, and the pilot pairs are not part of the result.
+- 2026-12-12. Two more reviews of the rule for started scripts, before the full run. A comment starts nothing, a `#` inside quotes is not a comment, and code that executes the file of a script (exec, runpy) is a run. One case stays as it is: a start by import, exec or runpy counts as a run even when it only asks for the help text. No prompt, setting, answer key or paper changed.
 
 ## How to run it
 

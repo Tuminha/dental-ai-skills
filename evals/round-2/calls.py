@@ -122,21 +122,39 @@ _WRAPPERS = ("time", "bash", "sh", "exec", "nohup", "env")
 _HELP_FLAGS = ("--help", "-h")
 
 
+def _code(line: str) -> str:
+    """The line without its comment: a # that starts a word outside quotes ends the code."""
+    quote = None
+    for index, char in enumerate(line):
+        if quote:
+            if char == quote and line[index - 1] != "\\":
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char == "#" and (index == 0 or line[index - 1].isspace()):
+            return line[:index]
+    return line
+
+
 def _start(step: str, base: str):
     """How the step starts the script: "run", "help" when every start only asks for its help text, or None.
 
     A script is started by Python, as a module, by its own name, or by importing it. Code that is
     handed to Python on the command line (-c) starts the script only by importing or executing it
-    (exec, runpy): opening the file there is reading it. A shell comment starts nothing.
+    (exec, runpy): opening the file there is reading it. A start by import, exec or runpy counts
+    as a run whatever arguments follow. A comment starts nothing.
+
+    This reads the text of a step, so it is a best reading and not a proof: a start through a
+    variable is missed, and a command that is only printed or written to a file is counted.
     """
     stem = base.removesuffix(".py")
+    code = "\n".join(_code(line) for line in step.split("\n"))
     kinds = set()
-    if re.search(rf"\b(?:import|from)\s+{re.escape(stem)}\b", step) or re.search(
-            rf"(?<![\w-])(?:exec|run_path|run_module)\s*\([^\n;]*{re.escape(stem)}", step):
+    if re.search(rf"\b(?:import|from)\s+{re.escape(stem)}\b", code) or re.search(
+            rf"(?<![\w-])(?:exec|run_path|run_module)\s*\([^\n;]*{re.escape(stem)}", code):
         kinds.add("run")
-    for part in re.split(r"&&|\|\||[;|\n]", step):
+    for part in re.split(r"&&|\|\||[;|\n]", code):
         words = re.sub(r"[\"',\[\]()]", " ", part).split()
-        words = list(itertools.takewhile(lambda item: not item.startswith("#"), words))  # the rest is a comment
         while words and (words[0] in _WRAPPERS or re.fullmatch(r"\w+=\S*", words[0])):
             words = words[1:]
         after = words[1:] if words and (words[0] == base or words[0].endswith("/" + base)) else None

@@ -1767,6 +1767,10 @@ def cmd_report(args) -> int:
         row = summary["wrong_statements"]
         print(f"Wrong statements per review: with {row['mean']['with']:.2f}, without {row['mean']['without']:.2f}"
               + (f"; exact paired test p = {row['p']:.3f}" if results["gives_a_verdict"] else ""))
+        row = summary["extra_important"]
+        print(f"Correct and important findings outside the key, per review: with {row['mean']['with']:.1f}, "
+              f"without {row['mean']['without']:.1f}"
+              + (f"; exact paired test p = {row['p']:.3f}" if results["gives_a_verdict"] else ""))
         for paper, entry in summary["per_paper"].items():
             print(f"  {paper}: found with {_per_100(entry['found']['with'])}, without "
                   f"{_per_100(entry['found']['without'])} of every 100 ({entry['pairs']} pairs)")

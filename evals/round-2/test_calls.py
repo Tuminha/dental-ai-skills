@@ -141,7 +141,10 @@ class ToolLogTests(unittest.TestCase):
                         "python3 stats_forensics_calculator.py ci --mean 1  # see --help for the options",
                         "python3 -c \"exec(open('stats_forensics_calculator.py').read())\" ci --mean 1",
                         "python3 -c \"import runpy; runpy.run_path('/skills/dental-statistical-forensics/scripts/"
-                        "stats_forensics_calculator.py', run_name='__main__')\""):
+                        "stats_forensics_calculator.py', run_name='__main__')\"",
+                        'python3 - <<EOF\nimport subprocess\nprint("# calculator output", subprocess.check_output('
+                        '["python3", "stats_forensics_calculator.py", "ci"]))\nEOF',
+                        "echo '# R04'; python3 stats_forensics_calculator.py ci --label '#1 of 3' --mean 1"):
             used = self.used(command)
             self.assertEqual((used["scripts_run"], used["scripts_help_only"]), ([self.CALC], []), command)
 
@@ -154,6 +157,9 @@ class ToolLogTests(unittest.TestCase):
                         "stats_forensics_calculator.py').read())\"",
                         "python3 -I -c \"print(len(open('stats_forensics_calculator.py').read()))\"",
                         "# python3 stats_forensics_calculator.py ci --mean 1\nls /skills",
+                        "# python3 -c \"exec(open('stats_forensics_calculator.py').read())\"\nls /skills",
+                        "python3 - <<EOF\n# import stats_forensics_calculator\nprint(1)  # from stats_forensics_calculator "
+                        "import main\nEOF",
                         "find /skills -name '*.py' -exec wc -l stats_forensics_calculator.py \\;"):
             used = self.used(command)
             self.assertEqual((used["scripts_run"], used["scripts_help_only"]), ([], []), command)

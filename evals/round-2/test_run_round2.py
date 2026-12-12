@@ -877,6 +877,19 @@ class FullRunTests(Work):
         results, out = self.results(run="full", papers="R01", runs="1,2,3")
         self.assertFalse(results["gives_a_verdict"])
         self.assertIsNone(results["summary"]["verdict"])
+        self.assertIn("Correct and important findings outside the key, per review: with ", out)
+        self.assertNotIn("exact paired test", out)
+
+    def test_the_report_of_the_full_run_tests_the_important_findings_outside_the_key(self):
+        api = FakeApi(self)
+        self.run_stages(api, ROUND + ",judge-check")
+        self.run_stages(api, ROUND, run="full", papers="all", runs="1,2,3")
+        results, out = self.results(run="full", papers="all", runs="1,2,3")
+        self.assertRegex(out, r"Correct and important findings outside the key, per review: with \d+\.\d, "
+                              r"without \d+\.\d; exact paired test p = \d\.\d{3}\n")
+        row = results["summary"]["extra_important"]
+        self.assertIn(f"per review: with {row['mean']['with']:.1f}, without {row['mean']['without']:.1f}; "
+                      f"exact paired test p = {row['p']:.3f}", out)
 
     def test_pilot_answers_are_never_part_of_the_full_run(self):
         api = FakeApi(self)

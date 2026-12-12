@@ -246,13 +246,14 @@ _MEASURES = {
     "found": lambda row, arm: row[arm]["found"] / row["n_key"],
     "first_10": lambda row, arm: row[arm]["found_first_10"] / row["n_key"],
     "wrong_statements": lambda row, arm: row[arm]["wrong_statements"],
+    "extra_important": lambda row, arm: row[arm]["kinds"]["extra_important"],  # tested, never part of the word
 }
 
 
 def summarize(pairs: list, papers=(), with_verdict: bool = True) -> dict:
     """The result as the plan defines it.
 
-    A paper with too few scored pairs is left out of the three main numbers, and named. `papers`
+    A paper with too few scored pairs is left out of the numbers counted per paper, and named. `papers`
     lists the papers of the report, so a paper with no scored pair at all is named too. The other
     figures are counted per review, so they use every scored pair. A pilot gets no verdict.
     """
