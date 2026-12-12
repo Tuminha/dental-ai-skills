@@ -178,12 +178,19 @@ def api_error_message(error: HTTPError, api_key: str) -> str:
 
 def spare_path(path: Path, number: int) -> Path:
     """name-1.png, name-2.png, ...: the next names to try beside an output file that is taken.
-    A name at the length limit loses letters from the end of its stem, so the spare name fits too."""
-    tail = f"-{number}{path.suffix}"
-    stem = path.stem
-    while stem and len(os.fsencode(stem + tail)) > NAME_MAX_BYTES:
+    A name at the length limit loses letters, so the spare name fits too: first from the end of its
+    stem, down to one letter, then from the end of its extension."""
+    counter = f"-{number}"
+    stem, suffix = path.stem, path.suffix
+
+    def too_long() -> bool:
+        return len(os.fsencode(stem + counter + suffix)) > NAME_MAX_BYTES
+
+    while len(stem) > 1 and too_long():
         stem = stem[:-1]
-    return path.with_name(stem + tail)
+    while len(suffix) > 1 and too_long():  # any extension is taken, also one that leaves no room
+        suffix = suffix[:-1]
+    return path.with_name(stem + counter + suffix)
 
 
 def save_image(payload: dict, output: str, overwrite: bool = False) -> Path:

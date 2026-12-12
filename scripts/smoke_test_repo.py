@@ -2422,21 +2422,28 @@ def test_image_generator_file_appears_during_request() -> None:
                 fail("with --overwrite the output file is replaced, as before")
 
             # A name at the 255-byte limit of the file system: "-1" must not make the spare name too long.
-            for stem in ("a" * 251, "\u00e9" * 125 + "b"):  # 255 bytes with ".png", the second in 2-byte letters
-                long_name = folder / f"{stem}.png"
+            # The stem gives way first, down to one letter. Then the extension does: the script takes any extension.
+            long_names = (
+                ("a" * 251 + ".png", "a" * 249 + "-1.png"),
+                ("\u00e9" * 125 + "b.png", "\u00e9" * 124 + "-1.png"),  # 2-byte letters: none is cut in half
+                ("a." + "x" * 253, "a-1." + "x" * 251),  # an extension that leaves no room for the counter
+            )
+            for name, wanted in long_names:
+                long_name = folder / name
                 before = {f.name for f in folder.iterdir()}
                 fake.appear = [long_name]
                 code, text = printed(module.main, ["--prompt", "x", "--output", str(long_name)])
-                added = sorted({f.name for f in folder.iterdir()} - before - {long_name.name})
+                added = sorted({f.name for f in folder.iterdir()} - before - {name})
                 if code != 0 or long_name.read_bytes() != theirs or len(added) != 1:
-                    fail(f"a {len(long_name.name.encode())}-byte name that appeared during the request must stay as "
-                         f"it is and the paid image must be saved beside it: code {code}, new files {added}, "
-                         f"last line {text.strip().splitlines()[-1:]!r}")
+                    fail(f"a {len(name.encode())}-byte name that appeared during the request must stay as it is and "
+                         f"the paid image must be saved beside it ({name[:6]}...{name[-6:]}): code {code}, new files "
+                         f"{[n[:6] + '...' + n[-8:] for n in added]}, last line {text.strip().splitlines()[-1:]!r}"[:900])
                 spare = folder / added[0]
-                if spare.read_bytes() != pixels or len(added[0].encode()) > 255 or not added[0].endswith("-1.png") \
-                        or not long_name.name.startswith(added[0][:-len("-1.png")]) or f"Saved {spare}" not in text:
-                    fail(f"the spare name must fit in 255 bytes, keep the start of the name and end in -1.png: "
-                         f"{len(added[0].encode())} bytes, {added[0][:12]}...{added[0][-10:]}")
+                if added[0] != wanted or len(added[0].encode()) > 255 or spare.read_bytes() != pixels \
+                        or f"Saved {spare}" not in text:
+                    fail(f"the spare name of {name[:6]}...{name[-6:]} must be {wanted[:8]}...{wanted[-8:]} "
+                         f"({len(wanted.encode())} bytes), got {added[0][:8]}...{added[0][-8:]} "
+                         f"({len(added[0].encode())} bytes)")
     finally:
         if kept is None:
             os.environ.pop("OPENAI_API_KEY", None)
