@@ -744,6 +744,11 @@ def stage_guess(ctx: Ctx, papers, runs) -> list:
     return r1.run_jobs(jobs, ctx)
 
 
+def _not_made(reason: str) -> bool:
+    """True when the pair waits for a call that was never made, so the run is not finished."""
+    return reason == "no frozen answer key" or reason.endswith(": missing")
+
+
 def _why_not_scored(ctx: Ctx, paper: str, run: int, keys):
     if not keys:
         return "no frozen answer key"
@@ -835,8 +840,8 @@ def review_facts(ctx: Ctx, papers, runs) -> dict:
 def build_results(ctx: Ctx, papers, runs) -> dict:
     """Map every judged pair back to its two sides and work out the numbers. Unscored pairs are listed, not hidden.
 
-    The verdict belongs to the whole plan: every selected paper and every run, in a run that is not
-    a pilot round. A report over less shows the figures and gives no verdict.
+    The verdict belongs to the whole plan: the papers that the run was started with, every run of
+    each, in a full run that is finished. A report over less shows the figures and gives no verdict.
     """
     pairs, not_scored = [], []
     for paper in papers:
@@ -844,7 +849,7 @@ def build_results(ctx: Ctx, papers, runs) -> dict:
         for run in runs:
             reason = _why_not_scored(ctx, paper, run, keys)
             if reason:
-                not_scored.append({"paper": paper, "run": run, "reason": reason})
+                not_scored.append({"paper": paper, "run": run, "reason": reason, "not_made": _not_made(reason)})
                 continue
             judge = r1.read_record(ctx.path("judge", f"{paper}_r{run}"))
             judgement = json.loads(judge["text"])
@@ -852,17 +857,30 @@ def build_results(ctx: Ctx, papers, runs) -> dict:
             row = scoring.pair_row(paper, run, order, keys, judgement)
             row.update(guess=guess_of(ctx, paper, run), judge_reason=judgement["reason"])
             pairs.append(row)
-    kind = (r1.read_record(ctx.run_dir / "inputs.json") or {}).get("kind of run")
-    selection = list(ctx.selection or [])
-    planned = len(selection) * N_RUNS
-    covers = bool(selection) and set(papers) == set(selection) and set(runs) == set(range(1, N_RUNS + 1))
+    started_with = r1.read_record(ctx.run_dir / "inputs.json") or {}
+    kind = started_with.get("kind of run")
+    plan = list(started_with.get("paper list") or [])  # the papers this run was started with, not today's file
+    planned = len(plan) * N_RUNS
+    covers = bool(plan) and set(papers) == set(plan) and set(runs) == set(range(1, N_RUNS + 1))
+    waiting = [row for row in not_scored if row["not_made"]]
+    scored = {paper: sum(1 for pair in pairs if pair["paper"] == paper) for paper in papers}
+    too_few = [paper for paper in papers if scored[paper] < scoring.MIN_PAIRS_PER_PAPER]
     no_verdict = None
     if kind == "pilot round":
         no_verdict = "this is a pilot round"
     elif kind != "full run":
         no_verdict = "this run holds no reviews of the full run"
+    elif list(ctx.selection or []) != plan:
+        no_verdict = "the selection of papers on file is not the one this run was started with"
+    elif len(plan) != N_PAPERS:
+        no_verdict = f"the plan needs {N_PAPERS} papers and this run was started with {len(plan)}"
     elif not covers:
         no_verdict = f"this report covers {len(papers) * len(runs)} of the {planned} planned pairs"
+    elif waiting:
+        no_verdict = f"the run is not finished: {len(waiting)} of the {planned} planned pairs wait for a call"
+    elif too_few:
+        no_verdict = (f"the run did not go as planned: {', '.join(too_few)} has fewer than "
+                      f"{scoring.MIN_PAIRS_PER_PAPER} scored pairs")
     results = {"pairs": pairs, "not_scored": not_scored, "kind_of_run": kind, "model": ctx.model,
                "planned_pairs": planned, "covers_all_planned_pairs": covers, "gives_a_verdict": no_verdict is None,
                "no_verdict_because": no_verdict,
@@ -1407,6 +1425,9 @@ def cmd_run(args) -> int:
                        review_reserve_usd=args.review_reserve_usd, verbose=True)
         kind = kind_of_start(ctx, stages, papers, runs)
         if kind == "full run":
+            if len(selection_of(ctx)) != N_PAPERS:
+                raise SystemExit(f"the full run needs the {N_PAPERS} papers of the plan, and the selection holds "
+                                 f"{len(selection_of(ctx))}. Nothing was run.")
             require_the_judge_checks(ctx, args.pilot_run_name)
             if not args.skills_not_opened_ok:
                 require_skill_use(ctx, args.pilot_run_name)
@@ -1563,8 +1584,14 @@ def cmd_report(args) -> int:
             print(f"  {paper}: found with {_per_100(entry['found']['with'])}, without "
                   f"{_per_100(entry['found']['without'])} of every 100 ({entry['pairs']} pairs)")
     if results["gives_a_verdict"]:
-        print(f"Verdict by the plan: {summary['verdict']}"
-              + (". The gain comes from length: the first findings show no gain." if summary["gain_from_length"] else ""))
+        print(f"Verdict by the plan: {summary['verdict']}")
+        first = summary["first_10"]
+        reading = {"no_gain": f"The first {scoring.FIRST_N} findings show no gain. By the plan, the gain comes from length.",
+                   "gain_could_be_chance": f"The first {scoring.FIRST_N} findings show a gain that chance alone could "
+                                           f"give (p = {first['p']:.3f}). Part of the gain may come from length.",
+                   "gain_holds": f"The gain is also there in the first {scoring.FIRST_N} findings (p = {first['p']:.3f})."}
+        if summary["first_10_reading"]:
+            print(reading[summary["first_10_reading"]])
         sign = summary["sign_test"]
         print(f"Papers where the skills found more: {sign['with_better']}; fewer: {sign['without_better']}; "
               f"the same: {sign['equal']} (sign test p = {sign['p']:.3f})")

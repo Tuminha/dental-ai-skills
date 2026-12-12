@@ -218,6 +218,20 @@ def verdict_word(found_diffs, error_diffs) -> str:
     return "Mixed" if errs_more else "Better"
 
 
+def first_10_reading(verdict, first_10: dict):
+    """What the first findings say about a gain in flaws found. None when the result shows no gain.
+
+    "no_gain": the first findings show no gain at all, so by the plan the gain comes from length.
+    "gain_could_be_chance": they show a gain, but one that chance alone could give.
+    "gain_holds": the gain is real in the first findings too.
+    """
+    if verdict not in ("Better", "Mixed") or first_10["mean_gap"] is None:
+        return None
+    if first_10["mean_gap"] <= 1e-12:
+        return "no_gain"
+    return "gain_holds" if first_10["p"] < ALPHA else "gain_could_be_chance"
+
+
 _MEASURES = {
     "found": lambda row, arm: row[arm]["found"] / row["n_key"],
     "first_10": lambda row, arm: row[arm]["found_first_10"] / row["n_key"],
@@ -254,13 +268,11 @@ def summarize(pairs: list, papers=(), with_verdict: bool = True) -> dict:
         result[name] = {"mean": {arm: _mean([entry[name][arm] for entry in per_paper.values()]) for arm in ARMS},
                         "mean_gap": _mean(list(gaps.values())), "p": sign_flip_p(list(gaps.values())), "gaps": gaps}
     found_gaps = list(result["found"]["gaps"].values())
+    result["verdict"] = result["gain_from_length"] = result["first_10_reading"] = None
     if with_verdict:
         result["verdict"] = verdict_word(found_gaps, list(result["wrong_statements"]["gaps"].values()))
-        first_gap = result["first_10"]["mean_gap"]
-        result["gain_from_length"] = (result["verdict"] in ("Better", "Mixed")
-                                      and first_gap is not None and first_gap <= 1e-12)
-    else:
-        result["verdict"] = result["gain_from_length"] = None
+        result["first_10_reading"] = first_10_reading(result["verdict"], result["first_10"])
+        result["gain_from_length"] = result["first_10_reading"] == "no_gain"
     wins = sum(1 for gap in found_gaps if gap > 1e-9)
     losses = sum(1 for gap in found_gaps if gap < -1e-9)
     result["sign_test"] = {"with_better": wins, "without_better": losses, "equal": len(found_gaps) - wins - losses,

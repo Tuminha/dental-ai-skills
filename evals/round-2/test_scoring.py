@@ -302,7 +302,28 @@ class SummarizeTests(unittest.TestCase):
         result = scoring.summarize(pairs, PAPERS)
         self.assertEqual(result["verdict"], "Better")
         self.assertTrue(result["gain_from_length"])
+        self.assertEqual(result["first_10_reading"], "no_gain")
         self.assertAlmostEqual(result["first_10"]["mean_gap"], -0.1)
+
+    def test_a_gain_that_is_also_real_in_the_first_ten_findings_holds(self):
+        pairs = [pair(paper, run, 7, 5) for paper in PAPERS for run in (1, 2, 3)]
+        result = scoring.summarize(pairs, PAPERS)
+        self.assertEqual(result["first_10_reading"], "gain_holds")
+        self.assertFalse(result["gain_from_length"])
+
+    def test_a_smaller_gain_in_the_first_ten_findings_that_could_be_chance_is_named(self):
+        pairs = [pair(paper, run, 7, 5, first_with=6 if paper in ("R01", "R02") else 5, first_without=5)
+                 for paper in PAPERS for run in (1, 2)]
+        result = scoring.summarize(pairs, PAPERS)
+        self.assertEqual(result["verdict"], "Better")
+        self.assertAlmostEqual(result["first_10"]["p"], 0.5)
+        self.assertEqual(result["first_10_reading"], "gain_could_be_chance")
+        self.assertFalse(result["gain_from_length"])
+
+    def test_a_result_without_a_gain_has_no_reading_of_the_first_ten_findings(self):
+        pairs = [pair(paper, run, 5, 5) for paper in PAPERS for run in (1, 2, 3)]
+        self.assertIsNone(scoring.summarize(pairs, PAPERS)["first_10_reading"])
+        self.assertIsNone(scoring.summarize(pairs, PAPERS, with_verdict=False)["first_10_reading"])
 
     def test_no_gap_at_all_is_not_shown(self):
         pairs = [pair(paper, run, 5, 5) for paper in PAPERS for run in (1, 2, 3)]

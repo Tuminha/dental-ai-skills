@@ -400,7 +400,7 @@ class SmallRoundTests(Work):
         code, out = self.run_stages(api, ROUND)
         results = self.results()[0]
         self.assertEqual([pair["paper"] for pair in results["pairs"]], ["R01"])
-        self.assertEqual(results["not_scored"], [{"paper": "R02", "run": 1, "reason": "review with: paused_out"}])
+        self.assertEqual(results["not_scored"], [{"paper": "R02", "run": 1, "reason": "review with: paused_out", "not_made": False}])
         paused = r1.read_json(self.work / "runs" / "pilot" / "calls" / "review" / "R02_with_r1.json")
         self.assertEqual(len(paused["requests"]), 5)
         self.assertGreater(paused["cost_usd"], 0)
@@ -417,7 +417,7 @@ class SmallRoundTests(Work):
         api = FakeApi(self, empty={("R02", "without")})
         self.run_stages(api, ROUND)
         results = self.results()[0]
-        self.assertEqual(results["not_scored"], [{"paper": "R02", "run": 1, "reason": "review without: empty"}])
+        self.assertEqual(results["not_scored"], [{"paper": "R02", "run": 1, "reason": "review without: empty", "not_made": False}])
         self.assertEqual(results["reviews"]["without"]["statuses"], {"empty": 1, "ok": 1})
 
     def test_no_judgement_of_a_paper_with_a_leak_hit(self):
@@ -515,7 +515,79 @@ class StartCheckTests(Work):
         self.assertEqual(api.client.requests, [])
 
 
+class PlanSizeTests(Work):
+    def test_the_full_run_does_not_start_with_fewer_papers_than_the_plan(self):
+        api = FakeApi(self)
+        self.assertEqual(self.run_stages(api, ROUND + ",judge-check")[0], 0)
+        asked = len(api.client.requests)
+        code, out = self.run_stages(api, ROUND, run="full", papers="all", runs="1,2,3")
+        self.assertIn("10 papers", str(code))
+        self.assertEqual(len(api.client.requests), asked)
+        self.assertFalse((self.work / "runs" / "full").exists())
+
+    def test_a_full_run_on_fewer_papers_than_the_plan_gives_no_verdict(self):
+        api = FakeApi(self)
+        with mock.patch.object(rr, "N_PAPERS", 2):
+            self.assertEqual(self.run_stages(api, ROUND + ",judge-check")[0], 0)
+            self.assertEqual(self.run_stages(api, ROUND, run="full", papers="all", runs="1,2,3")[0], 0)
+        results, out = self.results(run="full", papers="all", runs="1,2,3")
+        self.assertFalse(results["gives_a_verdict"])
+        self.assertIn("10 papers", results["no_verdict_because"])
+        self.assertNotIn("Verdict by the plan", out)
+
+
 class FullRunTests(Work):
+    def setUp(self):
+        super().setUp()
+        plan = mock.patch.object(rr, "N_PAPERS", len(self.PAPERS))  # the plan of these tests has two papers
+        plan.start()
+        self.addCleanup(plan.stop)
+
+    def full_run(self):
+        api = FakeApi(self)
+        self.assertEqual(self.run_stages(api, ROUND + ",judge-check")[0], 0)
+        code, out = self.run_stages(api, ROUND, run="full", papers="all", runs="1,2,3")
+        self.assertEqual(code, 0, out)
+        return api
+
+    def test_a_full_run_with_an_answer_that_was_never_made_gives_no_verdict(self):
+        self.full_run()
+        (self.work / "runs" / "full" / "calls" / "judge" / "R02_r3.json").unlink()
+        results, out = self.results(run="full", papers="all", runs="1,2,3")
+        self.assertFalse(results["gives_a_verdict"])
+        self.assertIn("not finished", results["no_verdict_because"])
+        self.assertIsNone(results["summary"]["verdict"])
+        self.assertNotIn("Verdict by the plan", out)
+        self.assertIn("No verdict", out)
+
+    def test_a_full_run_with_a_paper_of_too_few_scored_pairs_gives_no_verdict(self):
+        self.full_run()
+        for run in (2, 3):
+            path = self.work / "runs" / "full" / "calls" / "judge" / f"R02_r{run}.json"
+            r1.write_json(path, {**r1.read_json(path), "status": "truncated"})
+        results, out = self.results(run="full", papers="all", runs="1,2,3")
+        self.assertFalse(results["gives_a_verdict"])
+        self.assertIn("did not go as planned", results["no_verdict_because"])
+        self.assertIn("R02", results["no_verdict_because"])
+        self.assertIsNone(results["summary"]["verdict"])
+
+    def test_one_pair_that_cannot_be_scored_still_leaves_a_verdict(self):
+        self.full_run()
+        path = self.work / "runs" / "full" / "calls" / "judge" / "R02_r3.json"
+        r1.write_json(path, {**r1.read_json(path), "status": "truncated"})
+        results, out = self.results(run="full", papers="all", runs="1,2,3")
+        self.assertTrue(results["gives_a_verdict"])
+        self.assertEqual(len(results["pairs"]), 5)
+        self.assertIn("not scored: R02 run 3 (judge: truncated)", out)
+
+    def test_a_selection_that_changed_after_the_run_gives_no_verdict(self):
+        self.full_run()
+        r1.write_json(self.work / "selection.json", {"papers": ["R01"], "pilot": ["R01"], "out": {}})
+        results, out = self.results(run="full", papers="all", runs="1,2,3")
+        self.assertFalse(results["gives_a_verdict"])
+        self.assertIn("selection", results["no_verdict_because"])
+        self.assertEqual(results["planned_pairs"], 6)
+
     def test_the_full_run_does_not_start_without_a_pilot_round(self):
         api = FakeApi(self)
         code, out = self.run_stages(api, ROUND, run="full", papers="all", runs="1,2,3")
