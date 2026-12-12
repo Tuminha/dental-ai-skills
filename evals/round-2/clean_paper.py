@@ -13,6 +13,7 @@ GNU AGPL 3.0; nothing of PyMuPDF is copied into this repository.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 import pymupdf
 
@@ -27,6 +28,7 @@ FIXED_MARKERS = ("open peer review", "reviewer report", "referee report", "appro
                  "current peer review status", "peer review:", "approved with reservations", "not approved",
                  "reviewer expertise", "i confirm that i have read this submission")
 MIN_SENTENCE_CHARS = 60  # letters and digits; shorter sentences of a report are too common to prove a leak
+CONTEXT_CHARS = 60  # how much text around a hit is shown to the person who rules on it
 
 
 def _norm(text: str) -> str:
@@ -127,15 +129,20 @@ def page_texts(pdf_path) -> list:
         return [page.get_text() for page in doc]
 
 
-def pdf_text(pdf_path) -> str:
-    """Every text a reader program can get from the file: pages, title fields, bookmarks and link targets."""
+def pdf_parts(pdf_path) -> list:
+    """Every text a reader program can get from the file, each with the place where it stands."""
     with pymupdf.open(str(pdf_path)) as doc:
-        parts = [page.get_text() for page in doc]
-        parts += [str(value) for value in (doc.metadata or {}).values() if value]
-        parts += [str(entry[1]) for entry in doc.get_toc()]
-        parts += [link.get("uri") or "" for page in doc for link in page.get_links()]
-        parts.append(doc.get_xml_metadata() or "")
-    return "\n".join(parts)
+        parts = [(f"page {page.number + 1}", page.get_text()) for page in doc]
+        parts.append(("title fields", "\n".join(str(value) for value in (doc.metadata or {}).values() if value)))
+        parts.append(("bookmarks", "\n".join(str(entry[1]) for entry in doc.get_toc())))
+        parts.append(("link targets", "\n".join(link.get("uri") or "" for page in doc for link in page.get_links())))
+        parts.append(("xml fields", doc.get_xml_metadata() or ""))
+    return parts
+
+
+def pdf_text(pdf_path) -> str:
+    """The same text in one piece: pages, title fields, bookmarks and link targets."""
+    return "\n".join(text for _, text in pdf_parts(pdf_path))
 
 
 def render_page(pdf_path, index: int, png_path, dpi: int = 80) -> None:
@@ -148,22 +155,63 @@ def sentences(text: str) -> list:
     return [part.strip() for part in re.split(r"(?<=[.?!])\s+|\n+", text) if part.strip()]
 
 
-def leak_hits(clean_text: str, reports: list, allowed=()) -> list:
+def _fold(text: str) -> str:
+    """Lower case without accents. Every other character stays, so a word still ends where it ends."""
+    text = unicodedata.normalize("NFKD", text)
+    return "".join(char for char in text if not unicodedata.combining(char)).lower()
+
+
+def _name_pattern(name: str):
+    """The words of a name in their order, as whole words, with anything but letters and digits between them."""
+    words = re.findall(r"[^\W_]+", _fold(name))
+    return re.compile(r"(?<!\w)" + r"[\W_]+".join(re.escape(word) for word in words) + r"(?!\w)")
+
+
+def _around(text: str, start: int, end: int) -> str:
+    return " ".join(text[max(0, start - CONTEXT_CHARS):end + CONTEXT_CHARS].split())
+
+
+def leak_hits(clean, reports: list, allowed=()) -> list:
     """What of the peer review is still in the text: fixed words of the journal's review pages, the full
-    name of a reviewer, or a long sentence of a report. A hit in `allowed` is kept in the list and marked."""
-    waved = {r1.squash(text) for text in allowed}
-    norm, squashed = _norm(clean_text), r1.squash(clean_text)
-    hits = [{"kind": "marker", "text": marker} for marker in FIXED_MARKERS if marker in norm]
+    name of a reviewer, or a long sentence of a report.
+
+    `clean` is the text, or its parts as (place, text). A name counts only as whole words, so a short
+    name inside other words is no hit. Every hit says how often it stands in the text and where.
+
+    A hit is allowed only by a line of `allowed` that names the same text and the same number of
+    places. So a text that a person looked at in one place is not waved through in a second one. An
+    allowed hit stays in the list and is marked.
+    """
+    parts = [("text", clean)] if isinstance(clean, str) else [(where, text) for where, text in clean]
+    whole = "\n".join(text for _, text in parts)
+    norm, squashed, folded = _norm(whole), r1.squash(whole), _fold(whole)
+    hits = []
+    for marker in FIXED_MARKERS:
+        if marker in norm:
+            places = [{"where": where, "context": marker} for where, text in parts if marker in _norm(text)]
+            hits.append({"kind": "marker", "text": marker, "count": norm.count(marker), "places": places})
     seen = set()
     for number, report in enumerate(reports, start=1):
-        names = [("name", name) for name in report.get("reviewers", []) if len(name.split()) >= 2]
-        long_ones = [("sentence", sentence) for sentence in sentences(report.get("text", ""))
-                     if len(r1.squash(sentence)) >= MIN_SENTENCE_CHARS]
-        for kind, text in names + long_ones:
-            key = r1.squash(text)
-            if key and key not in seen and key in squashed:
+        for name in report.get("reviewers", []):
+            key = r1.squash(name)
+            if len(name.split()) < 2 or not key or key in seen:
+                continue
+            pattern = _name_pattern(name)
+            count = len(pattern.findall(folded))
+            if count:
                 seen.add(key)
-                hits.append({"kind": kind, "text": text, "report": number})
+                places = [{"where": where, "context": _around(_fold(text), found.start(), found.end())}
+                          for where, text in parts for found in pattern.finditer(_fold(text))]
+                hits.append({"kind": "name", "text": name, "report": number, "count": count, "places": places})
+        for sentence in sentences(report.get("text", "")):
+            key = r1.squash(sentence)
+            if len(key) >= MIN_SENTENCE_CHARS and key not in seen and key in squashed:
+                seen.add(key)
+                places = [{"where": where, "context": sentence[:2 * CONTEXT_CHARS]}
+                          for where, text in parts if key in r1.squash(text)]
+                hits.append({"kind": "sentence", "text": sentence, "report": number, "count": squashed.count(key),
+                             "places": places})
+    waved = {(r1.squash(str(row.get("text", ""))), row.get("places")) for row in allowed}
     for hit in hits:
-        hit["allowed"] = r1.squash(hit["text"]) in waved
+        hit["allowed"] = (r1.squash(hit["text"]), hit["count"]) in waved
     return hits

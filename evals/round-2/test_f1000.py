@@ -138,6 +138,10 @@ class PageTests(unittest.TestCase):
         self.assertEqual(report["text"], "")
         self.assertIsNone(report["status"])
 
+    def test_a_report_that_names_no_reviewer_by_a_full_name_is_counted(self):
+        reports = [{"reviewers": ["Rita Reviewer"]}, {"reviewers": []}, {"reviewers": ["Rita"]}, {}]
+        self.assertEqual(f1000.nameless_reports(reports), [2, 3, 4])
+
     def test_a_report_with_no_free_text_has_an_empty_text(self):
         page = PAGE.replace(f'<div class="">{BODY_2}</div>', "")
         self.assertEqual(f1000.parse_article_page(page)["reports"][1]["text"], "")

@@ -228,9 +228,49 @@ class LeakTests(unittest.TestCase):
 
     def test_an_allowed_hit_is_shown_as_allowed_not_dropped(self):
         text = "We thank Rita Reviewer. Approval Status."
-        hits = clean_paper.leak_hits(text, REPORTS, allowed=["rita reviewer"])
+        hits = clean_paper.leak_hits(text, REPORTS, allowed=[{"text": "rita reviewer", "places": 1}])
         self.assertEqual({(hit["text"], hit["allowed"]) for hit in hits},
                          {("Rita Reviewer", True), ("approval status", False)})
+
+    def test_a_name_inside_other_words_is_not_a_hit(self):
+        reports = [{"reviewers": ["Li Wei"], "text": ""}]
+        self.assertEqual(clean_paper.leak_hits("A Somali weighing scale was used. Bali weir.", reports), [])
+
+    def test_a_name_is_found_across_a_line_break_with_marks_or_without_accents(self):
+        reports = [{"reviewers": ["José Peña-Ruiz"], "text": ""}]
+        for text in ("We thank Jose\nPena Ruiz.", "JOSÉ PEÑA-RUIZ read it.", "(Jose  Pena-Ruiz)"):
+            hits = clean_paper.leak_hits(text, reports)
+            self.assertEqual([(hit["kind"], hit["count"]) for hit in hits], [("name", 1)], text)
+
+    def test_each_hit_says_how_often_and_where_it_stands(self):
+        parts = [("page 1", "Abstract. We thank Rita Reviewer for her help."), ("page 2", "Methods. A coin toss."),
+                 ("title fields", "Reviewed by Rita\nReviewer")]
+        (hit,) = clean_paper.leak_hits(parts, REPORTS)
+        self.assertEqual((hit["kind"], hit["count"]), ("name", 2))
+        self.assertEqual([place["where"] for place in hit["places"]], ["page 1", "title fields"])
+        self.assertIn("we thank rita reviewer for her help", hit["places"][0]["context"])
+
+    def test_a_long_sentence_of_a_report_says_where_it_stands(self):
+        parts = [("page 1", "Abstract."), ("page 3", "Discussion. " + REVIEW_SENTENCE)]
+        (hit,) = clean_paper.leak_hits(parts, REPORTS)
+        self.assertEqual((hit["kind"], hit["count"], [place["where"] for place in hit["places"]]),
+                         ("sentence", 1, ["page 3"]))
+
+    def test_an_allowed_hit_covers_only_the_number_of_places_that_was_looked_at(self):
+        text = "We thank Rita Reviewer. Later: Rita Reviewer, Some University."
+        looked_at_one = clean_paper.leak_hits(text, REPORTS, allowed=[{"text": "Rita Reviewer", "places": 1}])
+        self.assertEqual([(hit["count"], hit["allowed"]) for hit in looked_at_one], [(2, False)])
+        looked_at_both = clean_paper.leak_hits(text, REPORTS, allowed=[{"text": "Rita Reviewer", "places": 2}])
+        self.assertEqual([hit["allowed"] for hit in looked_at_both], [True])
+
+    def test_the_text_of_a_file_comes_with_the_place_of_each_part(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = make_pdf(Path(folder.name) / "p.pdf", PAPER, extras=lambda doc: doc.set_metadata({"title": "A title"}))
+        parts = clean_paper.pdf_parts(path)
+        self.assertEqual([where for where, _ in parts][:4], ["page 1", "page 2", "page 3", "page 4"])
+        self.assertIn("A title", dict(parts)["title fields"])
+        self.assertEqual(clean_paper.pdf_text(path), "\n".join(text for _, text in parts))
 
     def test_the_paper_s_own_competing_interests_line_is_not_a_hit(self):
         text = "Competing interests: No competing interests were disclosed. Grant information: none."

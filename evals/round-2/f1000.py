@@ -81,6 +81,16 @@ def _report(open_tag: str, body: str) -> dict:
     }
 
 
+def nameless_reports(reports: list) -> list:
+    """The numbers, from 1, of the reports that name no reviewer by a first and a last name.
+
+    The leak check looks for each reviewer's full name in the clean copy of the paper. A report
+    without such a name cannot be checked that way, so its paper is not used.
+    """
+    return [number for number, report in enumerate(reports, start=1)
+            if not any(len(str(name).split()) >= 2 for name in report.get("reviewers") or [])]
+
+
 def parse_article_page(page_html: str) -> dict:
     """The facts of the paper (from the page's citation tags) and every reviewer report on the page."""
     meta = _meta(page_html)

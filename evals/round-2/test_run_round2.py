@@ -212,10 +212,11 @@ class Work(unittest.TestCase):
                          "--cap-usd", cap, "--org-tail", tail, "--workers", "1", *more, api=api)
 
     def add_leak_hit(self, paper):
-        path = rr.paper_dir(self.work, paper) / "clean-report.json"
-        report = r1.read_json(path)
-        report["hits"].append({"kind": "name", "text": "Rita Reviewer", "report": 1, "allowed": False})
-        r1.write_json(path, report)
+        """A reviewer whose name stands in the clean copy. The leak report on file still says that all is well."""
+        path = rr.paper_dir(self.work, paper) / "facts.json"
+        facts = r1.read_json(path)
+        facts["reports"][1]["reviewers"] = ["Mucositis Cryotherapy"]
+        r1.write_json(path, facts)
 
     def results(self, run="pilot", papers="pilot", runs="1"):
         code, out = self.main("report", "--run-name", run, "--papers", papers, "--runs", runs)
@@ -265,6 +266,19 @@ class GateTests(Work):
         with (rr.paper_dir(self.work, "R01") / "clean.pdf").open("ab") as handle:
             handle.write(b"\n% changed")
         self.refused("changed")
+
+    def test_the_leak_check_is_worked_out_again_and_the_report_on_file_is_not_trusted(self):
+        self.assertIsNone(rr.leak_gate_problem(self.work, "R01"))
+        self.add_leak_hit("R01")
+        self.assertTrue(r1.read_json(rr.paper_dir(self.work, "R01") / "clean-report.json")["ok"])
+        self.assertIn("1 trace", rr.leak_gate_problem(self.work, "R01"))
+
+    def test_no_review_when_a_report_names_no_reviewer(self):
+        path = rr.paper_dir(self.work, "R01") / "facts.json"
+        facts = r1.read_json(path)
+        facts["reports"][0]["reviewers"] = []
+        r1.write_json(path, facts)
+        self.refused("names no reviewer")
 
     def test_no_review_without_a_leak_report(self):
         (rr.paper_dir(self.work, "R01") / "clean-report.json").unlink()
@@ -991,6 +1005,15 @@ class PrepareTests(unittest.TestCase):
         self.assertIn("date", str(stop.exception))
         self.assertFalse(rr.paper_dir(self.work, "R02").exists())
 
+    def test_a_report_that_names_no_reviewer_saves_nothing(self):
+        page = PAGE.replace("<span class=bold>Omar Second</span>", "<span>Omar Second</span>")
+        page = page.replace("<span class=bold>Li Third</span>", "<span>Li Third</span>")
+        self.assertNotEqual(page, PAGE)
+        with self.assertRaises(ValueError) as stop:
+            rr.prepare_one(self.work, self.ROW, lambda url: self.pdf if "/pdf" in url else page.encode("utf-8"))
+        self.assertIn("names no reviewer", str(stop.exception))
+        self.assertFalse(rr.paper_dir(self.work, "R02").exists())
+
     def test_a_link_that_gives_no_pdf_saves_nothing(self):
         with self.assertRaises(ValueError):
             rr.prepare_one(self.work, self.ROW, lambda url: PAGE.encode("utf-8"))
@@ -1039,14 +1062,32 @@ class CleanTests(Work):
         report = rr.clean_one(self.work, "R01", replace=True)
         self.assertFalse(report["ok"])
         self.assertIn("leak", rr.leak_gate_problem(self.work, "R01"))
-        r1.write_json(folder / "leak-allow.json", [{"text": quoted, "reason": ""}])
-        with self.assertRaises(ValueError):
-            rr.clean_one(self.work, "R01")
-        r1.write_json(folder / "leak-allow.json", [{"text": quoted, "reason": "The reviewer quotes the paper's own line."}])
+        why = "The reviewer quotes the paper's own line."
+        for row in ({"text": quoted, "reason": "", "places": 1}, {"text": quoted, "reason": why},
+                    {"text": quoted, "reason": why, "places": 0}):
+            r1.write_json(folder / "leak-allow.json", [row])
+            with self.assertRaises(ValueError):
+                rr.clean_one(self.work, "R01")
+            self.assertIn("leak-allow.json", rr.leak_gate_problem(self.work, "R01"))
+        r1.write_json(folder / "leak-allow.json", [{"text": quoted, "reason": why, "places": 2}])
+        self.assertFalse(rr.clean_one(self.work, "R01")["ok"])  # the text stands in one place, not in two
+        r1.write_json(folder / "leak-allow.json", [{"text": quoted, "reason": why, "places": 1}])
         report = rr.clean_one(self.work, "R01")
         self.assertTrue(report["ok"])
-        self.assertEqual([hit["allowed"] for hit in report["hits"]], [True])
+        self.assertEqual([(hit["allowed"], hit["count"], [place["where"] for place in hit["places"]])
+                          for hit in report["hits"]], [(True, 1, ["page 2"])])
         self.assertIsNone(rr.leak_gate_problem(self.work, "R01"))
+        (folder / "leak-allow.json").unlink()  # the hit is open again as soon as the written reason is gone
+        self.assertIn("leak", rr.leak_gate_problem(self.work, "R01"))
+
+    def test_a_paper_whose_report_names_no_reviewer_gets_no_clean_report(self):
+        folder = rr.paper_dir(self.work, "R01")
+        facts = r1.read_json(folder / "facts.json")
+        facts["reports"][1]["reviewers"] = ["Sam"]
+        r1.write_json(folder / "facts.json", facts)
+        with self.assertRaises(ValueError) as stop:
+            rr.clean_one(self.work, "R01")
+        self.assertIn("report 2 names no reviewer", str(stop.exception))
 
 
 class PaperCommandTests(Work):

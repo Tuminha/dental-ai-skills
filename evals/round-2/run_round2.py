@@ -162,6 +162,9 @@ def prepare_one(work, row: dict, fetch: Callable | None = None) -> dict:
     odd = [str(report["report_id"]) for report in reports if not report["layout_ok"] or not report["text"].strip()]
     if odd:
         raise ValueError(f"{paper}: report {', '.join(odd)} does not have the known page layout")
+    nameless = f1000.nameless_reports(reports)
+    if nameless:
+        raise ValueError(f"{paper}: {_nameless(nameless)}")
     if not parsed["title"] or not parsed["authors"]:
         raise ValueError(f"{paper}: the page gives no title or no author")
     published = parsed["published"] or ""
@@ -185,13 +188,24 @@ def prepare_one(work, row: dict, fetch: Callable | None = None) -> dict:
     return facts
 
 
+def _nameless(numbers: list) -> str:
+    return (f"report {', '.join(str(number) for number in numbers)} names no reviewer by a first and a last name, "
+            "so the leak check cannot look for the name")
+
+
 def read_allowed(folder) -> list:
-    """The leak hits that a person waved through for one paper. Each one needs a written reason."""
+    """The leak hits that a person waved through for one paper.
+
+    Each line needs the text, a written reason, and the number of places where the person looked at
+    it. The hit is open again when the text stands in another number of places.
+    """
     rows = r1.read_record(pathlib.Path(folder) / "leak-allow.json") or []
     good = isinstance(rows, list) and all(
-        isinstance(row, dict) and str(row.get("text", "")).strip() and str(row.get("reason", "")).strip() for row in rows)
+        isinstance(row, dict) and str(row.get("text", "")).strip() and str(row.get("reason", "")).strip()
+        and type(row.get("places")) is int and row["places"] >= 1 for row in rows)
     if not good:
-        raise ValueError(f"{pathlib.Path(folder).name}: every line of leak-allow.json needs a text and a written reason")
+        raise ValueError(f"{pathlib.Path(folder).name}: every line of leak-allow.json needs a text, a written reason "
+                         "and the number of places that were looked at")
     return rows
 
 
@@ -210,6 +224,9 @@ def clean_one(work, paper: str, replace: bool = False) -> dict:
     original, clean = folder / "original.pdf", folder / "clean.pdf"
     if not facts or not original.exists():
         raise ValueError(f"{paper} is not prepared yet")
+    nameless = f1000.nameless_reports(facts["reports"])
+    if nameless:
+        raise ValueError(f"{paper}: {_nameless(nameless)}")
     allowed = read_allowed(folder)
     before = r1.read_record(folder / "clean-report.json") or {}
     if replace or not clean.exists():
@@ -220,7 +237,7 @@ def clean_one(work, paper: str, replace: bool = False) -> dict:
         os.replace(scratch, clean)
     else:
         made = {name: before.get(name) for name in _MADE}
-    hits = cleaner.leak_hits(cleaner.pdf_text(clean), facts["reports"], allowed=[row["text"] for row in allowed])
+    hits = cleaner.leak_hits(cleaner.pdf_parts(clean), facts["reports"], allowed=allowed)
     used = {r1.squash(hit["text"]) for hit in hits if hit["allowed"]}
     report = {"paper": paper, "original_sha256": file_sha256(original), "clean_sha256": file_sha256(clean), **made,
               "hits": hits, "allowed": [row for row in allowed if r1.squash(row["text"]) in used],
@@ -237,7 +254,11 @@ def clean_one(work, paper: str, replace: bool = False) -> dict:
 
 
 def leak_gate_problem(work, paper: str) -> str | None:
-    """Why the clean copy of a paper must not be shown to a model. None when it passed its leak check."""
+    """Why the clean copy of a paper must not be shown to a model. None when it passes its leak check.
+
+    The check is worked out again here, from the file, the reports and the allowed hits as they are
+    now. The report on file only shows that the pictures for the look by eye belong to this file.
+    """
     folder = paper_dir(work, paper)
     clean, report = folder / "clean.pdf", r1.read_record(folder / "clean-report.json")
     if not clean.exists():
@@ -246,9 +267,21 @@ def leak_gate_problem(work, paper: str) -> str | None:
         return f"{paper}: there is no leak report for the clean copy"
     if report.get("clean_sha256") != file_sha256(clean):
         return f"{paper}: the clean copy changed after its leak check"
-    open_hits = [hit for hit in report.get("hits", []) if not hit.get("allowed")]
-    if open_hits or not report.get("ok"):
-        return f"{paper}: the leak check found {len(open_hits)} trace(s) of the peer review in the clean copy"
+    facts = r1.read_record(folder / "facts.json")
+    if not facts or not facts.get("reports"):
+        return f"{paper}: the reviewer reports are not on file, so the leak check has nothing to look for"
+    nameless = f1000.nameless_reports(facts["reports"])
+    if nameless:
+        return f"{paper}: {_nameless(nameless)}"
+    try:
+        allowed = read_allowed(folder)
+    except ValueError as error:
+        return str(error)
+    cleaner = _cleaner()
+    hits = cleaner.leak_hits(cleaner.pdf_parts(clean), facts["reports"], allowed=allowed)
+    open_hits = [hit for hit in hits if not hit["allowed"]]
+    if open_hits:
+        return f"{paper}: the leak check finds {len(open_hits)} trace(s) of the peer review in the clean copy"
     return None
 
 
@@ -1259,7 +1292,9 @@ def cmd_clean(args) -> int:
               f"a page top: {report['cut_at_page_top']}; leak hits: {len(open_hits)} open, "
               f"{len(report['hits']) - len(open_hits)} allowed")
         for hit in open_hits:
-            print(f"    {hit['kind']}: {hit['text'][:160]}")
+            print(f"    {hit['kind']}: {hit['text'][:160]} ({hit['count']} place{'s' if hit['count'] != 1 else ''})")
+            for place in hit["places"]:
+                print(f"        {place['where']}: {place['context'][:160]}")
     return 1 if failed else 0
 
 
