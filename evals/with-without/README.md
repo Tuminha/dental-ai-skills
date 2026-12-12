@@ -1,6 +1,6 @@
 # With and without the skill: a blind test of Research Critic
 
-**Status on 2026-12-11: the pilot is done. The key points of 7 of the 10 papers are frozen, and the other 3 wait for the owner's check. The full run has not started. There is no result yet.**
+**Status on 2026-12-12: the pilot is done. The key points of 7 of the 10 papers are frozen. The other 3 lists wait for a check by two models, which replaces the owner's own check (see "Changes"). The full run has not started. There is no result yet.**
 
 This folder holds one test with one question:
 
@@ -44,15 +44,15 @@ The PDF files are not in this repository. Three of the ten papers print an open 
 
 ## The steps
 
-1. **Key points, the answer key.** For each paper, `claude-fable-5-2` reads the paper and nothing else, and drafts 14 points that a careful appraisal of that paper should make (`prompts/keypoints.md`). It never sees the skill or a review. Each point comes with a short quote from the paper. A point about something the paper does not report comes with search words instead. The program checks each quote against the text of the paper. Then the assistant that runs the test checks every point against the paper, and the repository owner checks the lists of 3 papers himself: P03, P05 and P07. The key points of a paper are checked and frozen before any review of that paper is made. The program refuses to make a review earlier. The first 10 points that pass are the key points of that paper. If fewer than 10 pass, the paper has fewer key points and the report says so. The key points are added to `keypoints/` in this repository before the full run starts. After that the program does not replace them unless it is told to, and it does not score a pair if the key points on file are not the ones the judge saw.
+1. **Key points, the answer key.** For each paper, `claude-fable-5-2` reads the paper and nothing else, and drafts 14 points that a careful appraisal of that paper should make (`prompts/keypoints.md`). It never sees the skill or a review. Each point comes with a short quote from the paper. A point about something the paper does not report comes with search words instead. The program checks each quote against the text of the paper. Then the assistant that runs the test checks every point against the paper. The lists of 3 papers get one more check: P03, P05 and P07. For each of them, `claude-opus-5-5` and `claude-fable-5-2` each get the paper and the 14 drafted points in a call of their own, and nothing else: no quote, no earlier check, no skill and no review (`prompts/keypoint_check.md`). Each gives every point one verdict: sound, wrong or unfair. The repository owner rules on every point that is not sound for both models: he keeps it or drops it. That covers a point that a model marked, and every point of a list for which a model gave no usable answer. The program refuses to freeze these three lists before both answers are on file and every such point has his ruling. The key points of a paper are checked and frozen before any review of that paper is made. The program refuses to make a review earlier. The first 10 points that pass are the key points of that paper. If fewer than 10 pass, the paper has fewer key points and the report says so. The key points are added to `keypoints/` in this repository before the full run starts. After that the program does not replace them unless it is told to, and it does not score a pair if the key points on file are not the ones the judge saw.
 2. **Two reviews.** `claude-opus-5-5` gets the paper and the request, once with the skill text and once without.
 3. **Plain lists.** A separate call to `claude-fable-5-2` sees one review and nothing else, and rewrites it as a plain list of findings: no headings, no tables, no scores, no emojis (`prompts/flatten.md`). Both reviews go through this step. It hides the skill's report format from the judge.
 4. **The judge.** `claude-fable-5-2` gets the paper, the key points and the two lists, named "list 1" and "list 2" (`prompts/judge.md`). It is not told that a skill exists, or what differs between the lists. For each key point and each list it says "found", "wrong" or "missing". It names statements that contradict the paper, and correct points that are not among the key points. Then it picks list 1, list 2, tie, or both poor. It is told that a longer list is not a better list.
 5. **Order.** Which review is list 1 comes from a fixed table (seed 20261210 in `run_eval.py`). In 15 of the 30 pairs the review with the skill is list 1. Every paper has both orders among its 3 runs. The order is saved with each judgment, and the scores are read from there.
-6. **Three runs.** Every paper is reviewed and judged 3 times. That gives 10 papers x 3 runs = 30 pairs. In all: 10 key-point calls, 60 reviews, 60 plain lists and 30 judgments.
+6. **Three runs.** Every paper is reviewed and judged 3 times. That gives 10 papers x 3 runs = 30 pairs. In all: 10 key-point calls, 6 key-point checks, 60 reviews, 60 plain lists and 30 judgments.
 7. **A human read.** The repository owner reads 3 pairs of plain lists without knowing which is which, and picks the better one. The pairs are run 1 of P04, P06 and P08. He sees the two lists in the order the judge saw them. His picks are reported next to the judge's.
 
-The papers for the two human checks are fixed by the same seed. They are not the pilot papers, and no paper is in both groups.
+The three papers for the model check of the key points and the three for the human read are fixed by the same seed. They are not the pilot papers, and no paper is in both groups.
 
 **Pilot.** Before the full run, steps 1 to 4 run once for two papers (P02 and P09). The pilot measures the real cost and checks the judge. Pilot reviews and pilot judgments are not counted in the result: the full run reviews these two papers again. The program keeps the two apart: the full run cannot use the run folder of a pilot round. Their key points are drafted once, in the pilot, and kept. If a prompt or a setting changes after the pilot, the change is listed under "Changes" before the full run starts.
 
@@ -79,6 +79,7 @@ Also reported, without a test:
 - correct points outside the key points, per review;
 - the judge's pick over the 30 pairs;
 - the owner's blind picks next to the judge's;
+- the key points that a model marked in the check of the three lists, and the owner's ruling on each;
 - how many reviews show the skill's report format, as a check that the skill text was in use;
 - tokens and cost.
 
@@ -120,7 +121,8 @@ The program enforces this. Until every judge check of a pilot round has passed, 
 - The skill text is given as a system prompt through the API. Inside Claude apps the model must first choose the skill, and the skill can hand work to other skills and to tools. None of that is tested here.
 - The comparison is against no instructions at all. A short prompt written by an expert might close part of any gap. That comparison is planned as a later round.
 - One request wording, one reviewer model, one thinking setting (adaptive thinking, medium effort).
-- The judge (`claude-fable-5-2`) and the reviewer (`claude-opus-5-5`) come from the same company, and the judge model also drafts the key points. The assistant that checks the key points against the papers runs on the judge model too. The owner's check of 3 key-point lists and his blind read of 3 pairs are the only human checks.
+- The judge (`claude-fable-5-2`) and the reviewer (`claude-opus-5-5`) come from the same company, and the judge model also drafts the key points. The assistant that checks the key points against the papers runs on the judge model too. The two models that check the lists of P03, P05 and P07 are these same two models. So no model from another company and no person has read a whole list of key points, and a wrong point that all of them accept is not caught. The owner rules only on the points that a model marks. His blind read of 3 pairs is the only other human check.
+- In the key-point check, the reviewer model checks points that its own reviews are graded against later. It can only mark a point. It cannot add one or change one, and the owner decides what happens to a marked point.
 - Key points drafted by a model may favour what a model notices without the skill. This is why correct points outside the key points are counted too.
 - Known from the pilot, before the full run: in the two pilot pairs the judge marked 39 of the 40 key points as found, 20 of 20 for the reviews without the skill and 19 of 20 for the reviews with it. If the other papers go the same way, the main result has little room to show a difference in either direction. The count of correct points outside the key points has the same problem: the judge names at most 8 per list, and all four pilot lists reached 8.
 - The judge checks statements against the paper only. A statement that rests on knowledge from outside the paper, for example a threshold from another study, is not counted as correct and not counted as wrong. So an invented reference or an invented threshold would not be caught here.
@@ -160,13 +162,14 @@ The program's count is on the safe side. A try that broke, ended early or hung a
 ## Data
 
 - The PDF files stay on the owner's computer and go to the API with each call. They are not in this repository.
-- To be published after the run: the key points, the reviews, the plain lists, the judge's answers, the scores, the token counts and the cost. Before that, the files are checked for private words and for long quotes from the papers.
+- To be published after the run: the key points, the answers of the key-point check with the owner's rulings, the reviews, the plain lists, the judge's answers, the scores, the token counts and the cost. Before that, the files are checked for private words and for long quotes from the papers.
 
 ## Changes
 
 - 2026-12-10. Plan published, before any model call. Skill text for the pilot: `research-critic/SKILL.md` at commit `7402afe96434`, sha256 `aec32455d3407217195a80fb3a45983788fddc4b8b87eb69349288ddc134db06`. The commit for the full run will be named here before the full run starts.
 - 2026-12-10. Pilot round run for P02 and P09, run 1. All seven judge checks passed. The key points of P02 and P09 are frozen and added to `keypoints/`, 10 for each paper. For P09, 13 of the 14 drafted points passed the check. The measured cost is written under "Cost", and what the pilot showed about the main result is written under "Limits". No prompt and no setting was changed.
 - 2026-12-11. Key points drafted for the other 8 papers. The assistant checked every drafted point of P01, P04, P06, P08 and P10 against its paper. All 14 drafted points passed for P01, P04, P06 and P08, and 13 of 14 for P10. The key points of these five papers are frozen and added to `keypoints/`, 10 for each paper. The lists of P03, P05 and P07 are not frozen yet: they wait for the owner's check. No prompt and no setting was changed.
+- 2026-12-12. Change of plan, made before any review of P03, P05 or P07 exists. Until now the plan said that the repository owner checks the key-point lists of these three papers himself. At his request two models make that check instead: `claude-opus-5-5` and `claude-fable-5-2`, each in a call of its own that holds the paper and the 14 drafted points only (`prompts/keypoint_check.md`, stage `keypoint-check` in `run_eval.py`). He rules on every point that is not sound for both. No person reads the three lists in full. The check adds 6 calls. The drafted points, the other prompts and the settings of the other calls did not change. The 7 lists that were frozen before stay as they are.
 
 ## How to run it
 
@@ -199,6 +202,17 @@ python3 evals/with-without/run_eval.py run --stages review,flatten,judge,judge-c
 python3 evals/with-without/run_eval.py check-report --work-dir <work folder> --papers pilot --run-name pilot
 python3 evals/with-without/run_eval.py report --work-dir <work folder> --papers pilot --runs 1 --run-name pilot
 ```
+
+For P03, P05 and P07, two models check the drafted points before the freeze:
+
+```bash
+python3 evals/with-without/run_eval.py run --stages keypoint-check --papers P03,P05,P07 --run-name keypoints \
+  --work-dir <work folder> --pdf-map <work folder>/papers.local.json
+python3 evals/with-without/run_eval.py keypoint-check-report --papers P03,P05,P07 \
+  --work-dir <work folder> --pdf-map <work folder>/papers.local.json
+```
+
+The report lists every point that is not sound for both models. The owner's ruling on such a point goes into its entry in the check file: `"owner": "keep"` with `"keep": true`, or `"owner": "drop"` with `"keep": false`. The `freeze` command refuses these three lists until every such point has a ruling.
 
 The full run uses `--papers all`, the default 3 runs and its own `--run-name`. The program refuses to start it before every judge check of the pilot round has passed. If a later pilot round is the one that passed, name it with `--pilot-run-name`.
 

@@ -643,10 +643,15 @@ def scripted_model(truncate=None, judge_prefers=None):
 
     With `judge_prefers` ("with" or "without") the judge marks the list of that arm as right instead,
     wherever it stands. It can tell: the stand-in for the plain lists writes the arm's name into each list.
+    Asked to check drafted key points, either model calls every point sound.
     """
     def respond(request):
         text_blocks = request["messages"][0]["content"]
         text = text_blocks if isinstance(text_blocks, str) else " ".join(b.get("text", "") for b in text_blocks)
+        if "checks" in request["output_config"].get("format", {}).get("schema", {}).get("properties", {}):
+            ids = [line.split(".")[0] for line in text.split("<points>")[1].split("</points>")[0].strip().splitlines()]
+            checks = [{"id": i, "verdict": "sound", "quote": "", "page": 0, "why": "the paper says so"} for i in ids]
+            return fake_message(json.dumps({"checks": checks}), model=request["model"])
         if request["model"] == OPUS:
             arm = "with" if "system" in request else "without"
             if truncate == arm:
@@ -1094,6 +1099,10 @@ class CliTests(unittest.TestCase):
             draft = json.loads((self.work / "keypoints" / f"{paper}.draft.json").read_text())
             checks = {"checks": [{"keep": True, "note": ""} for _ in draft["points"]]}
             (self.work / "keypoints" / f"{paper}.check.json").write_text(json.dumps(checks))
+        made = len(self.client.requests)
+        self.assertEqual(self.cli("run", "--stages", "keypoint-check", *self.paid)[0], 0)
+        in_the_three = [paper for paper in more if paper in ev.MODEL_CHECKED_PAPERS]
+        self.assertEqual(len(self.client.requests), made + 2 * len(in_the_three))  # two checkers for each such list
         self.assertEqual(self.cli("freeze")[0], 0)
         return len(self.client.requests)
 
@@ -1343,15 +1352,405 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(self.client.requests), 1)
 
 
+def checking_model(marks=None, broken=None, seen=None):
+    """A stand-in for the model that drafts the key points and for the two models that check them.
+
+    `marks` maps (model, point id) to a verdict other than "sound". `broken` names a checker whose
+    answer is cut off. Every check request is added to `seen`.
+    """
+    marks = marks or {}
+    seen = seen if seen is not None else []
+
+    def respond(request):
+        model = request["model"]
+        if "points" in request["output_config"]["format"]["schema"]["properties"]:
+            points = [{"point": f"point {i}", "kind": "weakness", "evidence_type": "quote",
+                       "quote": "sixty patients in two groups", "page": 1, "search_terms": []} for i in range(1, 13)]
+            return fake_message(json.dumps({"points": points}), model=FABLE)
+        seen.append(request)
+        if broken == model:
+            return fake_message('{"checks": [', stop_reason="max_tokens", model=model)
+        text = request["messages"][0]["content"][1]["text"]
+        ids = [line.split(".")[0] for line in text.split("<points>")[1].split("</points>")[0].strip().splitlines()]
+        checks = [{"id": i, "verdict": marks.get((model, i), "sound"), "quote": "sixty patients in two groups",
+                   "page": 1, "why": f"{model} on {i}"} for i in ids]
+        return fake_message(json.dumps({"checks": checks}), model=model)
+    return respond
+
+
+class KeyPointCheckTests(unittest.TestCase):
+    """Two models check the drafted points of three lists. The owner rules on every point they mark."""
+
+    PAPERS = ["P03", "P04"]  # P03 is one of the three lists, P04 is not
+    PROMPTS = {**PipelineTests.PROMPTS, "keypoint_check": "Check every point."}
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        root = Path(self.dir.name)
+        pdfs = {}
+        for paper in self.PAPERS:
+            pdfs[paper] = root / f"{paper}.pdf"
+            pdfs[paper].write_bytes(b"%PDF-1.4 fake " + paper.encode())
+        self.seen = []
+        self.client = FakeClient(responder=checking_model(seen=self.seen))
+        self.ctx = ev.Ctx(client=self.client, ledger=ev.Ledger(root / "work" / "ledger.jsonl", cap_usd=50),
+                          work_dir=root / "work", run_dir=root / "work" / "runs" / "test", pdfs=pdfs,
+                          prompts=self.PROMPTS, skill_text=None, keypoints_dir=root / "frozen",
+                          papers=self.PAPERS, workers=2, sleep=lambda s: None, ceiling_s=5,
+                          pdf_text=lambda path: "The trial enrolled sixty patients in two groups.")
+
+    def draft(self, marks=None, broken=None):
+        self.client.responder = checking_model(marks, broken, self.seen)
+        ev.stage_keypoints(self.ctx, self.PAPERS)
+        for paper in self.PAPERS:
+            self.write_checks(paper, [{"keep": True, "note": ""} for _ in range(12)])
+
+    def write_checks(self, paper, entries):
+        (self.ctx.work_dir / "keypoints" / f"{paper}.check.json").write_text(json.dumps({"checks": entries}))
+
+    def checks(self, paper):
+        return json.loads((self.ctx.work_dir / "keypoints" / f"{paper}.check.json").read_text())["checks"]
+
+    def frozen(self, paper):
+        return json.loads((self.ctx.keypoints_dir / f"{paper}.json").read_text())
+
+    def test_the_three_lists_are_the_ones_fixed_by_the_seed(self):
+        ids = [paper["id"] for paper in ev.load_papers()]
+        self.assertEqual(list(ev.MODEL_CHECKED_PAPERS), ev.human_check_papers(ids)[0])
+        self.assertEqual(ev.KEYPOINT_CHECKERS, (OPUS, FABLE))
+
+    def test_a_checker_gets_the_paper_and_the_sentences_and_nothing_else(self):
+        points = [{"point": "The trial was\nsmall.", "kind": "weakness", "evidence_type": "quote",
+                   "quote": "sixty patients", "page": 4, "search_terms": ["power"], "quote_found": True, "term_hits": {}},
+                  {"point": "Blinding is not described.", "kind": "context", "evidence_type": "absence", "quote": "",
+                   "page": 0, "search_terms": ["blind", "masked"]}]
+        request = ev.keypoint_check_request(OPUS, "QUJD", points, "Check every point.")
+        self.assertNotIn("system", request)
+        self.assertEqual(request["model"], OPUS)
+        document, text = request["messages"][0]["content"]
+        self.assertEqual(document, ev.document_block("QUJD"))
+        self.assertEqual(text["text"], "Check every point.\n\n<points>\nD1. The trial was small.\n"
+                                       "D2. Blinding is not described.\n</points>")
+        for hidden in ("sixty patients", "masked", "weakness", "context", "absence", "power"):
+            self.assertNotIn(hidden, text["text"])
+        self.assertEqual(request["output_config"]["format"]["schema"], ev.KEYPOINT_CHECK_SCHEMA)
+        other = ev.keypoint_check_request(FABLE, "QUJD", points, "Check every point.")
+        self.assertEqual({**other, "model": OPUS}, request)  # both checkers get the same request
+        with self.assertRaises(ValueError):
+            ev.keypoint_check_request("another-model", "QUJD", points, "Check every point.")
+
+    def test_an_answer_counts_only_when_every_point_has_one_known_verdict(self):
+        ids = ["D1", "D2"]
+
+        def row(point, verdict="sound"):
+            return {"id": point, "verdict": verdict, "quote": "", "page": 0, "why": ""}
+
+        self.assertEqual(ev.keypoint_check_problems({"checks": [row("D1"), row("D2", "unfair")]}, ids), [])
+        self.assertTrue(ev.keypoint_check_problems({"checks": [row("D1")]}, ids))
+        self.assertTrue(ev.keypoint_check_problems({"checks": [row("D1"), row("D1"), row("D2")]}, ids))
+        self.assertTrue(ev.keypoint_check_problems({"checks": [row("D1"), row("D2", "fine")]}, ids))
+        self.assertTrue(ev.keypoint_check_problems({"points": []}, ids))
+        self.assertTrue(ev.keypoint_check_problems({"checks": ["D1", "D2"]}, ids))
+
+    def test_a_point_id_that_a_checker_wrote_loosely_is_still_read(self):
+        self.assertEqual([ev.point_id(text) for text in ("D1", "d1", " D2. ", "3", "D 4", "K1", "")],
+                         ["D1", "D1", "D2", "D3", "D4", "K1", ""])
+        self.draft()
+        path = self.ctx.path("keypoint-check", f"P03_{OPUS}")
+        path.parent.mkdir(parents=True)
+        checks = [{"id": f"{i}.", "verdict": "sound", "quote": "", "page": 0, "why": ""} for i in range(1, 13)]
+        path.write_text(json.dumps({"status": "ok", "text": json.dumps({"checks": checks})}))
+        ids = [f"D{i}" for i in range(1, 13)]
+        rows, state = ev.checker_answer(self.ctx, "P03", OPUS, ids)
+        self.assertEqual(state, "ok")
+        self.assertEqual(sorted(rows), sorted(ids))
+        checks[0]["id"] = "2."  # but two verdicts for one point still make the answer useless
+        path.write_text(json.dumps({"status": "ok", "text": json.dumps({"checks": checks})}))
+        self.assertIsNone(ev.checker_answer(self.ctx, "P03", OPUS, ids)[0])
+
+    def test_each_of_the_two_models_checks_a_list_of_the_three_once(self):
+        self.draft()
+        drafted = len(self.client.requests)
+        self.assertEqual(ev.remaining_calls(self.ctx, ["keypoint-check"], self.PAPERS, [1]), {"keypoint-check": 2})
+        self.assertEqual(ev.stage_keypoint_check(self.ctx, self.PAPERS), [])
+        self.assertEqual(sorted(request["model"] for request in self.seen), sorted([OPUS, FABLE]))
+        for request in self.seen:
+            document, text = request["messages"][0]["content"]
+            self.assertEqual(document, ev.document_block(ev.pdf_b64(self.ctx.pdfs["P03"])))
+            self.assertTrue(text["text"].startswith("Check every point.\n\n<points>\nD1. point 1\n"))
+            self.assertIn("D12. point 12", text["text"])
+            self.assertNotIn("sixty patients", text["text"])  # the drafter's quote stays out
+        files = sorted(path.name for path in (self.ctx.work_dir / "calls" / "keypoint-check").glob("*.json"))
+        self.assertEqual(files, sorted(f"P03_{model}.json" for model in (OPUS, FABLE)))
+        self.assertEqual(ev.remaining_calls(self.ctx, ["keypoint-check"], self.PAPERS, [1]), {"keypoint-check": 0})
+        ev.stage_keypoint_check(self.ctx, self.PAPERS)  # a second start finds both answers on file
+        self.assertEqual(len(self.client.requests), drafted + 2)
+        records = [json.loads(path.read_text()) for path in self.ctx.work_dir.rglob("calls/*/*.json")]
+        self.assertAlmostEqual(self.ctx.ledger.spent(), sum(record["cost_usd"] for record in records), places=4)
+        self.assertEqual(len(ev.measured_costs(self.ctx.work_dir)["keypoint-check"]), 2)
+
+    def test_no_check_is_paid_for_a_list_with_no_draft(self):
+        with self.assertRaises(SystemExit) as stop:
+            ev.stage_keypoint_check(self.ctx, ["P03"])
+        self.assertIn("P03", str(stop.exception))
+        self.assertEqual(self.client.requests, [])
+
+    def test_a_list_outside_the_three_gets_no_check_and_is_frozen_as_before(self):
+        self.draft()
+        drafted = len(self.client.requests)
+        self.assertEqual(ev.stage_keypoint_check(self.ctx, ["P04"]), [])
+        self.assertEqual(len(self.client.requests), drafted)
+        ev.freeze(self.ctx, ["P04"])
+        self.assertNotIn("model_check", self.frozen("P04"))
+
+    def test_a_list_of_the_three_is_not_frozen_before_both_models_answered(self):
+        self.draft()
+        for papers in (self.PAPERS, list(reversed(self.PAPERS))):
+            with self.assertRaises(SystemExit) as stop:
+                ev.freeze(self.ctx, papers)
+            self.assertIn("model check", str(stop.exception))
+            self.assertFalse((self.ctx.keypoints_dir / "P03.json").exists())
+            self.assertFalse((self.ctx.keypoints_dir / "P04.json").exists())  # nothing was changed
+
+    def test_points_that_both_models_call_sound_need_no_ruling(self):
+        self.draft()
+        ev.stage_keypoint_check(self.ctx, self.PAPERS)
+        ev.freeze(self.ctx, ["P03"])
+        self.assertEqual(len(self.frozen("P03")["key_points"]), 10)
+        self.assertEqual(self.frozen("P03")["model_check"],
+                         {"checked_by": [OPUS, FABLE], "marked": 0, "kept_by_the_owner": 0, "dropped_by_the_owner": 0})
+
+    def test_a_point_that_one_model_marks_waits_for_the_owner(self):
+        self.draft(marks={(OPUS, "D2"): "wrong"})
+        ev.stage_keypoint_check(self.ctx, self.PAPERS)
+        with self.assertRaises(SystemExit) as stop:
+            ev.freeze(self.ctx, ["P03"])
+        self.assertIn("D2", str(stop.exception))
+        self.assertIn("ruling", str(stop.exception))
+        self.assertFalse((self.ctx.keypoints_dir / "P03.json").exists())
+        entries = self.checks("P03")
+        entries[1] = {"keep": False, "note": "", "owner": "drop"}
+        self.write_checks("P03", entries)
+        ev.freeze(self.ctx, ["P03"])
+        self.assertEqual([key["point"] for key in self.frozen("P03")["key_points"]][:2], ["point 1", "point 3"])
+        self.assertEqual(self.frozen("P03")["model_check"],
+                         {"checked_by": [OPUS, FABLE], "marked": 1, "kept_by_the_owner": 0, "dropped_by_the_owner": 1})
+
+    def test_the_owner_can_keep_a_marked_point(self):
+        self.draft(marks={(FABLE, "D5"): "unfair"})
+        ev.stage_keypoint_check(self.ctx, self.PAPERS)
+        entries = self.checks("P03")
+        entries[4]["owner"] = "keep"
+        self.write_checks("P03", entries)
+        ev.freeze(self.ctx, ["P03"])
+        self.assertIn("point 5", [key["point"] for key in self.frozen("P03")["key_points"]])
+        self.assertEqual(self.frozen("P03")["model_check"]["kept_by_the_owner"], 1)
+
+    def test_a_ruling_and_the_keep_mark_must_agree(self):
+        self.draft(marks={(OPUS, "D2"): "wrong"})
+        ev.stage_keypoint_check(self.ctx, self.PAPERS)
+        entries = self.checks("P03")
+        for ruling in ("drop", "maybe"):  # keep is still true; and "maybe" is no ruling
+            entries[1]["owner"] = ruling
+            self.write_checks("P03", entries)
+            with self.assertRaises(SystemExit) as stop:
+                ev.freeze(self.ctx, ["P03"])
+            self.assertIn("D2", str(stop.exception))
+        entries[1] = {"keep": True, "note": ""}
+        entries[6] = {"keep": True, "note": "", "owner": "drop"}  # a ruling on a point that no model marked
+        self.write_checks("P03", entries)
+        with self.assertRaises(SystemExit) as stop:
+            ev.freeze(self.ctx, ["P03"])
+        self.assertIn("D7", str(stop.exception))
+        self.assertFalse((self.ctx.keypoints_dir / "P03.json").exists())
+
+    def test_an_answer_that_cannot_be_used_sends_every_point_to_the_owner(self):
+        self.draft(broken=FABLE)
+        ev.stage_keypoint_check(self.ctx, self.PAPERS)
+        report = ev.keypoint_check_report(self.ctx, ["P03"])["P03"]
+        self.assertEqual(report["answers"][OPUS], "ok")
+        self.assertIn("truncated", report["answers"][FABLE])
+        self.assertEqual(report["open"], [f"D{i}" for i in range(1, 13)])
+        with self.assertRaises(SystemExit):
+            ev.freeze(self.ctx, ["P03"])
+        self.write_checks("P03", [{"keep": True, "note": "", "owner": "keep"} for _ in range(12)])
+        ev.freeze(self.ctx, ["P03"])
+        self.assertEqual(self.frozen("P03")["model_check"]["marked"], 12)
+        self.assertEqual(self.frozen("P03")["model_check"]["kept_by_the_owner"], 12)
+
+    def test_the_report_shows_what_each_model_said_about_a_marked_point(self):
+        self.draft(marks={(OPUS, "D2"): "wrong"})
+        before = ev.keypoint_check_report(self.ctx, self.PAPERS)
+        self.assertEqual(list(before), ["P03"])
+        self.assertEqual(before["P03"]["answers"], {OPUS: "not on file", FABLE: "not on file"})
+        self.assertFalse(before["P03"]["ready"])
+        ev.stage_keypoint_check(self.ctx, self.PAPERS)
+        row = ev.keypoint_check_report(self.ctx, self.PAPERS)["P03"]
+        self.assertEqual((row["marked"], row["open"], row["ready"]), (["D2"], ["D2"], False))
+        point = row["points"][1]
+        self.assertEqual((point["id"], point["point"], point["needs_ruling"]), ("D2", "point 2", True))
+        self.assertEqual(point["verdicts"][OPUS]["verdict"], "wrong")
+        self.assertEqual(point["verdicts"][OPUS]["why"], f"{OPUS} on D2")
+        self.assertEqual(point["verdicts"][FABLE]["verdict"], "sound")
+        self.assertIs(point["verdicts"][OPUS]["quote_found"], True)  # the checker's quote is in the paper text
+        self.assertFalse(row["points"][0]["needs_ruling"])
+        entries = self.checks("P03")
+        entries[1] = {"keep": False, "note": "", "owner": "drop"}
+        self.write_checks("P03", entries)
+        row = ev.keypoint_check_report(self.ctx, self.PAPERS)["P03"]
+        self.assertEqual((row["marked"], row["open"], row["ready"]), (["D2"], [], True))
+
+    def test_a_quote_that_is_not_in_the_paper_is_shown_as_not_found(self):
+        self.draft()
+        ev.stage_keypoint_check(self.ctx, self.PAPERS)
+        self.ctx.pdf_text = lambda path: "Another text."
+        row = ev.keypoint_check_report(self.ctx, ["P03"])["P03"]
+        self.assertIs(row["points"][0]["verdicts"][OPUS]["quote_found"], False)
+        del self.ctx.pdfs["P03"]  # with no paper file at hand the quotes are not checked
+        row = ev.keypoint_check_report(self.ctx, ["P03"])["P03"]
+        self.assertIsNone(row["points"][0]["verdicts"][OPUS]["quote_found"])
+
+
+class KeyPointCheckCliTests(unittest.TestCase):
+    """The model check of the key points as it is typed."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+        self.work = self.root / "work"
+        self.work.mkdir()
+        pdfs = {}
+        for paper in ("P03", "P04"):
+            pdfs[paper] = str(self.root / f"{paper}.pdf")
+            Path(pdfs[paper]).write_bytes(b"%PDF-1.4 fake " + paper.encode())
+        self.pdf_map = self.root / "papers.local.json"
+        self.pdf_map.write_text(json.dumps(pdfs))
+        self.seen = []
+        self.client = FakeClient(responder=checking_model({(OPUS, "D2"): "wrong"}, seen=self.seen))
+        stand_in = SimpleNamespace(Anthropic=lambda **kwargs: self.client, __version__="test")
+        for patch in (mock.patch.dict(sys.modules, {"anthropic": stand_in}),
+                      mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "not-a-real-key"}),
+                      mock.patch.object(ev, "default_pdf_text", lambda path: "It enrolled sixty patients in two groups."),
+                      mock.patch.object(ev.time, "sleep", lambda seconds: None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.common = ["--work-dir", str(self.work), "--run-name", "keypoints", "--papers", "P03,P04",
+                       "--keypoints-dir", str(self.root / "frozen")]
+        self.paid = ["--pdf-map", str(self.pdf_map)]
+
+    def cli(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ev.main(list(args) + self.common)
+        return code, out.getvalue()
+
+    def write_checks(self, paper, entries):
+        (self.work / "keypoints" / f"{paper}.check.json").write_text(json.dumps({"checks": entries}))
+
+    def test_the_check_runs_is_reported_and_gates_the_freeze(self):
+        self.assertEqual(self.cli("run", "--stages", "keypoints", *self.paid)[0], 0)
+        for paper in ("P03", "P04"):
+            self.write_checks(paper, [{"keep": True, "note": ""} for _ in range(12)])
+        code, text = self.cli("keypoint-check-report", *self.paid)
+        self.assertEqual(code, 1)
+        self.assertIn("not on file", text)
+        with self.assertRaises(SystemExit):
+            self.cli("freeze")
+        code, text = self.cli("run", "--stages", "keypoint-check", *self.paid, "--workers", "2")
+        self.assertEqual(code, 0)
+        self.assertIn("Stage keypoint-check:", text)
+        self.assertEqual(sorted(request["model"] for request in self.seen), sorted([OPUS, FABLE]))
+        code, text = self.cli("keypoint-check-report", *self.paid)
+        self.assertEqual(code, 1)
+        for needle in ("P03", "D2", "wrong", "point 2", f"{OPUS} on D2", "no ruling yet"):
+            self.assertIn(needle, text)
+        self.assertNotIn("D3", text)  # only the points that need a ruling are listed
+        self.assertNotIn("P04", text)
+        with self.assertRaises(SystemExit) as stop:
+            self.cli("freeze")
+        self.assertIn("D2", str(stop.exception))
+        entries = [{"keep": True, "note": ""} for _ in range(12)]
+        entries[1] = {"keep": False, "note": "", "owner": "drop"}
+        self.write_checks("P03", entries)
+        code, text = self.cli("keypoint-check-report", *self.paid)
+        self.assertEqual(code, 0)
+        self.assertIn("owner: drop", text)
+        code, text = self.cli("freeze")
+        self.assertEqual(code, 0)
+        self.assertIn("P03: 10 key points kept, 11 of 12 drafted points passed the check", text)
+        self.assertIn("P03: checked by two models, 1 point marked: the owner kept 0 and dropped 1", text)
+        code, text = self.cli("report", "--runs", "1")
+        self.assertEqual(code, 0)
+        self.assertIn("Key points of P03: checked by two models, 1 point marked: the owner kept 0 and dropped 1", text)
+        results = json.loads((self.work / "runs" / "keypoints" / "results.json").read_text())
+        self.assertEqual(results["key_point_checks"]["P03"]["dropped_by_the_owner"], 1)
+        self.assertNotIn("P04", results["key_point_checks"])
+
+    def test_the_check_cannot_go_on_with_another_prompt(self):
+        self.assertEqual(self.cli("run", "--stages", "keypoints", *self.paid)[0], 0)
+        self.assertEqual(self.cli("run", "--stages", "keypoint-check", *self.paid)[0], 0)
+        made = len(self.client.requests)
+        prompts = ev.load_prompts(ev.HERE / "prompts")
+        changed = {**prompts, "keypoint_check": prompts["keypoint_check"] + " Be mild."}
+        with mock.patch.object(ev, "load_prompts", lambda folder: changed):
+            with self.assertRaises(SystemExit) as stop:
+                self.cli("run", "--stages", "keypoint-check", *self.paid)
+        self.assertIn("prompt keypoint_check", str(stop.exception))
+        self.assertEqual(len(self.client.requests), made)
+
+    def test_the_check_is_planned_before_it_is_paid(self):
+        self.assertEqual(self.cli("run", "--stages", "keypoints", *self.paid)[0], 0)
+        code, text = self.cli("run", "--stages", "keypoint-check", *self.paid)
+        self.assertEqual(code, 0)
+        self.assertIn("No measured cost yet for: keypoint-check", text)
+        manifest = read_lines(self.work / "manifest.jsonl")[-1]
+        self.assertEqual(manifest["stages"], ["keypoint-check"])
+        self.assertEqual(manifest["settings"]["keypoint-check"]["models"], [OPUS, FABLE])
+        self.assertIn("keypoint_check", manifest["prompts_sha256"])
+
+    def test_the_self_test_names_the_three_lists_and_fails_when_they_are_not_the_seed_ones(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ev.main(["selftest"])
+        self.assertEqual(code, 0)
+        self.assertIn("checked by two models", out.getvalue())
+        self.assertIn("P03, P05, P07", out.getvalue())
+        self.assertIn("and 6 key-point checks", out.getvalue())
+        worst = float(re.search(r"would cost about (\d+) USD", out.getvalue()).group(1))
+        with mock.patch.object(ev, "KEYPOINT_CHECKERS", ()), contextlib.redirect_stdout(io.StringIO()) as less:
+            ev.main(["selftest"])
+        self.assertGreater(worst, float(re.search(r"would cost about (\d+) USD", less.getvalue()).group(1)))
+        with mock.patch.object(ev, "MODEL_CHECKED_PAPERS", ("P01", "P03", "P05")):
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = ev.main(["selftest"])
+        self.assertEqual(code, 1)
+
+
 class FileTests(unittest.TestCase):
     def test_the_prompts_exist_and_do_not_name_what_is_tested(self):
         prompts = ev.load_prompts(HERE / "prompts")
-        self.assertEqual(sorted(prompts), ["flatten", "judge", "keypoints", "review_request"])
+        self.assertEqual(sorted(prompts), ["flatten", "judge", "keypoint_check", "keypoints", "review_request"])
         self.assertIn("{review}", prompts["flatten"])
-        for name in ("flatten", "judge", "keypoints", "review_request"):
+        for name in prompts:
             low = prompts[name].lower()
             for word in ("skill", "research critic", "opus", "fable", "claude", "anthropic", "system prompt"):
                 self.assertNotIn(word, low, f"{name} names {word}")
+
+    def test_the_check_prompt_names_every_verdict_and_nothing_about_the_test(self):
+        prompt = ev.load_prompts(HERE / "prompts")["keypoint_check"]
+        for verdict in ev.VERDICTS:
+            self.assertIn(f'"{verdict}"', prompt)
+        for word in ("review", "judge", "pilot", "owner", "drafted by"):
+            self.assertNotIn(word, prompt.lower())
+
+    def test_the_readme_says_who_checks_the_three_lists(self):
+        readme = (HERE / "README.md").read_text(encoding="utf-8")
+        self.assertIn("prompts/keypoint_check.md", readme)
+        self.assertIn("keypoint-check", readme)
+        self.assertNotIn("checks the lists of 3 papers himself", readme)
+        self.assertIn("10 key-point calls, 6 key-point checks, 60 reviews", readme)
 
     def test_the_paper_list_has_ten_papers_and_no_local_path(self):
         papers = json.loads((HERE / "papers.json").read_text())["papers"]

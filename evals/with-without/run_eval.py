@@ -41,10 +41,14 @@ MIN_PAIRS_PER_PAPER = 2
 ARMS = ("with", "without")
 GRADES = ("found", "wrong", "missing")
 PICKS = ("list_1", "list_2", "tie", "both_poor")
-STAGES = ("keypoints", "review", "flatten", "judge", "judge-check")
+STAGES = ("keypoints", "keypoint-check", "review", "flatten", "judge", "judge-check")
 PILOT_PAPERS = ("P02", "P09")
+MODEL_CHECKED_PAPERS = ("P03", "P05", "P07")  # fixed by the seed, see human_check_papers; the self test compares
+KEYPOINT_CHECKERS = (REVIEWER_MODEL, JUDGE_MODEL)  # each checks the drafted points of those lists in a call of its own
+VERDICTS = ("sound", "wrong", "unfair")
 SETTINGS = {
     "keypoints": {"model": JUDGE_MODEL, "max_tokens": 32000, "effort": "high"},
+    "keypoint-check": {"models": list(KEYPOINT_CHECKERS), "max_tokens": 32000, "effort": "high"},
     "review": {"model": REVIEWER_MODEL, "max_tokens": 32000, "effort": "medium"},
     "flatten": {"model": JUDGE_MODEL, "max_tokens": 20000, "effort": "medium"},
     "judge": {"model": JUDGE_MODEL, "max_tokens": 32000, "effort": "high"},
@@ -74,6 +78,23 @@ KEYPOINTS_SCHEMA = {
         "additionalProperties": False,
     }}},
     "required": ["points"],
+    "additionalProperties": False,
+}
+KEYPOINT_CHECK_SCHEMA = {
+    "type": "object",
+    "properties": {"checks": {"type": "array", "items": {
+        "type": "object",
+        "properties": {
+            "id": _ITEM,
+            "verdict": {"type": "string", "enum": list(VERDICTS)},
+            "quote": _ITEM,
+            "page": {"type": "integer"},
+            "why": _ITEM,
+        },
+        "required": ["id", "verdict", "quote", "page", "why"],
+        "additionalProperties": False,
+    }}},
+    "required": ["checks"],
     "additionalProperties": False,
 }
 FLATTEN_SCHEMA = {
@@ -293,12 +314,13 @@ def document_block(pdf_b64: str) -> dict:
     return {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": pdf_b64}}
 
 
-def _request(stage: str, content, schema: dict | None = None, system: str | None = None) -> dict:
+def _request(stage: str, content, schema: dict | None = None, system: str | None = None,
+             model: str | None = None) -> dict:
     settings = SETTINGS[stage]
     output_config: dict[str, Any] = {"effort": settings["effort"]}
     if schema is not None:
         output_config["format"] = {"type": "json_schema", "schema": schema}
-    request = {"model": settings["model"], "max_tokens": settings["max_tokens"], "thinking": {"type": "adaptive"},
+    request = {"model": model or settings["model"], "max_tokens": settings["max_tokens"], "thinking": {"type": "adaptive"},
                "output_config": output_config, "messages": [{"role": "user", "content": content}]}
     if system is not None:
         request["system"] = system
@@ -315,6 +337,22 @@ def review_request(arm: str, skill_text: str, pdf_b64: str, request_text: str) -
 
 def keypoints_request(pdf_b64: str, instructions: str) -> dict:
     return _request("keypoints", [document_block(pdf_b64), {"type": "text", "text": instructions}], KEYPOINTS_SCHEMA)
+
+
+def points_block(points: list) -> str:
+    """The drafted points as a checker gets them: each sentence under the number of its place in the draft.
+    The drafter's quote, page, label and search words stay out."""
+    lines = "\n".join(f"D{i}. {' '.join(str(point['point']).split())}" for i, point in enumerate(points, 1))
+    return f"<points>\n{lines}\n</points>"
+
+
+def keypoint_check_request(model: str, pdf_b64: str, points: list, instructions: str) -> dict:
+    """The same paper and the same words for both checkers. Only the model differs."""
+    if model not in KEYPOINT_CHECKERS:
+        raise ValueError(f"{model!r} is not one of the models that check key points")
+    text = f"{instructions}\n\n{points_block(points)}"
+    return _request("keypoint-check", [document_block(pdf_b64), {"type": "text", "text": text}],
+                    KEYPOINT_CHECK_SCHEMA, model=model)
 
 
 def flatten_request(review_text: str, template: str) -> dict:
@@ -355,10 +393,11 @@ def order_table(paper_ids, n_runs: int = N_RUNS, seed: int = SEED) -> dict:
 
 
 def human_check_papers(paper_ids, k: int = 3, seed: int = SEED) -> tuple[list, list]:
-    """The papers for the two checks done by a person, fixed by the seed before any result.
+    """The papers for the two extra checks, fixed by the seed before any result.
 
-    First the papers whose key points the owner checks, then the papers of his blind read.
-    The pilot papers are left out, and no paper is in both groups.
+    First the papers whose key points two models check, with the owner's ruling on every point
+    they mark (until 2026-12-12 the plan had the owner check these lists himself). Then the
+    papers of his blind read. The pilot papers are left out, and no paper is in both groups.
     """
     def rank(pool, label):
         return sorted(pool, key=lambda paper: hashlib.sha256(f"{seed}:{label}:{paper}".encode()).hexdigest())
@@ -431,6 +470,26 @@ def mark_draft(points: list, paper_text: str) -> list:
                        "term_hits": {term: flat.count(squash(term)) if squash(term) else 0
                                      for term in point["search_terms"]}})
     return marked
+
+
+def point_id(text) -> str:
+    """The id of a drafted point as the program writes it, also when a checker wrote "d3", "3" or "D3."."""
+    match = re.fullmatch(r"\s*[Dd]?\s*(\d+)\s*\.?\s*", str(text))
+    return f"D{int(match.group(1))}" if match else str(text)
+
+
+def keypoint_check_problems(answer, ids: list) -> list:
+    """Why a checker's answer cannot be used. Empty when every drafted point has one known verdict."""
+    rows = answer.get("checks") if isinstance(answer, dict) else None
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return ["the list of checks is missing"]
+    problems = []
+    judged = [point_id(row.get("id")) for row in rows]
+    if sorted(judged) != sorted(ids):
+        problems.append(f"points judged {judged}, expected each of {list(ids)} once")
+    if any(row.get("verdict") not in VERDICTS for row in rows):
+        problems.append("an unknown verdict")
+    return problems
 
 
 def freeze_key_points(drafts: list, checks: list, limit: int = MAX_KEY_POINTS) -> list:
@@ -762,7 +821,7 @@ class Ctx:
             print(f"  {text}", flush=True)
 
     def path(self, stage: str, name: str) -> pathlib.Path:
-        base = self.work_dir if stage == "keypoints" else self.run_dir
+        base = self.work_dir if stage in ("keypoints", "keypoint-check") else self.run_dir
         return pathlib.Path(base) / "calls" / stage / f"{name}.json"
 
     def call_once(self, stage: str, name: str, meta: dict, build_request: Callable) -> dict:
@@ -847,8 +906,123 @@ def stage_keypoints(ctx: Ctx, papers) -> list:
     return run_jobs([(f"keypoints {paper}", lambda paper=paper: job(paper)) for paper in papers], ctx)
 
 
+def stage_keypoint_check(ctx: Ctx, papers) -> list:
+    """Two models check the drafted points of three lists. Each sees the paper and the points, and nothing else."""
+    group = [paper for paper in papers if paper in MODEL_CHECKED_PAPERS]
+    if not group:
+        ctx.note("keypoint-check: no call, the lists that the models check are " + ", ".join(MODEL_CHECKED_PAPERS))
+        return []
+    drafts = {}
+    for paper in group:  # read first: a list with no draft must stop the start for free
+        draft = read_record(pathlib.Path(ctx.work_dir) / "keypoints" / f"{paper}.draft.json")
+        if not draft or not draft.get("points"):
+            raise SystemExit(f"no drafted key points for {paper}. Nothing was run.")
+        drafts[paper] = draft["points"]
+
+    def job(paper: str, model: str) -> None:
+        record = ctx.call_once("keypoint-check", f"{paper}_{model}", {"paper": paper, "checker": model},
+                               lambda: keypoint_check_request(model, pdf_b64(ctx.pdfs[paper]), drafts[paper],
+                                                              ctx.prompts["keypoint_check"]))
+        if record["status"] != "ok":
+            ctx.note(f"keypoint-check {paper} {model}: the answer is {record['status']}")
+    return run_jobs([(f"keypoint-check {paper} {model}", lambda paper=paper, model=model: job(paper, model))
+                     for paper in group for model in KEYPOINT_CHECKERS], ctx)
+
+
+def checker_answer(ctx: Ctx, paper: str, model: str, ids: list) -> tuple:
+    """One checker's verdicts by point id and "ok", or None and the reason why its answer cannot be used."""
+    record = read_record(ctx.path("keypoint-check", f"{paper}_{model}"))
+    if record is None:
+        return None, "not on file"
+    if record["status"] != "ok":
+        return None, f"the answer is {record['status']}"
+    try:
+        answer = json.loads(record["text"])
+    except ValueError:
+        return None, "the answer is not JSON"
+    problems = keypoint_check_problems(answer, ids)
+    if problems:
+        return None, "; ".join(problems)
+    return {point_id(row["id"]): row for row in answer["checks"]}, "ok"
+
+
+def keypoint_check_report(ctx: Ctx, papers) -> dict:
+    """For each list that the models check: what each model said about every drafted point, and what is open.
+
+    A point needs the owner's ruling unless both models called it sound. That covers a point that a model
+    marked, and every point of a list for which a model gave an answer that cannot be used. The ruling is
+    "owner": "keep" or "drop" in the entry of that point in the check file, and its keep mark must agree.
+    """
+    report = {}
+    folder = pathlib.Path(ctx.work_dir) / "keypoints"
+    for paper in papers:
+        if paper not in MODEL_CHECKED_PAPERS:
+            continue
+        draft = read_json(folder / f"{paper}.draft.json")["points"]
+        entries = (read_record(folder / f"{paper}.check.json") or {}).get("checks") or []
+        ids = [f"D{i}" for i in range(1, len(draft) + 1)]
+        answers, state = {}, {}
+        for model in KEYPOINT_CHECKERS:
+            answers[model], state[model] = checker_answer(ctx, paper, model, ids)
+        on_file = "not on file" not in state.values()
+        paper_text = ctx.pdf_text(ctx.pdfs[paper]) if paper in ctx.pdfs else None
+        points, conflicts = [], []
+        for i, (point_id, point) in enumerate(zip(ids, draft)):
+            verdicts = {}
+            for model in KEYPOINT_CHECKERS:
+                row = (answers[model] or {}).get(point_id)
+                verdicts[model] = row and {
+                    **{name: row.get(name) for name in ("verdict", "why", "quote", "page")},
+                    "quote_found": (quote_in_text(row["quote"], paper_text)
+                                    if paper_text is not None and row.get("quote") else None)}
+            entry = entries[i] if i < len(entries) else {}
+            owner = entry.get("owner")
+            if owner is not None and (owner not in ("keep", "drop") or (owner == "keep") != bool(entry.get("keep"))):
+                conflicts.append(point_id)
+            points.append({"id": point_id, "point": point["point"], "kind": point["kind"], "keep": entry.get("keep"),
+                           "owner": owner, "verdicts": verdicts,
+                           "needs_ruling": on_file and any(row is None or row["verdict"] != "sound"
+                                                           for row in verdicts.values())})
+        marked = [point["id"] for point in points if point["needs_ruling"]]
+        still_open = [point["id"] for point in points if point["needs_ruling"] and point["owner"] not in ("keep", "drop")]
+        report[paper] = {"answers": state, "points": points, "marked": marked, "open": still_open,
+                         "conflicts": conflicts,
+                         "ready": on_file and len(entries) == len(draft) and not still_open and not conflicts}
+    return report
+
+
+def model_check_of(ctx: Ctx, paper: str) -> dict:
+    """What the frozen file says about the model check of one list. A list that is not ready is refused."""
+    row = keypoint_check_report(ctx, [paper])[paper]
+    missing = [model for model, state in row["answers"].items() if state == "not on file"]
+    if missing:
+        raise SystemExit(f"{paper}: the model check is not on file ({', '.join(missing)}). Nothing was changed.")
+    problems = []
+    if row["open"]:
+        problems.append(f"{', '.join(row['open'])} need the owner's ruling, \"owner\": \"keep\" or \"drop\" "
+                        "in the check file")
+    if row["conflicts"]:
+        problems.append(f"the ruling and the keep mark do not agree for {', '.join(row['conflicts'])}")
+    if problems:
+        raise SystemExit(f"{paper}: {'; '.join(problems)}. Nothing was changed.")
+    ruled = [point for point in row["points"] if point["needs_ruling"]]
+    return {"checked_by": list(KEYPOINT_CHECKERS), "marked": len(ruled),
+            "kept_by_the_owner": sum(point["owner"] == "keep" for point in ruled),
+            "dropped_by_the_owner": sum(point["owner"] == "drop" for point in ruled)}
+
+
+def model_check_words(check: dict) -> str:
+    marked = check["marked"]
+    return (f"checked by two models, {marked} point{'' if marked == 1 else 's'} marked: the owner kept "
+            f"{check['kept_by_the_owner']} and dropped {check['dropped_by_the_owner']}")
+
+
 def freeze(ctx: Ctx, papers, replace: bool = False) -> None:
-    """Write the checked key points to the folder that is published before the full run."""
+    """Write the checked key points to the folder that is published before the full run.
+
+    A list that the models check is frozen only when both answers are on file and every point that
+    is not sound for both has the owner's ruling.
+    """
     folder = pathlib.Path(ctx.work_dir) / "keypoints"
     todo = []
     for paper in papers:
@@ -856,6 +1030,8 @@ def freeze(ctx: Ctx, papers, replace: bool = False) -> None:
         checks = [bool(check["keep"]) for check in read_json(folder / f"{paper}.check.json")["checks"]]
         frozen = {"paper": paper, "drafted_by": JUDGE_MODEL, "candidates": len(draft),
                   "passed_the_check": sum(checks), "key_points": freeze_key_points(draft, checks)}
+        if paper in MODEL_CHECKED_PAPERS:
+            frozen["model_check"] = model_check_of(ctx, paper)
         target = pathlib.Path(ctx.keypoints_dir) / f"{paper}.json"
         if target.exists() and read_json(target) != frozen and not replace:
             raise FileExistsError(f"{paper}: other key points are already frozen. Nothing was changed.")
@@ -1125,7 +1301,7 @@ def judge_check_report(ctx: Ctx, papers) -> dict:
 def load_prompts(folder) -> dict:
     folder = pathlib.Path(folder)
     return {name: (folder / f"{name}.md").read_text(encoding="utf-8").strip()
-            for name in ("review_request", "keypoints", "flatten", "judge")}
+            for name in ("review_request", "keypoints", "keypoint_check", "flatten", "judge")}
 
 
 def load_papers() -> list:
@@ -1164,9 +1340,12 @@ def judge_inputs(ctx: Ctx) -> dict:
 
 
 def pin_run_inputs(ctx: Ctx, papers, kind: str | None = None) -> None:
-    """The papers, the seed and the key-point request belong to the whole test. The rest belongs to one run."""
+    """The papers, the seed and the two key-point requests belong to the whole test. The rest belongs to one run."""
     whole_test = {"seed": SEED, "paper list": list(ctx.papers), "prompt keypoints": sha256_text(ctx.prompts["keypoints"]),
                   "settings keypoints": SETTINGS["keypoints"], "format keypoints": format_sha256(KEYPOINTS_SCHEMA),
+                  "prompt keypoint_check": sha256_text(ctx.prompts["keypoint_check"]),
+                  "settings keypoint-check": SETTINGS["keypoint-check"],
+                  "format keypoint-check": format_sha256(KEYPOINT_CHECK_SCHEMA),
                   **{f"paper file {paper}": _file_sha256(ctx.pdfs[paper]) for paper in papers}}
     one_run = {**{f"prompt {name}": sha256_text(ctx.prompts[name]) for name in ("review_request", "flatten")},
                **{f"settings {stage}": SETTINGS[stage] for stage in ("review", "flatten")},
@@ -1228,6 +1407,8 @@ def remaining_calls(ctx: Ctx, stages, papers, runs) -> dict:
     names = [f"{paper}_{arm}_r{run}" for paper in papers for run in runs for arm in ARMS]
     todo = {
         "keypoints": sum(1 for paper in papers if not ctx.path("keypoints", paper).exists()),
+        "keypoint-check": sum(1 for paper in papers if paper in MODEL_CHECKED_PAPERS for model in KEYPOINT_CHECKERS
+                              if not ctx.path("keypoint-check", f"{paper}_{model}").exists()),
         "review": sum(1 for name in names if not ctx.path("review", name).exists()),
         "flatten": sum(1 for name in names if not ctx.path("flatten", name).exists()),
         "judge": sum(1 for paper in papers for run in runs if not ctx.path("judge", f"{paper}_r{run}").exists()),
@@ -1326,6 +1507,7 @@ def cmd_run(args) -> int:
             print("The expected cost does not fit under the cap. Nothing was run.")
             return 3
         steps = {"keypoints": lambda: stage_keypoints(ctx, papers),
+                 "keypoint-check": lambda: stage_keypoint_check(ctx, papers),
                  "review": lambda: stage_review(ctx, papers, runs),
                  "flatten": lambda: stage_flatten(ctx, papers, runs),
                  "judge": lambda: stage_judge(ctx, papers, runs),
@@ -1360,6 +1542,8 @@ def cmd_freeze(args) -> int:
         frozen = read_json(ctx.keypoints_dir / f"{paper}.json")
         print(f"{paper}: {len(frozen['key_points'])} key points kept, {frozen['passed_the_check']} of "
               f"{frozen['candidates']} drafted points passed the check")
+        if frozen.get("model_check"):
+            print(f"{paper}: {model_check_words(frozen['model_check'])}")
     return 0
 
 
@@ -1384,6 +1568,8 @@ def cmd_report(args) -> int:
                     seen[arm][0] += any(marker in review["text"] for marker in SKILL_MARKERS)
     results["skill_format_seen"] = {arm: {"reviews": seen[arm][1], "with_the_format": seen[arm][0]} for arm in ARMS}
     results["money"] = _money(ctx)
+    frozen = {paper: read_record(pathlib.Path(ctx.keypoints_dir) / f"{paper}.json") or {} for paper in papers}
+    results["key_point_checks"] = {paper: row["model_check"] for paper, row in frozen.items() if row.get("model_check")}
     write_json(ctx.run_dir / "results.json", results)
     if results["kind_of_run"] == "pilot round":
         print("This is a pilot round. Its pairs are not counted in the result.")
@@ -1421,6 +1607,8 @@ def cmd_report(args) -> int:
         print("Judge's pick over the pairs: " + ", ".join(f"{k} {v}" for k, v in summary["picks"].items()))
     for arm in ARMS:
         print(f"Skill report format seen in reviews {arm}: {seen[arm][0]} of {seen[arm][1]}")
+    for paper, check in results["key_point_checks"].items():
+        print(f"Key points of {paper}: {model_check_words(check)}")
     print("Money: " + ", ".join(f"{k} {v:.2f}" for k, v in results["money"].items()))
     return 0
 
@@ -1436,6 +1624,40 @@ def cmd_check_report(args) -> int:
         return 0
     print("Not every check passed. The full run must not start.")
     return 1
+
+
+def cmd_keypoint_check_report(args) -> int:
+    """What the two models said about the drafted points of the three lists, and which rulings are open."""
+    ctx = _context(args)
+    report = keypoint_check_report(ctx, _paper_ids(args.papers, ctx.papers))
+    if not report:
+        print("None of the named papers is a list that the models check: " + ", ".join(MODEL_CHECKED_PAPERS))
+        return 1
+    found_words = {True: ", found in the paper text", False: ", NOT found in the paper text", None: ""}
+    for paper, row in report.items():
+        print(f"{paper}: " + ", ".join(f"{model} {state}" for model, state in row["answers"].items()))
+        if "not on file" in row["answers"].values():
+            continue
+        sound = sum(1 for point in row["points"] if not point["needs_ruling"])
+        print(f"  {sound} of {len(row['points'])} points are sound for both models. Marked: {len(row['marked'])}. "
+              f"Open rulings: {len(row['open'])}.")
+        for point in row["points"]:
+            if not point["needs_ruling"]:
+                continue
+            print(f"  {point['id']} ({point['kind']}), owner: {point['owner'] or 'no ruling yet'}")
+            print(f"    {point['point']}")
+            for model, verdict in point["verdicts"].items():
+                if verdict is None:
+                    print(f"    {model}: no answer that can be used")
+                    continue
+                where = (f' ["{verdict["quote"]}", page {verdict["page"]}{found_words[verdict["quote_found"]]}]'
+                         if verdict["quote"] else "")
+                print(f"    {model}: {verdict['verdict']}. {verdict['why']}{where}")
+        for point_id in row["conflicts"]:
+            print(f"  {point_id}: the ruling and the keep mark do not agree")
+    ready = all(row["ready"] for row in report.values())
+    print("Every list is ready to freeze." if ready else "Not every list is ready to freeze.")
+    return 0 if ready else 1
 
 
 def cmd_scan(args) -> int:
@@ -1464,11 +1686,13 @@ def cmd_selftest(args) -> int:
     load_prompts(HERE / "prompts")
     firsts = [order[0] for order in order_table(ids).values()]
     calls = planned_calls(len(papers), N_RUNS)
-    print(f"{len(papers)} papers, {N_RUNS} runs each: {calls}. The skill's review is list 1 in "
-          f"{firsts.count('with')} of {len(firsts)} pairs.")
+    print(f"{len(papers)} papers, {N_RUNS} runs each: {calls}, and {len(MODEL_CHECKED_PAPERS) * len(KEYPOINT_CHECKERS)} "
+          f"key-point checks. The skill's review is list 1 in {firsts.count('with')} of {len(firsts)} pairs.")
     checked, read = human_check_papers(ids)
-    print(f"Key points checked by the owner: {', '.join(checked)}. Pairs for his blind read: run 1 of "
-          f"{', '.join(read)}.")
+    if tuple(checked) != MODEL_CHECKED_PAPERS:
+        problems.append("the lists for the model check are not the ones that the seed fixes")
+    print(f"Key points checked by two models, with the owner's ruling on every point they mark: "
+          f"{', '.join(checked)}. Pairs for the owner's blind read: run 1 of {', '.join(read)}.")
     skill_tokens = 0
     if args.skill_file:
         digest = _file_sha256(args.skill_file)
@@ -1480,6 +1704,9 @@ def cmd_selftest(args) -> int:
     for paper in papers:
         pdf = paper["pages"] * (3000 + 1568)  # the documented most a page can count for
         upper += worst_case_usd(JUDGE_MODEL, pdf + 1000, SETTINGS["keypoints"]["max_tokens"])
+        if paper["id"] in MODEL_CHECKED_PAPERS:
+            upper += sum(worst_case_usd(model, pdf + 2000, SETTINGS["keypoint-check"]["max_tokens"])
+                         for model in KEYPOINT_CHECKERS)
         upper += N_RUNS * (
             2 * worst_case_usd(REVIEWER_MODEL, pdf + skill_tokens + 500, SETTINGS["review"]["max_tokens"])
             + 2 * worst_case_usd(JUDGE_MODEL, SETTINGS["review"]["max_tokens"], SETTINGS["flatten"]["max_tokens"])
@@ -1541,6 +1768,8 @@ def main(argv=None) -> int:
     sub.add_argument("--replace", action="store_true", help="replace key points that are already frozen")
     add("report", cmd_report)
     add("check-report", cmd_check_report)
+    sub = add("keypoint-check-report", cmd_keypoint_check_report)
+    sub.add_argument("--pdf-map", help="with it, each quote of a checker is looked up in the text of the paper")
     sub = add("scan", cmd_scan)
     sub.add_argument("--terms-file", required=True)
     args = parser.parse_args(argv)
