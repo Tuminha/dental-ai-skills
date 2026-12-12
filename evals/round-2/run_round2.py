@@ -131,8 +131,14 @@ def require(problems, ending: str) -> None:
 # -------------------------------------------------- the papers and their clean copies
 
 def fetch_url(url: str) -> bytes:
-    """One plain download, as a reader would make it. An error is final: no second try and no other route."""
-    done = subprocess.run(["curl", "-sS", "-L", "--compressed", "--fail", "--max-time", "180",
+    """One plain download, as a reader would make it. An error is final: no second try and no other route.
+
+    The link of a PDF is read from a web page, so it is not trusted: brackets and braces in it are
+    not taken as a list of addresses (one link is one request), and neither the link nor a
+    redirect may leave https.
+    """
+    done = subprocess.run(["curl", "-sS", "-L", "--globoff", "--proto", "=https", "--proto-redir", "=https",
+                           "--compressed", "--fail", "--max-time", "180",
                            "--max-filesize", str(MAX_DOWNLOAD_BYTES), "--", url], capture_output=True)
     if done.returncode != 0:
         why = done.stderr.decode(errors="replace").strip()[:200]

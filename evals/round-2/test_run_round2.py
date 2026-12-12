@@ -1094,6 +1094,16 @@ class FetchTests(unittest.TestCase):
             self.assertNotIn(word, command)  # the request names itself as what it is and carries nothing else
         sleep.assert_called_once()
 
+    def test_a_link_from_a_page_cannot_start_more_than_one_request_or_leave_https(self):
+        done = SimpleNamespace(returncode=0, stdout=b"%PDF", stderr=b"")
+        with mock.patch.object(rr.subprocess, "run", return_value=done) as run, mock.patch.object(rr.time, "sleep"):
+            REAL_FETCH("https://f1000research.com/articles/14-999/v1/pdf?article_uuid=[1-50]{a,b}")
+        command = run.call_args.args[0]
+        self.assertIn("--globoff", command)  # brackets and braces in a link are not a list of addresses
+        for flag in ("--proto", "--proto-redir"):
+            self.assertEqual(command[command.index(flag) + 1], "=https", flag)
+        self.assertEqual(run.call_count, 1)
+
 
 class PrepareTests(unittest.TestCase):
     ROW = {"id": "R02", "f1000": "14-999", "role": "main", "design": "randomized trial", "topic": "x"}
