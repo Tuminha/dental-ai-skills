@@ -682,9 +682,14 @@ def findings_of(ctx: Ctx, paper: str, arm: str, run: int):
 
 
 def review_problems(ctx: Ctx, papers) -> list:
-    """Why no review may be made yet: an answer key that is not frozen, a leak, or skills that are not the commit's."""
-    not_frozen = [paper for paper in papers if not key_of(ctx, paper)]
-    return ([f"the answer key of {', '.join(not_frozen)} is not frozen yet"] if not_frozen else []) + [
+    """Why no review may be made yet: an answer key that is not frozen, a leak, or skills that are not the commit's.
+
+    The key of every paper of the test must be frozen, not only of the papers under review. So
+    no review, not even one of the pilot round, exists while a key can still be written.
+    """
+    not_frozen = [paper for paper in selection_of(ctx) if not key_of(ctx, paper)]
+    return ([f"the answer key of {', '.join(not_frozen)} is not frozen yet, and every key of the test is frozen "
+             "before the first review"] if not_frozen else []) + [
         leak_gate_problem(ctx.work_dir, paper) for paper in papers] + [skills_gate_problem(ctx.work_dir)]
 
 

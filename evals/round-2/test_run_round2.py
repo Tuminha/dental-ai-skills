@@ -258,6 +258,10 @@ class GateTests(Work):
         (self.keys / "R01.json").unlink()
         self.refused("key")
 
+    def test_no_review_before_the_key_of_every_paper_of_the_test_is_frozen(self):
+        (self.keys / "R02.json").unlink()  # R01, the paper to review, has its key
+        self.refused("R02 is not frozen")
+
     def test_no_review_with_a_leak_hit(self):
         self.add_leak_hit("R01")
         self.refused("leak")
