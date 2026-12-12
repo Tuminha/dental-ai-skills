@@ -10,6 +10,7 @@ from types import SimpleNamespace
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import skills_bundle  # noqa: E402
+from fakes import StatusError  # noqa: E402
 
 GOOD = """---
 name: tooth-critic
@@ -128,6 +129,31 @@ class BundleTests(Folder):
         other = write_skill(self.folder / "two" / "tooth-critic", extra={"b.md": "x"})
         self.assertNotEqual(skills_bundle.bundle_sha256(first), skills_bundle.bundle_sha256(other))
 
+    def test_the_hash_of_a_list_of_files_is_the_hash_of_the_folder(self):
+        folder = write_skill(self.folder / "tooth-critic", extra={"scripts/calc.py": "print(1)\n"})
+        self.assertEqual(skills_bundle.files_sha256(skills_bundle.bundle_files(folder)),
+                         skills_bundle.bundle_sha256(folder))
+
+    def test_keys_can_be_left_out_of_the_skill_file_that_is_sent(self):
+        # If the API refuses a key of the front matter, the copy that is sent goes without it.
+        folder = write_skill(self.folder / "tooth-critic", extra={"notes/SKILL.md": GOOD, "scripts/calc.py": "print(1)\n"})
+        files = dict(skills_bundle.bundle_files(folder, drop_keys=("when_to_use", "effort")))
+        sent = files["tooth-critic/SKILL.md"].decode()
+        self.assertNotIn("when_to_use", sent)
+        self.assertNotIn("effort: high", sent)
+        self.assertIn("name: tooth-critic", sent)
+        self.assertIn("Body text: keep me.", sent)
+        self.assertEqual(files["tooth-critic/notes/SKILL.md"], GOOD.encode())  # only the skill's own file is shortened
+        self.assertEqual(files["tooth-critic/scripts/calc.py"], b"print(1)\n")
+        self.assertEqual((folder / "SKILL.md").read_text(), GOOD)  # the folder itself is not changed
+
+    def test_the_hash_follows_the_copy_that_is_sent(self):
+        folder = write_skill(self.folder / "tooth-critic")
+        whole, short = skills_bundle.bundle_sha256(folder), skills_bundle.bundle_sha256(folder, drop_keys=("effort",))
+        self.assertNotEqual(whole, short)
+        self.assertEqual(short, skills_bundle.files_sha256(skills_bundle.bundle_files(folder, drop_keys=("effort",))))
+        self.assertEqual(skills_bundle.bundle_sha256(folder, drop_keys=("no_such_key",)), whole)
+
 
 class ExportTests(Folder):
     def setUp(self):
@@ -183,10 +209,12 @@ class FakeSkills:
     def __init__(self):
         self.log = []
         self.versions = FakeVersions(self.log)
+        self.sent = {}
 
     def create(self, *, files, display_name):
         number = sum(1 for row in self.log if row[0] == "create") + 1
         self.log.append(("create", display_name, [name for name, _ in files]))
+        self.sent[display_name] = dict(files)
         return SimpleNamespace(id=f"skill_0{number}", latest_version_id=f"17000000000000{number}")
 
     def delete(self, skill_id):
@@ -224,19 +252,74 @@ class UploadTests(Folder):
             skills_bundle.upload_skills(self.client, self.folders, "eval-r2-")
         self.assertEqual(self.client.skills.log, [])
 
+    def test_an_upload_without_some_keys_sends_and_hashes_the_shortened_copy(self):
+        manifest = skills_bundle.upload_skills(self.client, self.folders, "eval-r2-", drop_keys=("when_to_use", "effort"))
+        sent = self.client.skills.sent["eval-r2-tooth-critic"]
+        self.assertNotIn(b"when_to_use", sent["tooth-critic/SKILL.md"])
+        self.assertIn(b"name: tooth-critic", sent["tooth-critic/SKILL.md"])
+        self.assertEqual(sent["tooth-critic/scripts/calc.py"], b"print(1)\n")
+        self.assertEqual(manifest[1]["sha256"],
+                         skills_bundle.bundle_sha256(self.folders["tooth-critic"], drop_keys=("when_to_use", "effort")))
+        self.assertNotEqual(manifest[1]["sha256"], skills_bundle.bundle_sha256(self.folders["tooth-critic"]))
+
     def test_the_request_names_each_uploaded_skill_with_its_fixed_version(self):
         manifest = skills_bundle.upload_skills(self.client, self.folders, "eval-r2-")
         self.assertEqual(skills_bundle.skills_param(manifest),
                          [{"type": "custom", "skill_id": "skill_01", "version": "170000000000001"},
                           {"type": "custom", "skill_id": "skill_02", "version": "170000000000002"}])
 
-    def test_delete_removes_every_version_and_then_the_skill(self):
-        manifest = [{"name": "tooth-critic", "skill_id": "skill_02", "version": "170000000000002"}]
-        self.assertEqual(skills_bundle.delete_skills(self.client, manifest), ["skill_02"])
+    ROW = [{"name": "tooth-critic", "skill_id": "skill_02", "version": "170000000000002"}]
+
+    def test_a_skill_is_deleted_in_one_call_when_the_api_takes_its_versions_with_it(self):
+        self.assertEqual(skills_bundle.delete_skills(self.client, self.ROW), ["skill_02"])
+        self.assertEqual(self.client.skills.log, [("delete", "skill_02")])
+
+    def refuse_until_the_versions_are_gone(self, last_version_stays=False):
+        skills, versions = self.client.skills, self.client.skills.versions
+        delete, delete_version, gone = skills.delete, versions.delete, []
+
+        def delete_skill(skill_id):
+            if len(gone) < (1 if last_version_stays else 2):
+                raise StatusError(400)
+            return delete(skill_id)
+
+        def delete_one(version, *, skill_id):
+            if last_version_stays and gone:
+                raise StatusError(400)  # the API does not delete the only version that is left
+            gone.append(version)
+            return delete_version(version, skill_id=skill_id)
+
+        skills.delete, versions.delete = delete_skill, delete_one
+
+    def test_the_versions_go_first_when_the_api_asks_for_that(self):
+        self.refuse_until_the_versions_are_gone()
+        self.assertEqual(skills_bundle.delete_skills(self.client, self.ROW), ["skill_02"])
         self.assertEqual(self.client.skills.log, [("versions.list", "skill_02"),
                                                   ("versions.delete", "skill_02", "1700000000000001"),
                                                   ("versions.delete", "skill_02", "1700000000000002"),
                                                   ("delete", "skill_02")])
+
+    def test_a_last_version_that_cannot_go_alone_does_not_stop_the_delete(self):
+        self.refuse_until_the_versions_are_gone(last_version_stays=True)
+        self.assertEqual(skills_bundle.delete_skills(self.client, self.ROW), ["skill_02"])
+        self.assertEqual(self.client.skills.log[-1], ("delete", "skill_02"))
+
+    def test_a_skill_that_is_already_gone_counts_as_deleted(self):
+        def gone(skill_id):
+            raise StatusError(404)
+
+        self.client.skills.delete = gone
+        self.assertEqual(skills_bundle.delete_skills(self.client, self.ROW), ["skill_02"])
+        self.assertEqual(self.client.skills.log, [])
+
+    def test_any_other_error_stops_the_delete(self):
+        def busy(skill_id):
+            raise StatusError(503)
+
+        self.client.skills.delete = busy
+        with self.assertRaises(StatusError):
+            skills_bundle.delete_skills(self.client, self.ROW)
+        self.assertEqual(self.client.skills.log, [])
 
     def test_the_nine_skills_of_the_repository_are_named(self):
         self.assertEqual(len(skills_bundle.SKILL_NAMES), 9)

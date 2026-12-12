@@ -87,20 +87,35 @@ def drop_front_matter_keys(skill_md: str, keys) -> str:
     return "\n".join([lines[0]] + kept + lines[end:])
 
 
-def bundle_files(folder) -> list:
-    """Every file of a skill as (name, bytes). Names start at the skill folder, as the API asks."""
+def bundle_files(folder, drop_keys=()) -> list:
+    """Every file of a skill as (name, bytes). Names start at the skill folder, as the API asks.
+
+    With `drop_keys` the skill's own SKILL.md goes without those keys of its front matter. That is
+    for a key the API refuses. The folder itself is never changed.
+    """
     folder = pathlib.Path(folder)
     paths = sorted(path for path in folder.rglob("*") if path.is_file())
-    files = [(path.relative_to(folder.parent).as_posix(), path.read_bytes()) for path in paths]
+    files = []
+    for path in paths:
+        data = path.read_bytes()
+        if drop_keys and path == folder / "SKILL.md":
+            data = drop_front_matter_keys(data.decode("utf-8"), drop_keys).encode("utf-8")
+        files.append((path.relative_to(folder.parent).as_posix(), data))
     return sorted(files, key=lambda item: item[0])
 
 
-def bundle_sha256(folder) -> str:
+def files_sha256(files: list) -> str:
+    """One hash over the names and the bytes of a list of files."""
     digest = hashlib.sha256()
-    for name, data in bundle_files(folder):
+    for name, data in files:
         digest.update(f"{name}\0{len(data)}\0".encode())
         digest.update(data)
     return digest.hexdigest()
+
+
+def bundle_sha256(folder, drop_keys=()) -> str:
+    """The hash of a skill as it is sent."""
+    return files_sha256(bundle_files(folder, drop_keys))
 
 
 def skill_problems(folder, max_bytes: int = MAX_SKILL_BYTES) -> list:
@@ -146,18 +161,18 @@ def export_skills(repo, commit: str, dest, names=SKILL_NAMES) -> dict:
     return {name: dest / name for name in names}
 
 
-def upload_skills(client, folders: dict, title_prefix: str, on_row=None) -> list:
-    """Upload each folder as a custom skill. Returns, per skill, its id and the version that was made."""
+def upload_skills(client, folders: dict, title_prefix: str, on_row=None, drop_keys=()) -> list:
+    """Upload each folder as a custom skill. Returns, per skill, its id, its version and the hash of what was sent."""
     bad = {name: found for name, found in ((name, skill_problems(folder)) for name, folder in folders.items()) if found}
     if bad:
         raise ValueError("not uploaded: " + "; ".join(f"{name}: {', '.join(found)}" for name, found in sorted(bad.items())))
     manifest = []
     for name in sorted(folders):
-        files = bundle_files(folders[name])
+        files = bundle_files(folders[name], drop_keys)
         title = f"{title_prefix}{name}"
         skill = client.skills.create(files=files, display_name=title)
         row = {"name": name, "skill_id": skill.id, "version": skill.latest_version_id, "display_name": title,
-               "sha256": bundle_sha256(folders[name]), "files": len(files)}
+               "sha256": files_sha256(files), "files": len(files)}
         manifest.append(row)
         if on_row is not None:
             on_row(row)
@@ -169,12 +184,32 @@ def skills_param(manifest: list) -> list:
     return [{"type": "custom", "skill_id": row["skill_id"], "version": row["version"]} for row in manifest]
 
 
+def _status(error):
+    return getattr(error, "status_code", None)
+
+
 def delete_skills(client, manifest: list) -> list:
-    """Delete the uploaded copies: every version first, then the skill itself."""
+    """Delete the uploaded copies from the account.
+
+    The API has had two rules for this. Under one, a skill is deleted in one call and its versions
+    go with it. Under the other, every version must be deleted first. The one call is tried first;
+    if the API refuses it, the versions go first. A skill that is already gone counts as deleted.
+    """
     deleted = []
     for row in manifest:
-        for version in list(client.skills.versions.list(row["skill_id"])):
-            client.skills.versions.delete(version.id, skill_id=row["skill_id"])
-        client.skills.delete(row["skill_id"])
-        deleted.append(row["skill_id"])
+        skill_id = row["skill_id"]
+        try:
+            client.skills.delete(skill_id)
+        except Exception as error:
+            if _status(error) not in (400, 404, 409):
+                raise
+            if _status(error) != 404:
+                for version in list(client.skills.versions.list(skill_id)):
+                    try:
+                        client.skills.versions.delete(version.id, skill_id=skill_id)
+                    except Exception as refused:
+                        if _status(refused) != 400:  # the only version left may not go without its skill
+                            raise
+                client.skills.delete(skill_id)
+        deleted.append(skill_id)
     return deleted
