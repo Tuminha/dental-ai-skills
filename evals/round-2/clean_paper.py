@@ -27,6 +27,16 @@ REPORT_HEADS = ("current peer review status", "reviewer report", "referee report
 FIXED_MARKERS = ("open peer review", "reviewer report", "referee report", "approval status",
                  "current peer review status", "peer review:", "approved with reservations", "not approved",
                  "reviewer expertise", "i confirm that i have read this submission")
+# Signs that the paper was revised later or that pages were taken away. Page 1 names the later
+# versions, every page header gives the date of the last update, and the footer gives the page count
+# of the whole file, which includes the reviewer reports.
+LATER_VERSION = re.compile(r"(?:Latest published|(?:Second|Third|Fourth|Fifth|Sixth|Seventh|Eighth|Ninth|Tenth) "
+                           r"version):\s*\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4},\s*\d+:\d+(?:\s+https://doi\.org/\S+)?")
+LAST_UPDATED = re.compile(r"Last updated:\s*\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}")
+# Looser forms. If one of them is still on a page after the removal, the copy is refused.
+LEFT_LATER_VERSION = re.compile(r"Latest published|(?:Second|Third|Fourth|Fifth|Sixth|Seventh|Eighth|Ninth|Tenth) "
+                                r"version\s*:")
+LEFT_LAST_UPDATED = re.compile(r"Last updated:\s*\d")
 MIN_SENTENCE_CHARS = 60  # letters and digits; shorter sentences of a report are too common to prove a leak
 CONTEXT_CHARS = 60  # how much text around a hit is shown to the person who rules on it
 
@@ -59,23 +69,51 @@ def _box_rect(page):
     return box
 
 
-def _status_lines(page) -> tuple:
-    """How many status lines the page has, and a thin strip through every word of them."""
+def _word_strips(page, pattern) -> tuple:
+    """How often `pattern` stands in the words of the page, and a thin strip through every word of each match.
+
+    The words are joined with one space. A pattern with a group named "cut" removes only the words of that group.
+    """
     words = page.get_text("words")
     spans, position = [], 0
     for word in words:
         spans.append((position, position + len(word[4])))
         position += len(word[4]) + 1
     strips, count = [], 0
-    for found in STATUS_LINE.finditer(" ".join(word[4] for word in words)):
+    for found in pattern.finditer(" ".join(word[4] for word in words)):
         count += 1
-        for (start, end), word in zip(spans, words):
-            if start < found.end() and end > found.start():
+        start, end = found.span("cut") if "cut" in pattern.groupindex else found.span()
+        for (first, last), word in zip(spans, words):
+            if first < end and last > start:
                 x0, y0, x1, y1 = word[:4]
                 third = (y1 - y0) / 3
                 # A strip through the middle of the word removes its letters and cannot touch the next line.
                 strips.append(pymupdf.Rect(x0 + 0.5, y0 + third, x1 - 0.5, y1 - third))
     return count, strips
+
+
+def _status_lines(page) -> tuple:
+    """How many status lines the page has, and a thin strip through every word of them."""
+    return _word_strips(page, STATUS_LINE)
+
+
+def _page_total(page, pages_in: int):
+    """The words "of 24" of the footer "Page 3 of 24", where 24 is the page count of the whole file."""
+    return re.compile(rf"\bPage {page.number + 1} (?P<cut>of {pages_in})\b")
+
+
+def _left_over(page, page_total) -> str | None:
+    """What should have gone from the page and is still there."""
+    text = " ".join(word[4] for word in page.get_text("words"))
+    if STATUS_LINE.search(text):
+        return "a status line"
+    if LEFT_LAST_UPDATED.search(text):
+        return 'a "Last updated" date'
+    if page_total.search(text):
+        return "the page count of the whole file"
+    if page.number == 0 and LEFT_LATER_VERSION.search(text):
+        return "a line that names a later version"
+    return None
 
 
 def make_clean_copy(src, dst) -> dict:
@@ -97,16 +135,25 @@ def make_clean_copy(src, dst) -> dict:
             doc[0].add_redact_annot(box, fill=(1, 1, 1))
             doc[0].apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
                                     graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
-        status_lines = 0
+        removed = dict.fromkeys(("status_lines_removed", "history_lines_removed", "last_updated_removed",
+                                 "page_totals_removed"), 0)
         for page in doc:
-            count, strips = _status_lines(page)
+            page_total = _page_total(page, pages_in)
+            found = {"status_lines_removed": _word_strips(page, STATUS_LINE),
+                     "last_updated_removed": _word_strips(page, LAST_UPDATED),
+                     "page_totals_removed": _word_strips(page, page_total)}
+            if page.number == 0:
+                found["history_lines_removed"] = _word_strips(page, LATER_VERSION)
+            strips = [strip for _, page_strips in found.values() for strip in page_strips]
             if strips:
                 for strip in strips:
                     page.add_redact_annot(strip, fill=(1, 1, 1))
                 page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
-                if _status_lines(page)[0]:
-                    raise ValueError(f"a status line is still on page {page.number + 1} after the removal")
-            status_lines += count
+            left = _left_over(page, page_total)
+            if left:
+                raise ValueError(f"{left} is still on page {page.number + 1} after the removal")
+            for key, (count, _) in found.items():
+                removed[key] += count
             for link in page.get_links():
                 page.delete_link(link)
             for annot in list(page.annots() or []):
@@ -120,8 +167,8 @@ def make_clean_copy(src, dst) -> dict:
         doc.save(str(dst), garbage=4, deflate=True)
     finally:
         doc.close()
-    return {"pages_in": pages_in, "pages_out": pages_out, "box_removed": box is not None,
-            "status_lines_removed": status_lines, "cut_at_page_top": cut_at_page_top}
+    return {"pages_in": pages_in, "pages_out": pages_out, "box_removed": box is not None, **removed,
+            "cut_at_page_top": cut_at_page_top}
 
 
 def page_texts(pdf_path) -> list:

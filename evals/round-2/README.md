@@ -70,6 +70,8 @@ A search gave 22 candidates. 11 of them have a clinical design and two reports o
 
 The PDF from the journal also shows the reviewers' verdicts and their reports. So the program makes a clean copy of each file: the first version only, without the peer review box, the status lines and the reports (`clean_paper.py`).
 
+It also removes three signs that the paper was revised later or that pages were taken away: the lines on page 1 that name later versions, the date of the last update in the page header, and the page count of the whole file in the footer ("of 24" in "Page 3 of 24"). If one of them is still there after the removal, the program makes no clean copy. These signs came to light at the look by eye of the first clean copies.
+
 A check then searches each clean copy for traces of the review:
 
 - the words that mark the review block;

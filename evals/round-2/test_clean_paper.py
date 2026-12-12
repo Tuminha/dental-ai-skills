@@ -93,6 +93,50 @@ class CleanCopyTests(Folder):
                      "[version"):
             self.assertNotIn(gone, text)
 
+    def test_the_signs_of_later_versions_and_of_removed_pages_are_taken_out(self):
+        head = (330, 40, "F1000Research 2026, 15:130 Last updated: 28 JUL 2026", 8)
+        history = [(60, 300, "First published: 28 Jan 2026, 15:130", 8),
+                   (60, 312, "https://doi.org/10.12688/f1000research.174734.1", 8),
+                   (60, 324, "Second version: 15 Jul 2026, 15:130", 8),
+                   (60, 336, "https://doi.org/10.12688/f1000research.174734.2", 8),
+                   (60, 348, "Latest published: 28 Jul 2026, 15:130", 8),
+                   (60, 360, "https://doi.org/10.12688/f1000research.174734.3", 8)]
+        cite = (60, 140, "First published: 28 Jan 2026, 15:130 https://doi.org/10.12688/f1000research.174734.1", 8)
+        pages = [PAGE_1 + history + [head, (500, 820, "Page 1 of 4", 8)],
+                 PAGE_2 + [cite, head, (500, 820, "Page 2 of 4", 8)], PAGE_3, PAGE_4]
+        make_pdf(self.src, pages)
+        info = clean_paper.make_clean_copy(self.src, self.dst)
+        self.assertEqual((info["history_lines_removed"], info["last_updated_removed"], info["page_totals_removed"]),
+                         (2, 2, 2))
+        first, second = (" ".join(text.split()) for text in clean_paper.page_texts(self.dst))
+        for kept in ("First published: 28 Jan 2026, 15:130", "https://doi.org/10.12688/f1000research.174734.1",
+                     "F1000Research 2026, 15:130", "Page 1", "Abstract. Background: oral mucositis is common."):
+            self.assertIn(kept, first)
+        for kept in ("First published: 28 Jan 2026, 15:130 https://doi.org/10.12688/f1000research.174734.1",
+                     "F1000Research 2026, 15:130", "Page 2"):
+            self.assertIn(kept, second)
+        for gone in ("Second version", "Latest published", "174734.2", "174734.3", "15 Jul 2026", "28 Jul 2026",
+                     "Last updated", "28 JUL 2026", "of 4"):
+            self.assertNotIn(gone, first + " " + second)
+
+    def test_a_later_version_line_that_cannot_be_removed_stops_the_copy(self):
+        odd = (60, 300, "Latest published on 28 July 2026", 8)  # not the known form, so the removal cannot find it
+        make_pdf(self.src, [PAGE_1 + [odd], PAGE_2, PAGE_3, PAGE_4])
+        with self.assertRaises(ValueError) as stop:
+            clean_paper.make_clean_copy(self.src, self.dst)
+        self.assertIn("page 1", str(stop.exception))
+        self.assertFalse(self.dst.exists())
+
+    def test_ordinary_words_of_a_paper_are_not_taken_out(self):
+        body = [(60, 300, "The guideline was last updated in 2019, see page 4 of 12 in the appendix.", 8),
+                (60, 312, "Version 2 of the questionnaire was used.", 8)]
+        make_pdf(self.src, [PAGE_1 + body, PAGE_2, PAGE_3, PAGE_4])
+        info = clean_paper.make_clean_copy(self.src, self.dst)
+        self.assertEqual((info["history_lines_removed"], info["last_updated_removed"], info["page_totals_removed"]),
+                         (0, 0, 0))
+        self.assertIn("The guideline was last updated in 2019, see page 4 of 12 in the appendix.", text_of(self.dst))
+        self.assertIn("Version 2 of the questionnaire was used.", text_of(self.dst))
+
     def test_the_source_file_is_not_changed(self):
         make_pdf(self.src, PAPER)
         before = self.src.read_bytes()

@@ -215,7 +215,8 @@ def read_allowed(folder) -> list:
     return rows
 
 
-_MADE = ("pages_in", "pages_out", "box_removed", "status_lines_removed", "cut_at_page_top")
+_MADE = ("pages_in", "pages_out", "box_removed", "status_lines_removed", "history_lines_removed",
+         "last_updated_removed", "page_totals_removed", "cut_at_page_top")
 
 
 def clean_one(work, paper: str, replace: bool = False) -> dict:
@@ -1369,7 +1370,9 @@ def cmd_clean(args) -> int:
         open_hits = [hit for hit in report["hits"] if not hit["allowed"]]
         failed += bool(open_hits)
         print(f"{paper}: {report['pages_in']} pages in, {report['pages_out']} out; box removed: "
-              f"{report['box_removed']}; status lines removed: {report['status_lines_removed']}; reports cut at "
+              f"{report['box_removed']}; status lines removed: {report['status_lines_removed']}; later-version lines "
+              f"removed: {report.get('history_lines_removed')}; dates of the last update removed: "
+              f"{report.get('last_updated_removed')}; page counts removed: {report.get('page_totals_removed')}; reports cut at "
               f"a page top: {report['cut_at_page_top']}; leak hits: {len(open_hits)} open, "
               f"{len(report['hits']) - len(open_hits)} allowed")
         for hit in open_hits:
