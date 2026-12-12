@@ -132,7 +132,8 @@ class FakeApi:
             blocks += [tool_use("t1", "bash_code_execution", command="cat /skills/research-critic/SKILL.md"),
                        bash_result("t1", stdout="# Research Critic"),
                        tool_use("t2", "bash_code_execution",
-                                command="python3 /skills/dental-statistical-forensics/scripts/calc.py ci"),
+                                command="python3 /skills/dental-statistical-forensics/scripts/calc.py "
+                                        + ("--help" if self.flags.get("only_help") else "ci")),
                        bash_result("t2", stdout="0.2 to 1.4")]
         return fake_message(blocks=blocks + [text_block(f"APPRAISAL {paper} {arm}")], model=model, container="c1")
 
@@ -323,6 +324,19 @@ class GateTests(Work):
         r1.write_json(self.work / "selection.json", {"papers": ["R02"], "pilot": ["R02"], "out": {}})
         self.refused("selection")
 
+    def test_no_review_by_a_model_that_the_papers_were_not_checked_for(self):
+        r1.write_json(self.work / "selection.json", {"papers": self.PAPERS, "pilot": self.PAPERS[:2], "out": {},
+                                                      "model": common.REVIEW_MODEL})
+        api = FakeApi(self)
+        with self.assertRaises(SystemExit) as stop:
+            rr.stage_review(self.ctx(api.client, model="claude-sonnet-5-5"), ["R01"], [1])
+        self.assertIn("work folder", str(stop.exception))
+        self.assertEqual(api.client.requests, [])
+        code, out = self.run_stages(api, ROUND, "--model", "claude-sonnet-5-5")
+        self.assertIn("work folder", str(code) + out)
+        self.assertEqual(api.client.requests, [])
+        self.assertFalse((self.work / "runs").exists())
+
     def test_skills_uploaded_without_some_front_matter_keys_still_match_their_export(self):
         export = self.work / "skills-export" / skills_bundle.SKILLS_COMMIT
         text = "---\nname: research-critic\ndescription: A test skill.\neffort: high\n---\n\n# research-critic\n"
@@ -424,9 +438,29 @@ class SmallRoundTests(Work):
         self.assertEqual(use["with"]["reviews_that_read_a_skill"], 2)
         self.assertEqual(use["with"]["skills_read"], {"research-critic": 2})
         self.assertEqual(use["with"]["scripts_run"], {"dental-statistical-forensics/scripts/calc.py": 2})
+        self.assertEqual(use["with"]["scripts_help_only"], {})
         self.assertEqual(use["without"]["reviews_that_read_a_skill"], 0)
         self.assertEqual(use["without"]["mean_tool_calls"], 0)
         self.assertGreater(use["with"]["mean_cost_usd"], 0)
+
+    def test_a_script_that_only_showed_its_help_is_not_reported_as_run(self):
+        api = FakeApi(self, only_help=True)
+        self.run_stages(api, ROUND)
+        results, out = self.results()
+        use = results["reviews"]["with"]
+        self.assertEqual(use["scripts_run"], {})
+        self.assertEqual(use["scripts_help_only"], {"dental-statistical-forensics/scripts/calc.py": 2})
+        self.assertIn("scripts that only showed their help: dental-statistical-forensics/scripts/calc.py 2", out)
+        self.assertNotIn("scripts run:", out)
+
+    def test_the_report_names_the_model_that_the_run_was_made_with(self):
+        api = FakeApi(self)
+        code, out = self.run_stages(api, ROUND)
+        self.assertEqual(code, 0, out)
+        code, out = self.main("report", "--run-name", "pilot", "--papers", "pilot", "--runs", "1",
+                              "--model", "claude-sonnet-5-5")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r1.read_json(self.work / "runs" / "pilot" / "results.json")["model"], common.REVIEW_MODEL)
 
     def test_the_money_of_the_report_is_the_money_of_the_ledger(self):
         api = FakeApi(self)

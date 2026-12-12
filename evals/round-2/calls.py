@@ -8,6 +8,7 @@ cost after it. The rules for a try that failed are those of round 1.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import pathlib
 import re
@@ -118,27 +119,41 @@ def _strings(value):
 
 
 _WRAPPERS = ("time", "bash", "sh", "exec", "nohup", "env")
+_HELP_FLAGS = ("--help", "-h")
 
 
-def _runs(step: str, base: str) -> bool:
-    """True when the step starts the script: by Python, as a module, by its own name, or by importing it."""
+def _start(step: str, base: str):
+    """How the step starts the script: "run", "help" when every start only asks for its help text, or None.
+
+    A script is started by Python, as a module, by its own name, or by importing it. Code that is
+    handed to Python on the command line (-c) starts the script only by importing it: opening the
+    file there is reading it.
+    """
     stem = base.removesuffix(".py")
+    kinds = set()
     if re.search(rf"\b(?:import|from)\s+{re.escape(stem)}\b", step):
-        return True
+        kinds.add("run")
     for part in re.split(r"&&|\|\||[;|\n]", step):
         words = re.sub(r"[\"',\[\]()]", " ", part).split()
         while words and (words[0] in _WRAPPERS or re.fullmatch(r"\w+=\S*", words[0])):
             words = words[1:]
-        if words and (words[0] == base or words[0].endswith("/" + base)):
-            return True
+        after = words[1:] if words and (words[0] == base or words[0].endswith("/" + base)) else None
         for index, word in enumerate(words):
-            if re.fullmatch(r"(?:\S*/)?python[\d.]*", word):
-                rest = words[index + 1:]
-                if any(later == base or later.endswith("/" + base) for later in rest):
-                    return True
-                if any(flag == "-m" and module == stem for flag, module in zip(rest, rest[1:])):
-                    return True
-    return False
+            if after is not None or not re.fullmatch(r"(?:\S*/)?python[\d.]*", word):
+                continue
+            rest = words[index + 1:]
+            if "-c" in itertools.takewhile(lambda item: item.startswith("-") and item != "-m", rest):
+                continue
+            for position, later in enumerate(rest):
+                if later == base or later.endswith("/" + base):
+                    after = rest[position + 1:]
+                elif later == "-m" and rest[position + 1:position + 2] == [stem]:
+                    after = rest[position + 2:]
+                if after is not None:
+                    break
+        if after is not None:
+            kinds.add("help" if any(flag in after for flag in _HELP_FLAGS) else "run")
+    return "run" if "run" in kinds else "help" if kinds else None
 
 
 def skills_used(log: list, names, scripts=()) -> dict:
@@ -147,12 +162,13 @@ def skills_used(log: list, names, scripts=()) -> dict:
     A skill counts as read when a step names its SKILL.md, in whatever folder the machine keeps the
     skills, or when the output of a step shows the first lines of that file. The second rule finds
     a skill that was opened with no name in the command: after a change of folder, in a loop, or in
-    a folder with another name. A script counts as run when a step starts it. Looking at a script's
-    text is not running it. The rules read the saved steps only, so they can be made better later
-    and run again at no cost.
+    a folder with another name. A script counts as run when a step starts it with work to do. A
+    script that was only asked for its help text is listed apart, and looking at a script's text
+    is neither. The rules read the saved steps only, so they can be made better later and run
+    again at no cost.
     """
     wanted = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
-    files, ran = set(), set()
+    files, ran, helped = set(), set(), set()
     for entry in log:
         files.update(f"{name}/SKILL.md" for name in (entry.get("result") or {}).get("skill_files_started", [])
                      if name in names)
@@ -163,10 +179,12 @@ def skills_used(log: list, names, scripts=()) -> dict:
                     if re.search(r"\.\w+$", rest):
                         files.add(f"{name}/{rest}")
             for script in scripts:
-                if _runs(step, script.rsplit("/", 1)[-1]):
-                    ran.add(script)
+                kind = _start(step, script.rsplit("/", 1)[-1])
+                if kind:
+                    (ran if kind == "run" else helped).add(script)
     return {"skills_read": sorted(name for name in names if f"{name}/SKILL.md" in files),
-            "skill_files": sorted(files), "scripts_run": sorted(ran), "tool_calls": len(log)}
+            "skill_files": sorted(files), "scripts_run": sorted(ran), "scripts_help_only": sorted(helped - ran),
+            "tool_calls": len(log)}
 
 
 def _send(route, ledger, meta: dict, request: dict, worst: float, tries: dict, *, errors_path, sleep: Callable,

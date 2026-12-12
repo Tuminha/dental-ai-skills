@@ -144,7 +144,7 @@ A skill counts as opened when a step in the machine names its `SKILL.md` file, o
 - **Main number.** Of every 100 flaws that the reviewers named, how many each side found. For each paper, the score is the mean of its scored runs: 3, or 2 when one pair could not be scored.
 - **Fairness number.** The same count, but only a flaw found within the first 10 findings of a list counts. Both sides then have the same number of tries. A longer review finds more just by listing more.
 - **Error number.** Wrong statements per review.
-- Also reported: findings by kind, correct findings outside the key, claims that cannot be checked from the paper, flaws found by type, length, cost, time, which skills were opened and which scripts were run, and how often the guess named the right side.
+- Also reported: findings by kind, correct findings outside the key, claims that cannot be checked from the paper, flaws found by type, length, cost, time, which skills were opened, which scripts were run, which scripts were only asked for their help text, and how often the guess named the right side.
 
 The paper is the unit, not the pair, because 3 runs on one paper are not independent.
 
@@ -264,6 +264,7 @@ The program counts tokens at the published prices and stops at the cap. The bill
 
 - 2026-12-12. Plan written, before any paid call.
 - 2026-12-12. A second assistant reviewed the program and this plan, still before any paid call. After that review the plan says more exactly: when a run gives a verdict, what the leak check looks for, the one second ask for a helper step, the output limits, the room of the judge checks, and that all answer keys are frozen before the pilot round.
+- 2026-12-12. The 10 answer keys were frozen (139 flaws) and the pilot round was started. During the pilot round another assistant reviewed the program a second time. Three rules were made exact, before the full run. (1) Reviews by a model other than the one that the papers were checked for in the memory check are refused in this work folder. (2) The report names the model that the run was made with, not the one named on the command line of the report. (3) A script counts as run only when it was started with work to do: a start that only asks for its help text is counted apart, and code that opens the file of a script reads it. Rule 3 changes what the report says about the pilot reviews; their saved steps are unchanged, and the pilot report was made again. No prompt, setting, answer key or paper changed.
 
 ## How to run it
 

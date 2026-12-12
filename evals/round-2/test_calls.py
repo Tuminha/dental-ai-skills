@@ -103,7 +103,7 @@ class ToolLogTests(unittest.TestCase):
             "skills_read": ["research-critic"],
             "skill_files": ["dental-statistical-forensics/references/core-numerical-audit.md", "research-critic/SKILL.md"],
             "scripts_run": ["dental-statistical-forensics/scripts/stats_forensics_calculator.py"],
-            "tool_calls": 5})
+            "scripts_help_only": [], "tool_calls": 5})
 
     def test_reading_a_script_is_not_running_it(self):
         log = calls.tool_log([tool_use("t1", "bash_code_execution",
@@ -144,8 +144,29 @@ class ToolLogTests(unittest.TestCase):
         for command in ("cat /skills/dental-statistical-forensics/scripts/stats_forensics_calculator.py",
                         "grep -n def scripts/stats_forensics_calculator.py | head",
                         "ls -la stats_forensics_calculator.py; python3 other.py",
-                        "python3 other.py; wc -l stats_forensics_calculator.py"):
-            self.assertEqual(self.used(command)["scripts_run"], [], command)
+                        "python3 other.py; wc -l stats_forensics_calculator.py",
+                        "python3 -c \"print(open('/skills/dental-statistical-forensics/scripts/"
+                        "stats_forensics_calculator.py').read())\"",
+                        "python3 -I -c \"print(len(open('stats_forensics_calculator.py').read()))\""):
+            used = self.used(command)
+            self.assertEqual((used["scripts_run"], used["scripts_help_only"]), ([], []), command)
+
+    def test_a_script_that_only_showed_its_help_is_listed_apart(self):
+        for command in ("cd /skills/dental-statistical-forensics; python3 scripts/stats_forensics_calculator.py --help 2>&1 | head -50",
+                        "cd scripts; python3 stats_forensics_calculator.py binary --help | head -30",
+                        "/skills/dental-statistical-forensics/scripts/stats_forensics_calculator.py -h",
+                        "python -m stats_forensics_calculator --help"):
+            used = self.used(command)
+            self.assertEqual((used["scripts_run"], used["scripts_help_only"]), ([], [self.CALC]), command)
+
+    def test_a_script_that_showed_its_help_and_then_worked_counts_as_run(self):
+        used = self.used("python3 stats_forensics_calculator.py --help | head; "
+                         "python3 stats_forensics_calculator.py binary --events-a 8 --n-a 83 --events-b 4 --n-b 83")
+        self.assertEqual((used["scripts_run"], used["scripts_help_only"]), ([self.CALC], []))
+        log = calls.tool_log([tool_use("t1", "bash_code_execution", command="python3 stats_forensics_calculator.py -h"),
+                              tool_use("t2", "bash_code_execution", command="python3 stats_forensics_calculator.py ci")])
+        used = calls.skills_used(log, ["dental-statistical-forensics"], [self.CALC])
+        self.assertEqual((used["scripts_run"], used["scripts_help_only"]), ([self.CALC], []))
 
     FRONT = "---\nname: {name}\ndescription: Use when a paper is appraised.\n---\n\n# A skill\n"
 
@@ -187,7 +208,8 @@ class ToolLogTests(unittest.TestCase):
 
     def test_a_run_with_no_tool_call(self):
         self.assertEqual(calls.skills_used([], ["research-critic"], []),
-                         {"skills_read": [], "skill_files": [], "scripts_run": [], "tool_calls": 0})
+                         {"skills_read": [], "skill_files": [], "scripts_run": [], "scripts_help_only": [],
+                          "tool_calls": 0})
 
 
 class Folder(unittest.TestCase):

@@ -716,14 +716,19 @@ def findings_of(ctx: Ctx, paper: str, arm: str, run: int):
 
 
 def review_problems(ctx: Ctx, papers) -> list:
-    """Why no review may be made yet: an answer key that is not frozen, a leak, or skills that are not the commit's.
+    """Why no review may be made yet: another model than the papers were checked for, an answer key that is not
+    frozen, a leak, or skills that are not the commit's.
 
     The key of every paper of the test must be frozen, not only of the papers under review. So
     no review, not even one of the pilot round, exists while a key can still be written.
     """
     not_frozen = [paper for paper in selection_of(ctx) if not key_of(ctx, paper)]
-    return ([f"the answer key of {', '.join(not_frozen)} is not frozen yet, and every key of the test is frozen "
-             "before the first review"] if not_frozen else []) + [
+    checked_for = (r1.read_record(ctx.work_dir / "selection.json") or {}).get("model")
+    return ([f"the papers in this work folder were checked for the memory of {checked_for}, not of {ctx.model}, "
+             "and a test with another model needs its own work folder"]
+            if checked_for not in (None, ctx.model) else []) + (
+        [f"the answer key of {', '.join(not_frozen)} is not frozen yet, and every key of the test is frozen "
+         "before the first review"] if not_frozen else []) + [
         leak_gate_problem(ctx.work_dir, paper) for paper in papers] + [skills_gate_problem(ctx.work_dir)]
 
 
@@ -897,7 +902,7 @@ def review_facts(ctx: Ctx, papers, runs) -> dict:
     scripts = skill_scripts(ctx.work_dir)
     facts = {}
     for arm in ARMS:
-        rows, statuses, skills_read, scripts_run = [], {}, {}, {}
+        rows, statuses, skills_read, scripts_run, scripts_help_only = [], {}, {}, {}, {}
         for paper in papers:
             for run in runs:
                 record = r1.read_record(ctx.path("review", f"{paper}_{arm}_r{run}"))
@@ -914,6 +919,8 @@ def review_facts(ctx: Ctx, papers, runs) -> dict:
                     skills_read[name] = skills_read.get(name, 0) + 1
                 for name in used["scripts_run"]:
                     scripts_run[name] = scripts_run.get(name, 0) + 1
+                for name in used["scripts_help_only"]:
+                    scripts_help_only[name] = scripts_help_only.get(name, 0) + 1
 
         def mean(field: str):
             return sum(row[field] for row in rows) / len(rows) if rows else None
@@ -921,6 +928,7 @@ def review_facts(ctx: Ctx, papers, runs) -> dict:
         facts[arm] = {"reviews": len(rows), "statuses": dict(sorted(statuses.items())),
                       "reviews_that_read_a_skill": sum(row["read"] for row in rows),
                       "skills_read": dict(sorted(skills_read.items())), "scripts_run": dict(sorted(scripts_run.items())),
+                      "scripts_help_only": dict(sorted(scripts_help_only.items())),
                       "mean_tool_calls": mean("steps"), "mean_requests": mean("requests"), "mean_chars": mean("chars"),
                       "mean_cost_usd": mean("cost"), "mean_latency_s": mean("seconds")}
     return facts
@@ -996,7 +1004,8 @@ def build_results(ctx: Ctx, papers, runs) -> dict:
     elif too_few:
         no_verdict = (f"the run did not go as planned: {', '.join(too_few)} has fewer than "
                       f"{scoring.MIN_PAIRS_PER_PAPER} scored pairs")
-    results = {"pairs": pairs, "not_scored": not_scored, "kind_of_run": kind, "model": ctx.model,
+    results = {"pairs": pairs, "not_scored": not_scored, "kind_of_run": kind,
+               "model": started_with.get("model", ctx.model),  # of the run, not of the command that reports on it
                "planned_pairs": planned, "covers_all_planned_pairs": covers, "gives_a_verdict": no_verdict is None,
                "no_verdict_because": no_verdict,
                "summary": scoring.summarize(pairs, papers, with_verdict=no_verdict is None),
@@ -1544,7 +1553,8 @@ def cmd_smoke(args) -> int:
                   f"cache written {usage['cache_creation_input_tokens']:,}, cache read "
                   f"{usage['cache_read_input_tokens']:,}, out {usage['output_tokens']:,}")
             print(f"  steps in the machine: {used['tool_calls']}; skills read: {', '.join(used['skills_read']) or 'none'}; "
-                  f"scripts run: {', '.join(used['scripts_run']) or 'none'}; review length: {len(record['text']):,} characters")
+                  f"scripts run: {', '.join(used['scripts_run']) or 'none'}; only asked for help: "
+                  f"{', '.join(used['scripts_help_only']) or 'none'}; review length: {len(record['text']):,} characters")
             for entry in record["tool_log"][:12]:
                 step = " ".join(json.dumps(entry["input"], ensure_ascii=False).split())
                 print(f"    {entry['name']}: {step[:200]}")
@@ -1789,6 +1799,9 @@ def cmd_report(args) -> int:
             print("  skills read: " + ", ".join(f"{name} {count}" for name, count in use["skills_read"].items()))
         if use["scripts_run"]:
             print("  scripts run: " + ", ".join(f"{name} {count}" for name, count in use["scripts_run"].items()))
+        if use["scripts_help_only"]:
+            print("  scripts that only showed their help: "
+                  + ", ".join(f"{name} {count}" for name, count in use["scripts_help_only"].items()))
     opened = results["reviews"]["with"]
     if opened["reviews"] and not opened["reviews_that_read_a_skill"]:
         print("WARNING: no review of the side with the skills opened a skill. Stop and ask before the full run.")
