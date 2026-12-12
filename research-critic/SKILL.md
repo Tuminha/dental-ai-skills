@@ -71,7 +71,7 @@ Before writing a single evaluative word, extract and present these elements verb
 | **Outcomes (Primary)** | The main endpoint the study was designed to answer. |
 | **Outcomes (Secondary)** | All other reported endpoints. |
 | **Setting** | University clinic, specialist private practice, generalist private practice, community, or mixed. Operator skill level when stated. |
-| **Time horizon** | Follow-up band as `clinical-evidence-reviewer` defines it: short-term under 3 years, medium-term 3 to 5 years, long-term 5 years or more. State the longest follow-up reported. |
+| **Time horizon** | Follow-up band as `clinical-evidence-reviewer` defines it: short-term under 3 years, medium-term 3 to under 5 years, long-term 5 years or more. State the longest follow-up reported. |
 
 ### 0B. Study Classification
 
@@ -109,6 +109,9 @@ Record what was read. The reader of the critique must be able to tell an apprais
 | **Source** | user-provided PDF / `dental-paper-fetch` result and source (for example "SAVED, PubMed Central open-access copy") / publisher page |
 | **License** | As stated by the source, for example CC BY or CC BY-NC-ND. If no license is stated, write "not stated". |
 | **Supplements read** | yes / no. If the paper has no supplements, write "none published". |
+| **Retraction status** | not retracted / RETRACTED / expression of concern / not checked. Name the source and the date of the check: the PubMed record, the publisher page, `citation_validator.py --check-network` from `dental-evidence-retriever`, or a `RETRACTED` or `CONCERN` line from `dental-paper-fetch`. |
+
+If the paper is retracted, say so in the first line of the critique and in the Quick Verdict, and name the retraction notice. A retracted paper is not usable evidence, whatever its score: appraise it only to explain what went wrong. If an expression of concern is linked, state it in the Quick Verdict and read the notice before you judge the data. If the status could not be checked in this runtime, write "not checked" and do not imply that the paper is clear.
 
 **Do not proceed to critique until Phase 0 is complete.**
 
@@ -127,7 +130,7 @@ Select the correct risk-of-bias instrument based on the study type and design st
 | RCT — crossover | **RoB 2 (crossover variant)** | Low risk / Some concerns / High risk, with added "period and carryover effects" domain |
 | RCT — split-mouth / within-person | **RoB 2 (crossover logic) + paired-design checks** | Low risk / Some concerns / High risk, plus explicit assessment of pairing, carry-across, site independence, and clustering |
 | Non-randomized interventional | **ROBINS-I** | Low / Moderate / Serious / Critical / No information, per domain + overall |
-| Cohort / case-control / cross-sectional | **Newcastle-Ottawa Scale** | Star-based rating (max 9 for cohort/case-control; 10 for cross-sectional) across Selection / Comparability / Outcome (or Exposure) |
+| Cohort / case-control / cross-sectional | **Newcastle-Ottawa Scale** | Star-based rating (max 9 for cohort/case-control) across Selection / Comparability / Outcome (or Exposure). The official scale has no cross-sectional form: for a cross-sectional study, name the adaptation that was used and its maximum, for example NOS-xs with 9 stars (Carra et al., PMID 40293188) |
 | Case series / case report | **JBI Critical Appraisal Checklist (correct sub-tool)** | Yes / No / Unclear / Not applicable, per item |
 | Diagnostic accuracy | **QUADAS-3 (preferred)**, Whiting et al., Ann Intern Med 2026, PMID 41698208; explanation and elaboration Davenport et al., PMID 41698205 | Low / High / Unclear concern, separately for **risk of bias** *and* **applicability**, at the level of individual accuracy estimates. Use **QUADAS-2** only if the user requests legacy compatibility or the journal mandates it; if you use QUADAS-2, state that QUADAS-3 is now the current iteration. |
 | Systematic review / meta-analysis | **AMSTAR 2** | Overall confidence in the results: **High / Moderate / Low / Critically low**, based on critical and non-critical weaknesses across 16 items. **Do not** produce a numeric AMSTAR 2 score — AMSTAR 2 is explicitly not designed for that. |
@@ -149,13 +152,13 @@ Select the correct risk-of-bias instrument based on the study type and design st
 
 ## Phase 3: Methodology Audit
 
-- **Sample size:** Adequate? Was a power calculation performed and reported? Flag *N < 30 per group* without justification.
+- **Sample size:** Adequate? Was a power calculation performed and reported? Flag small groups with no sample size justification. *N < 30 per group* is a rule of thumb, not a validated cut-off: what matters is how wide the confidence interval around the main effect is.
 - **Randomization:** Method described (computer-generated, block, stratified)? Allocation concealment (sealed envelopes, central allocation)? Sequence generation independent of recruiters?
 - **Blinding:** Single / double / triple? Who was blinded? Could blinding realistically be maintained given the intervention?
 - **Control group:** Appropriate? Active vs placebo vs no-treatment? Ethical considerations?
 - **Inclusion / exclusion criteria:** Too broad? Too narrow? Selection bias?
-- **Follow-up:** Duration adequate for the outcome? Dropout > 20%? Intent-to-treat vs per-protocol vs as-treated?
-- **Measurement:** Validated instruments? Calibrated examiners? Inter- / intra-examiner reliability reported (kappa ≥ 0.8 or ICC ≥ 0.9 expected for probing and bone-level measurements)?
+- **Follow-up:** Duration adequate for the outcome? How many participants were lost, was the loss equal between groups, and could it be related to the outcome? *Dropout > 20%* is a common rule of thumb for a serious threat, not a validated cut-off: unequal or outcome-related loss can bias a study at lower levels. Intent-to-treat vs per-protocol vs as-treated?
+- **Measurement:** Validated instruments? Calibrated examiners? Inter- / intra-examiner reliability reported, with its confidence interval? As benchmarks, kappa above 0.80 is labelled "almost perfect" agreement (Landis and Koch 1977, PMID 843571) and an ICC above 0.90 "excellent" reliability (Koo and Li 2016, PMID 27330520). These are conventions, not pass marks: for probing and bone-level measurements, also ask how large the measurement error is in millimetres compared with the reported effect.
 
 ---
 
@@ -226,15 +229,15 @@ Actively check each. Flag at the listed severity if present:
 | Red flag | Severity | What to check |
 |---|---|---|
 | Split-mouth / clustered data without clustering correction | 🔴 Critical | Paired analyses, GEE, or mixed models required; t-tests/chi-square on clustered data inflate significance. |
-| Implant success vs survival conflated | 🟡 Moderate | "Success" requires specific criteria (Albrektsson, Buser, Misch, or ICOI Pisa). "Survival" means the implant is still in the mouth. Papers reporting only survival but claiming success are misleading. |
+| Implant success vs survival conflated | 🟡 Moderate | "Success" requires specific criteria (for example Albrektsson 1986, Buser 1990, or the ICOI Pisa consensus of Misch 2008, PMID 18332753). "Survival" means the implant is still in the mouth. Papers reporting only survival but claiming success are misleading. |
 | Peri-implantitis definition inconsistent | 🟡 Moderate | Check against the 2017 World Workshop case definition (Berglundh et al. 2018, J Clin Periodontol 45 Suppl 20, PMID 29926491; case definitions paper Renvert et al. 2018, PMID 29926496). With previous examination data, diagnosis needs all three: bleeding and/or suppuration on gentle probing, increased probing depth compared with previous examinations, and bone loss beyond crestal bone level changes from initial remodelling. Without previous data, all three: bleeding and/or suppuration on gentle probing, probing depth of 6 mm or more, and bone level 3 mm or more apical of the most coronal portion of the intra-osseous part of the implant. The three criteria are combined, never "and/or". Idiosyncratic definitions break cross-study comparison. |
 | Periodontitis case definition inconsistent | 🟡 Moderate | Check against the 2017 World Workshop staging/grading system. |
-| Short follow-up claimed as long-term | 🔴 Critical | For implant outcomes: < 3 yr = short-term; < 5 yr = medium-term; ≥ 5 yr = long-term. Flag < 3-yr data sold as long-term evidence. |
+| Short follow-up claimed as long-term | 🔴 Critical | Follow-up bands of these skills for implant outcomes (the Time horizon row of Phase 0A): < 3 yr = short-term; 3 to < 5 yr = medium-term; ≥ 5 yr = long-term. The bands are a working convention, not a standard, so always state the follow-up in years. Flag < 3-yr data sold as long-term evidence. |
 | Funding source or funder role not reported | 🟡 Moderate | Reporting deficiency. Apply only when the full text was read. Check that the paper states the funding source and the funder's role in design, data collection, analysis, writing and the decision to publish. A paper with no disclosure statement gets the same tag. The tag is for the reporting gap. The existence of a relationship gets no severity tag (see Phase 7). |
 | Implant-level vs patient-level reporting mismatch | 🔴 Critical | A study with 5 implants per patient does not have 5 independent observations. |
 | High dispersion / limited individual predictability | 🟡 Moderate (🔴 if central claim depends on predictability) | Mean effect is favorable, but SD / IQR / range is large relative to the effect, MCID, or failure threshold. Supports average benefit, not predictable individual outcome. |
-| Missing radiographic standardization | 🟡 Moderate | Bone-level measurement requires standardized paralleling technique, individualized film holders, or CBCT. Unstandardized periapical radiographs introduce measurement error. |
-| No examiner calibration for probing / CAL | 🟡 Moderate | Probing depth and clinical attachment level require calibrated examiners (kappa ≥ 0.8 or ICC ≥ 0.9). |
+| Missing radiographic standardization | 🟡 Moderate | Mesial and distal bone level is measured on intraoral radiographs taken with the paralleling technique and a film holder that makes the projection repeatable. Unstandardized periapical radiographs introduce measurement error: tilting the beam distorts the measured level (Sewerin 1990, PMID 2293349; Rugani et al. 2024, PMID 38256525, in vitro). Even standardized periapical radiographs differed from the surgical measurement by a mean of 0.45 mm (SD 1.76) in one study of 268 implants (Cassetta et al. 2018, PMID 30025001), so treat smaller differences in bone level with care. CBCT is not the standard for this measurement: a systematic review found it similar to intraoral radiography for mesiodistal defects, but found no evidence to support it as a standard method after implant placement, and metal artefacts can hide shallow defects (Jacobs et al. 2018, PMID 30109301). CBCT can show buccal and lingual bone, which intraoral radiographs cannot; implant blooming made buccal bone read about 0.3 mm thinner in an ex vivo study (Vanderstuyft et al. 2019, PMID 31446644), and the dose ranges from 10 to 1000 μSv with the machine and its settings (Jacobs et al. 2014, PMID 25123769). When bone level comes from CBCT, check that the paper reports the device, the voxel size and the measurement error. |
+| No examiner calibration for probing / CAL | 🟡 Moderate | Probing depth and clinical attachment level require calibrated examiners, with the agreement reported (kappa or ICC with its confidence interval; the benchmarks are in the Measurement line of Phase 3). |
 | University-clinic / specialist-only setting generalized to GP | 🟡 Moderate | Operator-skill-dependent procedures (immediate placement, GBR, regenerative perio surgery) may not transfer to general practice. |
 
 ---
@@ -272,6 +275,7 @@ The reviewer writes one sentence saying how the funding and relationship record 
 - Self-citation bias?
 - Peer-reviewed sources?
 - Is contradictory literature acknowledged or conspicuously absent?
+- Does the paper cite retracted publications as support? In dentistry, 84 of 136 retracted publications were cited after their retraction, and 5.4% of the citations analysed noted the retraction (Theis-Mahon and Bakker 2020, PMID 32843870). Check the key references when retrieval is possible. If not, write "references not checked for retraction".
 
 ---
 
@@ -364,7 +368,7 @@ Pass this payload:
 ### Design Essentials Checklist
 [completed checklist]
 ### Source Text
-[completed table 0D: full text read (yes / partial / abstract only), source, license, supplements read]
+[completed table 0D: full text read (yes / partial / abstract only), source, license, supplements read, retraction status]
 
 ---
 
@@ -492,6 +496,9 @@ This skill must be re-reviewed when any of the following changes materially:
 - Cochrane Handbook guidance on funding and conflicts of interest (chapter 7, section 7.8).
 
 **Dated changes:**
+- 2026-12-10 (radiographic standardization): The red-flag row no longer lists CBCT as an equal third option for bone-level measurement. It now names standardized intraoral radiography as the method for mesial and distal bone level and gives the limits of CBCT near implants (metal artefacts, blooming, dose range), each with its PubMed record. Sources were read as PubMed abstracts on 2026-12-10; the full texts were not read.
+- 2026-12-10 (thresholds): Each numeric threshold now carries its source or the words "rule of thumb". The Newcastle-Ottawa row no longer gives a 10-star cross-sectional form: the official scale covers cohort and case-control studies, and NOS-xs is named as one peer-reviewed adaptation with 9 stars (PMID 40293188). Kappa and ICC benchmarks cite Landis and Koch 1977 (PMID 843571) and Koo and Li 2016 (PMID 27330520). The success criteria no longer list Misch 2008 and the ICOI Pisa consensus as two sources (PMID 18332753). The follow-up bands in the red-flag table no longer overlap; since 2026-12-11 the Time horizon row of table 0A gives the same bands (medium-term is 3 to under 5 years, so a follow-up of exactly 5 years is long-term). PubMed records read on 2026-12-10. For Landis and Koch the benchmark labels are in the body of the paper, not in its abstract, and the body was not re-read for this change.
+- 2026-12-10 (retractions): Table 0D has a new row, "Retraction status", with the source and date of the check. A retracted paper is named as such in the first line and in the Quick Verdict and is not usable evidence, whatever its score; an expression of concern is stated in the Quick Verdict. Phase 8 asks whether the paper cites retracted publications (Theis-Mahon and Bakker 2020, PMID 32843870, PubMed record read on 2026-12-10). The appraisal tools were not re-reviewed for this change.
 - 2026-09-30: Conflict of interest removed from the Study Credibility Score. The score now has five domains (Design, Methods, Statistics, Bias, Citations) and a total of /15, with bands 13–15, 9–12, 5–8 and 0–4. Phase 7 reports funding and relationships and gives no score. The red flag on sponsorship became a reporting deficiency. Basis: Cochrane Handbook for Systematic Reviews of Interventions, version 6.5, chapter 7 (last updated August 2022), section 7.8.3, read on 2026-09-30. The other appraisal tools were not re-reviewed on this date.
 - 2026-09-30 (review follow-up): Phase 7 limits the permitted route to relationships that are declared in the paper or externally documented, financial, dated within the study period or the journal's stated disclosure period, and tied to a product under study or its maker. The explanation sentence covers the paper and the register. An abstract or excerpt gets "not in the supplied text" and no severity tag. A paper with no disclosure statement counts as a reporting gap. A native tool item on funding or conflict reporting is rated as the tool says. Basis: Cochrane Handbook, version 6.5, chapter 7, sections 7.8.3, 7.8.5 and 7.8.6, and the AMSTAR 2 paper (Shea et al., BMJ 2017;358:j4008, PMID: 28935701), items 10 and 16 and boxes 1 and 2, both read on 2026-09-30.
 - 2026-09-30 (full text): New section "Full text first" names `dental-paper-fetch` as the way to get the PDF before appraising. Phase 0 has a fourth table, "0D. Source text", and the output format has a "Source Text" block under Phase 0. It records whether the full text, part of it or only the abstract was read, the source, the license and whether supplements were read. No appraisal tool was re-reviewed for this change.

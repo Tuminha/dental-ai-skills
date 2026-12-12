@@ -104,7 +104,7 @@ Before any evidence synthesis, write the PICO. Most "compare A vs B" questions a
    - critical:
    - important:
 - Setting: [university clinic / specialist private / generalist private / community / mixed]
-- Time horizon: [short-term < 3 yr / medium-term 3–5 yr / long-term ≥ 5 yr]
+- Time horizon: [short-term < 3 yr / medium-term 3 to < 5 yr / long-term ≥ 5 yr]
 ```
 
 If the PICO is underspecified, proceed using explicit assumptions unless the missing detail would materially change the answer. Put assumptions in a **PICO Assumptions** box. Ask a clarification question only when the missing detail would change the recommendation or evidence interpretation.
@@ -117,7 +117,7 @@ This is the highest-priority rule in this skill. Violations undermine the entire
 
 1. **Every factual clinical claim MUST cite a source** OR be labeled with an uncertainty marker. Acceptable citations:
    - DOI (e.g., `doi:10.1111/clr.13126`)
-   - PMID (e.g., `PMID: 28710774`)
+   - PMID (e.g., `PMID: 29498126`)
    - Guideline document name + issuing body + year (e.g., "EFP S3 Clinical Practice Guideline, 2022")
 
 2. **Uncited claims MUST be labeled:**
@@ -131,6 +131,9 @@ This is the highest-priority rule in this skill. Violations undermine the entire
    - If a citation is recalled from memory but not verified live, mark it `[Recalled citation — verify before use]`.
    - If a DOI or PMID is provided, do not invent missing metadata around it. Say `metadata not verified` if needed.
    - If source metadata conflict (author/year/title/journal mismatch), state the conflict and do not use the citation as firm support until resolved.
+   - Check the retraction status of every source that carries a conclusion, when retrieval is possible: the PubMed record, or `citation_validator.py --check-network` from `dental-evidence-retriever`. Never cite a retracted paper as support. If a retracted paper sits inside the evidence base, for example in a meta-analysis, name it and say how its removal could change the result.
+   - Cite a source with an expression of concern only with that fact stated next to the citation.
+   - If no source was checked for retraction status, write `[Retraction status not checked]` once, next to the list of sources. If only some sources were checked, write the label next to each source that was not checked.
 
 4. **Separate evidence types explicitly:**
    - **Empirical evidence** — clinical studies (cite them).
@@ -143,7 +146,7 @@ This is the highest-priority rule in this skill. Violations undermine the entire
 
 ## Evidence Levels
 
-Use the standard hierarchy for individual studies:
+Use this study-design hierarchy as a first sort of individual studies. It is one of several in use (the Oxford CEBM levels are another), and it is not the certainty rating: certainty is rated per outcome with GRADE, where a body of randomized trials can be rated down and observational evidence can be rated up.
 
 | Level | Description | Example |
 |---|---|---|
@@ -159,7 +162,7 @@ Distinguish two classes:
 
 | Guideline class | Treatment |
 |---|---|
-| **Evidence-based clinical practice guideline** using systematic review + GRADE / S3 / structured consensus (e.g., EFP S3 guidelines, ADA evidence-based clinical practice guidelines, AAP staging guidelines that cite their evidence base) | Cite as a guideline document. Report: issuing body, year, methodology used, strength of recommendation as stated, and certainty of evidence as stated by the guideline. Do not downgrade to Level V. |
+| **Evidence-based clinical practice guideline** using systematic review + GRADE / S3 / structured consensus (e.g., EFP S3 level clinical practice guidelines such as the one for stage I–III periodontitis, PMID 32383274; ADA evidence-based clinical practice guidelines) | Cite as a guideline document. Report: issuing body, year, methodology used, strength of recommendation as stated, and certainty of evidence as stated by the guideline. Do not downgrade to Level V. A classification, such as the 2018 staging and grading of periodontitis (PMID 29926952), is not a treatment guideline: cite it for case definitions only. |
 | **Expert consensus without systematic evidence review** | Level V / expert opinion. State this plainly. |
 
 When you cite a guideline, include in your row: **issuing body · year · whether SR/GRADE/S3 used · strength of recommendation · certainty as stated by the guideline**.
@@ -187,7 +190,7 @@ For each outcome listed in PICO, produce one row:
 
 **Downgrading criteria (state which apply, one short sentence each):**
 - **Risk of bias** — poor randomization, no blinding, high attrition, baseline imbalance.
-- **Inconsistency** — heterogeneity of effect across studies (I² > 50%, conflicting direction).
+- **Inconsistency** — heterogeneity of effect across studies: conflicting direction of effect, little overlap of the confidence intervals, a high I². Do not judge by one I² cut-off. The Cochrane Handbook (section 10.10.2) gives overlapping bands as a rough guide (0–40% might not be important, 30–60% moderate, 50–90% substantial, 75–100% considerable) and says that thresholds can mislead: the importance depends on the size and direction of the effects and on the strength of the evidence for heterogeneity.
 - **Indirectness** — population, intervention, comparator, or outcome doesn't match the PICO.
 - **Imprecision** — wide CIs, small total n, optimal information size not met.
 - **Publication bias**: funnel plot asymmetry; a number of small studies, most of them commercially funded; missing negative trials. Funding alone is no reason to downgrade (see the hand-off lines at the top).
@@ -211,10 +214,10 @@ When the recommendation depends on effect size, SD / IQR / range, confidence int
 - State which protocol has the stronger evidence base **and on which outcomes**. Don't average across outcomes.
 
 ### 2. Evidence Currency Check
-- Flag recommendations based on studies > 5 years old without recent confirmation. Do **not** automatically mark older sources as outdated — landmark studies and unchanged definitions remain valid.
+- Flag recommendations based on studies more than 5 years old without recent confirmation. The 5-year mark is a rule of thumb for when to look for an update, not a verdict. Do **not** automatically mark older sources as outdated — landmark studies and unchanged definitions remain valid.
 - Identify whether newer evidence contradicts older guidelines.
 - Note whether AAP / EAO / ADA / EFP / ITI guidelines have been updated.
-- Mark each source as: ✅ Current · ⚠️ Aging (3–5 yr, update check warranted) · 🔴 Outdated (contradicted by newer evidence).
+- Mark each source as: ✅ Current · ⚠️ Aging (more than 5 years old and not confirmed by recent evidence; update check warranted) · 🔴 Outdated (contradicted by newer evidence).
 
 ### 3. Data-Conclusion Matching (for each cited paper)
 - Do the reported results actually support the stated conclusions?
@@ -361,6 +364,8 @@ This skill must be re-reviewed when any of the following changes materially:
 - Available retrieval surfaces (e.g., new search APIs, deprecation of existing ones).
 
 **Dated changes:**
+- 2026-12-10 (thresholds and wording): The Level I–V table is named as one study-design hierarchy among several, separate from the GRADE certainty rating. The periodontitis staging and grading paper (PMID 29926952) is no longer given as an example of a guideline: it is a classification; the EFP S3 guideline for stage I–III periodontitis (PMID 32383274) is the example. Inconsistency no longer uses one I² cut-off; the bands of the Cochrane Handbook, section 10.10.2, are given as a rough guide (page read on 2026-12-10). The two age rules for a source said different things ("more than 5 years" and "3–5 yr"): both now say more than 5 years, as a rule of thumb. Since 2026-12-11 the follow-up bands of the Time horizon line no longer overlap: medium-term is 3 to under 5 years, so a follow-up of exactly 5 years is long-term. `research-critic` and `dental-evidence-retriever` give the same bands.
+- 2026-12-10 (retractions): Step 3 asks for a retraction check of every source that carries a conclusion, forbids citing a retracted paper as support, asks for an expression of concern to be stated next to the citation, and adds the label `[Retraction status not checked]`: once next to the list of sources when no source was checked, and next to each unchecked source when only some were checked (this second case was added on 2026-12-11). The PMID example in Step 3 is now the same paper as the DOI example (Sanz-Sánchez et al. 2018, checked in PubMed and Crossref on 2026-12-10); the old example pointed to an unrelated paper. GRADE guidance was not re-reviewed for this change.
 - 2026-09-30: The hand-off lines on sponsor and author relationships now state the permitted route. The `dental-author-disclosures` register may support a judgment on indirectness and on publication bias, with one sentence of explanation and no automatic downgrade. Basis: Cochrane Handbook for Systematic Reviews of Interventions, version 6.5, chapter 7 (last updated August 2022), sections 7.8.2 and 7.8.4, and the PubMed abstract of GRADE guidelines 5 (PMID: 21802904), both read on 2026-09-30. GRADE guidance and guideline-body positions were not re-reviewed on this date.
 - 2026-09-30 (review follow-up): The publication bias trigger uses the wording of GRADE guidelines 5 (a number of small studies, most of them commercially funded), in the hand-off lines and in the downgrading criteria. Section 7.8.4 of the Cochrane Handbook is cited for the mechanism only. The explanation sentence covers the papers and the register, and goes in the Downgrade reasons cell of the GRADE table. Basis: the same two sources, read on 2026-09-30.
 - 2026-09-30 (full text): New subsection "Full text first" under Step 1 names `dental-paper-fetch` as the way to get each key PDF before appraising. The Evidence Retrieval Mode block has one new line, "Full text obtained: [yes / partial / abstract only] via [source]". GRADE guidance and guideline-body positions were not re-reviewed for this change.

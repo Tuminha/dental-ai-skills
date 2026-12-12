@@ -9,16 +9,20 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import http.client
+import http.server
 import importlib.util
 import io
 import json
 import os
 import pathlib
 import re
+import socket
 import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import types
 import urllib.error
 import urllib.request
@@ -276,6 +280,7 @@ def load_paper_fetch(papers: pathlib.Path, answers: list[tuple[str, object]] | N
         sys.dont_write_bytecode = keep
     module.ROOT = papers
     module.CONTACT = ""
+    module.real_http_get = module.http_get  # the script's own helper, for the tests of its guards
     module.http_get = FakeNetwork(answers or [])
     module.time = types.SimpleNamespace(sleep=lambda seconds: None, time=lambda: 0.0)
     return module
@@ -428,6 +433,8 @@ def test_paper_fetch_certificate_retry() -> None:
             fail(f"curl must keep certificate checking on and have a time limit: {command!r}")
         if "--fail" not in command:
             fail(f"curl must not return an HTTP error page as a body: --fail missing in {command!r}")
+        if "--proto-redir" not in command or command[command.index("--proto-redir") + 1] != "=http,https":
+            fail(f"curl must follow redirects to http and https only: --proto-redir =http,https missing in {command!r}")
 
         # curl fails too: OPEN_MANUALLY names the certificate problem, not a script block
         pf.subprocess = FakeProcesses(returncode=60, stdout=b"")
@@ -1175,14 +1182,15 @@ def test_paper_fetch_sources_and_safety() -> None:
 
 
 def test_iasella_example_interval() -> None:
-    """The example's CI note states n per group, df and a z-based screen that the calculator reproduces."""
+    """The example's CI is the calculator's Welch interval, and its note states n per group, the method and df."""
     data = json.loads((ROOT / "examples" / "iasella-statistical-forensics-report-data.json").read_text(encoding="utf-8"))
     metrics = {metric.get("label"): metric for metric in data["metrics"]}
     note = str(metrics.get("Approx CI", {}).get("note", ""))
+    shown = re.search(r"(-?\d+\.\d) to (-?\d+\.\d) mm", str(metrics.get("Approx CI", {}).get("value", "")))
     n = re.search(r"n = (\d+) per group", note)
-    screen = re.search(r"z-based screen[^0-9-]*(-?\d+\.\d) to (-?\d+\.\d) mm", note)
-    if not n or not screen or "df = " not in note:
-        fail(f"the Approx CI note must state n per group, df and the z-based screen, got {note!r}")
+    df = re.search(r"df = (\d+\.\d)", note)
+    if not shown or not n or not df or "Welch" not in note:
+        fail(f"the Approx CI metric must show the interval, and its note n per group, Welch and df, got {note!r}")
     groups = []
     for label in ("Horizontal Change RP", "Horizontal Change EXT"):
         value = re.search(r"(-?\d+\.\d) \+/- (\d+\.\d) mm", str(metrics.get(label, {}).get("value", "")))
@@ -1194,9 +1202,13 @@ def test_iasella_example_interval() -> None:
         "--mean-a", groups[0][0], "--sd-a", groups[0][1], "--n-a", n.group(1),
         "--mean-b", groups[1][0], "--sd-b", groups[1][1], "--n-b", n.group(1),
     ]).stdout)
-    stated = [float(screen.group(1)), float(screen.group(2))]
-    if any(abs(a - b) > 0.1 for a, b in zip(stated, result["ci95"])):
-        fail(f"the z-based screen {stated} does not match the calculator's {result['ci95']} within 0.1 mm")
+    stated = [float(shown.group(1)), float(shown.group(2))]
+    if any(abs(a - b) > 0.05 for a, b in zip(stated, result["ci95"])):
+        fail(f"the example shows {stated}, the calculator gives {result['ci95']}: they differ by more than 0.05 mm")
+    if abs(float(df.group(1)) - float(result["degrees_of_freedom"])) > 0.05:
+        fail(f"the example states df = {df.group(1)}, the calculator gives {result['degrees_of_freedom']}")
+    if "z-based" in note:
+        fail("the note still describes the old z-based screen")
 
 
 def test_fixtures() -> None:
@@ -1419,6 +1431,1200 @@ def test_image_generator_fake_api() -> None:
             os.environ["OPENAI_API_KEY"] = kept
 
 
+CITATION_VALIDATOR = "dental-evidence-retriever/scripts/citation_validator.py"
+
+
+class FakeRegistry:
+    """Stands in for citation_validator.fetch_json. It answers from a table of (URL part, JSON answer)
+    and logs every URL. Any other URL gets None, which the script reads as "no clear answer"."""
+
+    def __init__(self, answers: list[tuple[str, object]]) -> None:
+        self.answers = answers
+        self.calls: list[str] = []
+
+    def __call__(self, url: str, timeout: float) -> object:
+        self.calls.append(url)
+        for part, answer in self.answers:
+            if part in url:
+                return answer
+        return None
+
+
+def load_citation_validator(answers: list[tuple[str, object]] | None = None):
+    """Load citation_validator.py as a fresh module with a fake registry. Nothing reaches the network."""
+    keep = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True  # leave no __pycache__ inside the skill folder
+    try:
+        spec = importlib.util.spec_from_file_location("citation_validator_under_test", ROOT / CITATION_VALIDATOR)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module  # dataclasses look the module up by name
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    module.fetch_json = FakeRegistry(answers or [])
+    module.NCBI_PAUSE = 0.0  # no waiting between requests in tests
+    return module
+
+
+def checked(module, *identifiers: str, network: bool = True) -> tuple[int, list[dict[str, object]]]:
+    """Run the validator as the command line does. Returns its exit code and its result rows."""
+    argv = list(identifiers) + (["--check-network"] if network else [])
+    code, out = printed(module.main, argv)
+    return int(code), json.loads(out)["results"]
+
+
+def pubmed_record(pmid: str, **fields: object) -> dict[str, object]:
+    record = {"uid": pmid, "title": "Invented test paper on bone levels.", "sortfirstauthor": "Example A",
+              "source": "Invented J Periodontol", "pubdate": "2020 Jan", "pubtype": ["Journal Article"],
+              "references": [], "articleids": [{"idtype": "pubmed", "value": pmid}]}
+    return {**record, **fields}
+
+
+def pubmed_answer(*records: dict[str, object], missing: tuple[str, ...] = ()) -> dict[str, object]:
+    result: dict[str, object] = {"uids": [str(record["uid"]) for record in records] + list(missing)}
+    for record in records:
+        result[str(record["uid"])] = record
+    for pmid in missing:
+        result[pmid] = {"uid": pmid, "error": "cannot get document summary"}
+    return {"result": result}
+
+
+def crossref_work(doi: str, **fields: object) -> dict[str, object]:
+    work = {"DOI": doi, "title": ["Invented test paper on ridge width"], "author": [{"family": "Example", "given": "Ana"}],
+            "container-title": ["Invented Journal of Implants"], "issued": {"date-parts": [[2021, 3]]}}
+    return {"status": "ok", "message-type": "work", "message": {**work, **fields}}
+
+
+def test_citation_validator_accepts_common_id_forms() -> None:
+    module = load_citation_validator()
+    forms = {
+        "PMID 29926491": ("pmid", "29926491"),
+        "PMID:29926491": ("pmid", "29926491"),
+        "pmid: 29926491": ("pmid", "29926491"),
+        "29926491": ("pmid", "29926491"),
+        "https://pubmed.ncbi.nlm.nih.gov/29926491/": ("pmid", "29926491"),
+        "https://www.ncbi.nlm.nih.gov/pubmed/29926491": ("pmid", "29926491"),
+        "https://pubmed.ncbi.nlm.nih.gov/29926491/?from_term=peri-implantitis": ("pmid", "29926491"),
+        "10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "doi:10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "DOI 10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "doi: 10.1111/jcpe.12957.": ("doi", "10.1111/jcpe.12957"),
+        "https://doi.org/10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "https://dx.doi.org/10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "http://dx.doi.org/10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "doi.org/10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        # A real DOI from 1998 (J Biomed Mater Res): old DOIs carry < > ( ) ; and :
+        "10.1002/(SICI)1097-4636(199822)43:2<113::AID-JBM5>3.0.CO;2-R": (
+            "doi", "10.1002/(SICI)1097-4636(199822)43:2<113::AID-JBM5>3.0.CO;2-R"),
+        "https://doi.org/10.1002/%28SICI%291097-4636%28199822%2943:2%3C113::AID-JBM5%3E3.0.CO;2-R": (
+            "doi", "10.1002/(SICI)1097-4636(199822)43:2<113::AID-JBM5>3.0.CO;2-R"),
+        # as pasted from a sentence or a reference list
+        "PMID: 29926491.": ("pmid", "29926491"),
+        "PMID 29926491,": ("pmid", "29926491"),
+        "doi:10.1111/jcpe.12957;": ("doi", "10.1111/jcpe.12957"),
+        "DOI: https://doi.org/10.1111/jcpe.12957": ("doi", "10.1111/jcpe.12957"),
+        "PMC5734306.": ("pmcid", "PMC5734306"),
+        "PMC5734306": ("pmcid", "PMC5734306"),
+        "pmc5734306": ("pmcid", "PMC5734306"),
+        "PMCID: PMC5734306": ("pmcid", "PMC5734306"),
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC5734306/": ("pmcid", "PMC5734306"),
+        "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5734306/": ("pmcid", "PMC5734306"),
+    }
+    code, rows = checked(module, *forms, network=False)
+    if code != 0:
+        fail(f"the validator ended with code {code} for well-formed identifiers")
+    for row in rows:
+        want = forms[str(row["input"])]
+        got = (row["identifier_type"], row["normalized"])
+        if not row["syntax_valid"] or got != want:
+            fail(f"{row['input']!r} was read as {got}, syntax_valid={row['syntax_valid']}; wanted {want}")
+    if module.fetch_json.calls:
+        fail("the validator went online without --check-network")
+
+
+def test_citation_validator_rejects_bad_ids() -> None:
+    module = load_citation_validator()
+    # the last three use digits of other scripts, which no registry uses
+    code, rows = checked(module, "PMID 12ab34", "PMID 012345", "10.1/too-short-prefix", "10.1111/two words",
+                         "PMC", "see the paper", "PMID 1\u0662\u0663", "\u0661\u0662\u0663\u0664",
+                         "PMC1\u0662\u0663", network=False)
+    if code != 1:
+        fail(f"the validator ended with code {code} for malformed identifiers, wanted 1")
+    for row in rows:
+        if row["syntax_valid"] or row["normalized"] is not None or not row["warning"]:
+            fail(f"{row['input']!r} should be refused with a warning, got {row}")
+
+
+def test_citation_validator_reads_a_link_as_a_whole() -> None:
+    """A PubMed or PMC link counts only when the whole value is the address of one record.
+    Looked for anywhere in the value, it gave the identifier of another paper: text after the
+    number, a further path, another host in front, or a DOI that holds the host name."""
+    module = load_citation_validator()
+    code, rows = checked(module,
+                         "https://pubmed.ncbi.nlm.nih.gov/29926491junk",
+                         "https://pubmed.ncbi.nlm.nih.gov/29926491/extra",
+                         "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5734306junk",
+                         "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5734306/pdf/",
+                         "https://evil.example/pubmed.ncbi.nlm.nih.gov/29926491",
+                         "https://evil.example/?next=https://pmc.ncbi.nlm.nih.gov/articles/PMC5734306/",
+                         network=False)
+    for row in rows:
+        if row["syntax_valid"] or row["normalized"] is not None or not row["warning"]:
+            fail(f"{row['input']!r} is not the address of one record and should be refused, got {row}")
+    if code != 1:
+        fail(f"the validator ended with code {code} for links that are not the address of one record, wanted 1")
+    forms = {
+        "10.1000/pubmed.ncbi.nlm.nih.gov/123": ("doi", "10.1000/pubmed.ncbi.nlm.nih.gov/123"),
+        "pubmed.ncbi.nlm.nih.gov/29926491": ("pmid", "29926491"),
+        "https://pubmed.ncbi.nlm.nih.gov/29926491/#abstract": ("pmid", "29926491"),
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC5734306/?report=classic": ("pmcid", "PMC5734306"),
+        # a label before the link, as "DOI: https://doi.org/..." is read
+        "PMID: https://pubmed.ncbi.nlm.nih.gov/29926491/": ("pmid", "29926491"),
+        "PMCID: https://pmc.ncbi.nlm.nih.gov/articles/PMC5734306/": ("pmcid", "PMC5734306"),
+    }
+    code, rows = checked(module, *forms, network=False)
+    for row in rows:
+        want = forms[str(row["input"])]
+        got = (row["identifier_type"], row["normalized"])
+        if not row["syntax_valid"] or got != want:
+            fail(f"{row['input']!r} was read as {got}, syntax_valid={row['syntax_valid']}; wanted {want}")
+    if code != 0:
+        fail(f"the validator ended with code {code} for well-formed links")
+
+
+def test_citation_validator_unknown_pmid_fails() -> None:
+    module = load_citation_validator([("esummary.fcgi?db=pubmed", pubmed_answer(missing=("99999999",)))])
+    code, rows = checked(module, "PMID 99999999")
+    if rows[0]["resolves"] is not False:
+        fail(f"a PMID that PubMed does not know must have resolves=false, got {rows[0]['resolves']}")
+    if code != 1:
+        fail(f"a PMID that PubMed does not know must end with code 1, got {code}")
+
+
+def test_citation_validator_shows_paper_details() -> None:
+    module = load_citation_validator([("esummary.fcgi?db=pubmed", pubmed_answer(pubmed_record("11111111")))])
+    code, rows = checked(module, "PMID 11111111")
+    row = rows[0]
+    got = (row["resolves"], row["title"], row["first_author"], row["journal"], row["year"], row["retracted"])
+    want = (True, "Invented test paper on bone levels.", "Example A", "Invented J Periodontol", "2020", False)
+    if got != want:
+        fail(f"paper details for a known PMID: got {got}, wanted {want}")
+    if code != 0 or row["warning"]:
+        fail(f"a known, clean PMID should pass with no warning: code {code}, warning {row['warning']!r}")
+
+
+def test_citation_validator_marks_retracted_pmid() -> None:
+    by_type = pubmed_record("22222222", pubtype=["Journal Article", "Retracted Publication"])
+    by_notice = pubmed_record("33333333", references=[
+        {"refsource": "Invented J. 2026 Apr 24;30(1):74.", "reftype": "Retraction in", "pmid": 44444444, "note": ""}])
+    module = load_citation_validator([("esummary.fcgi?db=pubmed", pubmed_answer(by_type, by_notice))])
+    code, rows = checked(module, "PMID 22222222", "PMID 33333333")
+    for row in rows:
+        if row["retracted"] is not True or "retract" not in str(row["warning"]).lower():
+            fail(f"PMID {row['normalized']} is retracted in PubMed but the row says {row}")
+    if "Invented J. 2026 Apr 24;30(1):74." not in str(rows[1]["notice"]):
+        fail(f"the retraction notice should be named, got {rows[1]['notice']!r}")
+    if code != 1:
+        fail(f"a retracted paper must end with code 1, got {code}")
+
+
+def test_citation_validator_marks_expression_of_concern() -> None:
+    record = pubmed_record("55555555", references=[
+        {"refsource": "Invented J. 2025 May 2;23(1):327.", "reftype": "Expression of concern in", "pmid": 66666666, "note": ""}])
+    module = load_citation_validator([("esummary.fcgi?db=pubmed", pubmed_answer(record))])
+    code, rows = checked(module, "55555555")
+    row = rows[0]
+    if row["expression_of_concern"] is not True or row["retracted"] is not False:
+        fail(f"an expression of concern is not a retraction: got {row}")
+    if "concern" not in str(row["warning"]).lower() or code != 1:
+        fail(f"an expression of concern needs a warning and code 1: code {code}, warning {row['warning']!r}")
+
+
+def test_citation_validator_doi_details_and_retraction() -> None:
+    retracted = crossref_work("10.5555/pulled.2", title=["RETRACTED ARTICLE: Invented test paper"], **{"updated-by": [
+        {"DOI": "10.5555/pulled.2", "type": "retraction", "label": "Retraction"},
+        {"DOI": "10.5555/notice.1", "type": "retraction", "label": "Retraction"}]})
+    module = load_citation_validator([
+        ("api.crossref.org/works/10.5555/clean.1", crossref_work(
+            "10.5555/clean.1", title=["Invented test paper\n            on <i>ridge</i> width &amp; height"])),
+        ("api.crossref.org/works/10.5555/pulled.2", retracted),
+    ])
+    code, rows = checked(module, "10.5555/clean.1", "https://dx.doi.org/10.5555/pulled.2")
+    clean, pulled = rows
+    got = (clean["resolves"], clean["title"], clean["first_author"], clean["journal"], clean["year"], clean["retracted"])
+    want = (True, "Invented test paper on ridge width & height", "Example", "Invented Journal of Implants", "2021", False)
+    if got != want:
+        fail(f"paper details for a known DOI: got {got}, wanted {want}")
+    if pulled["retracted"] is not True or "10.5555/notice.1" not in str(pulled["notice"]):
+        fail(f"a DOI that Crossref lists as retracted must say so and name the notice, got {pulled}")
+    if "10.5555/pulled.2" in str(pulled["notice"]):
+        fail(f"the notice should not repeat the paper's own DOI, got {pulled['notice']!r}")
+    if code != 1:
+        fail(f"a retracted DOI must end with code 1, got {code}")
+
+
+def test_citation_validator_crossref_error_body() -> None:
+    """Crossref's error answer also carries a "message" object. It is not the record of a paper."""
+    error = {"status": "error", "message-type": "exception", "message-version": "1.0.0",
+             "message": {"name": "class java.lang.RuntimeException", "description": "Invented server error",
+                         "message": "Invented server error", "stack": [], "cause": None}}
+    module = load_citation_validator([("api.crossref.org/works/", error)])
+    code, rows = checked(module, "10.5555/made.up.never.registered")
+    row = rows[0]
+    if row["resolves"] is not None or row["retracted"] is not None or "unverified" not in str(row["warning"]):
+        fail(f"an error answer from Crossref is no record, so the DOI stays unverified; got {row}")
+    if code != 3:
+        fail(f"a DOI that could not be checked must end with code 3, got {code}")
+
+
+def test_citation_validator_crossref_record_of_another_doi() -> None:
+    module = load_citation_validator([
+        ("api.crossref.org/works/", crossref_work("10.5555/another.paper", title=["Another paper"])),
+        ("doi.org/api/handles/", {"responseCode": 1, "handle": "10.5555/asked.for"})])
+    code, rows = checked(module, "10.5555/asked.for")
+    row = rows[0]
+    if row["title"] is not None or row["retracted"] is not None:
+        fail(f"the record of another DOI must not be shown as this paper, got {row}")
+    if code != 3 or "Crossref gave no record" not in str(row["warning"]):
+        fail(f"the DOI exists but its details were not read: warning and code 3, got {row['warning']!r}, code {code}")
+    module = load_citation_validator([("api.crossref.org/works/", crossref_work("10.5555/asked.for"))])
+    code, rows = checked(module, "10.5555/Asked.FOR")
+    if code != 0 or rows[0]["title"] != "Invented test paper on ridge width":
+        fail(f"a DOI is the same in capitals and small letters: the record should be shown, got {rows[0]}, code {code}")
+
+
+def test_citation_validator_record_without_title() -> None:
+    """A record with no title cannot be compared with the citation: the row says so, with code 3."""
+    module = load_citation_validator([
+        ("api.crossref.org/works/10.5555/bare.6", crossref_work("10.5555/bare.6", title=[])),
+        ("esummary.fcgi?db=pubmed", pubmed_answer(pubmed_record("12121212", title=""))),
+    ])
+    code, rows = checked(module, "10.5555/bare.6", "PMID 12121212")
+    for row in rows:
+        if row["resolves"] is not True or row["title"] is not None or "no title" not in str(row["warning"]):
+            fail(f"a record without a title needs a warning that says so, got {row}")
+    if code != 3:
+        fail(f"a record whose details could not be read must end with code 3, got {code}")
+    pulled = crossref_work("10.5555/bare.9", title=[], **{"updated-by": [{"DOI": "10.5555/notice.9", "type": "retraction"}]})
+    module = load_citation_validator([("api.crossref.org/works/10.5555/bare.9", pulled)])
+    code, rows = checked(module, "10.5555/bare.9")
+    if code != 1 or "RETRACTED" not in str(rows[0]["warning"]):
+        fail(f"a retraction is the more serious message and must stay, got {rows[0]['warning']!r}, code {code}")
+
+
+def test_citation_validator_pubmed_record_of_another_pmid() -> None:
+    answer = {"result": {"uids": ["13131313"], "13131313": pubmed_record("14141414")}}
+    module = load_citation_validator([("esummary.fcgi?db=pubmed", answer)])
+    code, rows = checked(module, "PMID 13131313")
+    row = rows[0]
+    if row["resolves"] is not None or row["title"] is not None or "unverified" not in str(row["warning"]) or code != 3:
+        fail(f"the record of another PMID must not be shown as this paper: unverified and code 3, got {row}, code {code}")
+
+
+def test_citation_validator_unknown_doi_fails() -> None:
+    # Crossref answers an unknown DOI with a plain-text 404 page, which fetch_json reads as None.
+    module = load_citation_validator([("doi.org/api/handles/", {"responseCode": 100, "handle": "10.5555/made.up"})])
+    code, rows = checked(module, "10.5555/made.up")
+    if rows[0]["resolves"] is not False or code != 1:
+        fail(f"a DOI that no registry knows must have resolves=false and code 1: {rows[0]['resolves']}, code {code}")
+
+
+def test_citation_validator_doi_outside_crossref() -> None:
+    module = load_citation_validator([("doi.org/api/handles/", {"responseCode": 1, "handle": "10.5555/other.agency"})])
+    code, rows = checked(module, "10.5555/other.agency")
+    row = rows[0]
+    if row["resolves"] is not True or row["title"] is not None:
+        fail(f"a DOI of another agency exists but has no Crossref details, got {row}")
+    if row["retracted"] is not None or "Crossref" not in str(row["warning"]):
+        fail(f"with no Crossref record the retraction status is unknown and the row must say so, got {row}")
+    if code != 3:
+        fail(f"a DOI whose paper details could not be read must end with code 3, got {code}")
+
+
+def test_citation_validator_no_answer_is_unverified() -> None:
+    module = load_citation_validator([])  # every request gets no answer, as with no network
+    code, rows = checked(module, "PMID 11111111", "10.5555/clean.1", "PMC5734306")
+    for row in rows:
+        if row["resolves"] is not None or "unverified" not in str(row["warning"]):
+            fail(f"with no answer the identifier stays unverified, got {row}")
+    if code != 3:
+        fail(f"identifiers that could not be checked must end with code 3, got {code}")
+
+
+def test_citation_validator_one_pubmed_request() -> None:
+    records = [pubmed_record(pmid) for pmid in ("11111111", "11111112", "11111113")]
+    module = load_citation_validator([("esummary.fcgi?db=pubmed", pubmed_answer(*records))])
+    code, rows = checked(module, "11111111", "PMID 11111112", "https://pubmed.ncbi.nlm.nih.gov/11111113/")
+    calls = [url for url in module.fetch_json.calls if "db=pubmed" in url]
+    if len(calls) != 1:
+        fail(f"three PMIDs should go to PubMed in one request, the script made {len(calls)}")
+    if code != 0 or [row["resolves"] for row in rows] != [True, True, True]:
+        fail(f"three known PMIDs should pass: code {code}, rows {rows}")
+
+
+def test_citation_validator_pmcid() -> None:
+    pmc = {"result": {"uids": ["7654321", "1"], "7654321": {
+        "uid": "7654321", "title": "Invented open access paper.", "authors": [{"name": "Example B", "authtype": "Author"}],
+        "source": "Invented Open J", "pubdate": "2019 Jun 3",
+        "articleids": [{"idtype": "pmid", "value": "77777777"}, {"idtype": "pmcid", "value": "PMC7654321"}]},
+        "1": {"uid": "1", "error": "cannot get document summary"}}}
+    linked = pubmed_record("77777777", pubtype=["Journal Article", "Retracted Publication"])
+    module = load_citation_validator([("esummary.fcgi?db=pmc", pmc), ("esummary.fcgi?db=pubmed", pubmed_answer(linked))])
+    code, rows = checked(module, "PMC7654321", "PMC1")
+    known, unknown = rows
+    got = (known["resolves"], known["title"], known["first_author"], known["journal"], known["year"])
+    if got != (True, "Invented open access paper.", "Example B", "Invented Open J", "2019"):
+        fail(f"paper details for a known PMC ID: got {got}")
+    if known["retracted"] is not True:
+        fail("the PubMed record linked to a PMC ID is retracted, so the PMC row must say retracted")
+    if unknown["resolves"] is not False or code != 1:
+        fail(f"a PMC ID that PMC does not know must have resolves=false and code 1: {unknown['resolves']}, code {code}")
+
+
+def test_citation_validator_other_crossref_marks() -> None:
+    def updated(doi: str, **notice: str) -> tuple[str, dict[str, object]]:
+        return f"api.crossref.org/works/{doi}", crossref_work(doi, **{"updated-by": [notice]})
+
+    module = load_citation_validator([
+        updated("10.5555/withdrawn.3", DOI="10.5555/notice.3", type="withdrawal", label="Withdrawal"),
+        updated("10.5555/concern.4", DOI="10.5555/notice.4", type="expression-of-concern"),
+        updated("10.5555/corrected.5", DOI="10.5555/notice.5", type="correction", label="Correction"),
+        updated("10.5555/removed.7", DOI="10.5555/notice.7", type="removal", label="Removal"),
+        updated("10.5555/partly.8", DOI="10.5555/notice.8", type="partial_retraction", label="Partial retraction"),
+    ])
+    code, rows = checked(module, "10.5555/withdrawn.3", "10.5555/concern.4")
+    if rows[0]["retracted"] is not True or "Withdrawal" not in str(rows[0]["notice"]):
+        fail(f"a withdrawn paper counts as retracted and the row names the kind of notice, got {rows[0]}")
+    if rows[1]["expression_of_concern"] is not True or rows[1]["retracted"] is not False or code != 1:
+        fail(f"Crossref's expression of concern must be marked, got {rows[1]}, code {code}")
+    code, rows = checked(module, "10.5555/corrected.5")
+    if code != 0 or rows[0]["retracted"] is not False or rows[0]["expression_of_concern"] is not False or rows[0]["warning"]:
+        fail(f"a plain correction is not a retraction and should pass, got {rows[0]}, code {code}")
+    code, rows = checked(module, "10.5555/removed.7", "10.5555/partly.8")
+    for row, kind in zip(rows, ("Removal", "Partial retraction")):
+        if row["retracted"] is not True or kind not in str(row["notice"]):
+            fail(f"a paper with a {kind!r} notice must be marked and the row must name the notice, got {row}")
+
+
+def test_citation_validator_says_when_nothing_was_looked_up() -> None:
+    module = load_citation_validator()
+    code, out = printed(module.main, ["PMID 29926491"])
+    report = json.loads(out)
+    if report.get("mode") != "syntax-only" or "not verified" not in str(report.get("note")):
+        fail(f"without --check-network the report must say that nothing was verified, got {report}")
+    row = report["results"][0]
+    if row["resolves"] is not None or row["retracted"] is not None or row["title"] is not None:
+        fail(f"without --check-network no row may claim a lookup result, got {row}")
+    code, out = printed(module.main, ["PMID 29926491", "--check-network"])
+    if json.loads(out).get("mode") != "network":
+        fail("with --check-network the report must say mode: network")
+
+
+def test_citation_validator_pmc_without_pubmed_link() -> None:
+    pmc = {"result": {"uids": ["7654322"], "7654322": {
+        "uid": "7654322", "title": "Invented paper with no PubMed record.", "authors": [{"name": "Example C"}],
+        "source": "Invented Open J", "pubdate": "2022", "articleids": [{"idtype": "pmcid", "value": "PMC7654322"}]}}}
+    module = load_citation_validator([("esummary.fcgi?db=pmc", pmc)])
+    code, rows = checked(module, "PMC7654322")
+    row = rows[0]
+    if row["resolves"] is not True or row["title"] != "Invented paper with no PubMed record.":
+        fail(f"the PMC record exists and its details should be shown, got {row}")
+    if row["retracted"] is not None or not row["warning"] or code != 3:
+        fail(f"with no PubMed record the retraction status is unknown: warning and code 3, got {row}, code {code}")
+
+
+STATS_CALCULATOR = "dental-statistical-forensics/scripts/stats_forensics_calculator.py"
+
+
+def load_stats_calculator():
+    keep = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True  # leave no __pycache__ inside the skill folder
+    try:
+        spec = importlib.util.spec_from_file_location("stats_calculator_under_test", ROOT / STATS_CALCULATOR)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module  # dataclasses look the module up by name
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+def calculated(*argv: str) -> dict[str, object]:
+    """Run the calculator as the command line does and return its JSON."""
+    code, out = printed(load_stats_calculator().main, list(argv))
+    if code != 0:
+        fail(f"the calculator ended with code {code} for {argv}")
+    return json.loads(out)
+
+
+def refused(*argv: str) -> str:
+    """Run the calculator as its own process with an input it must refuse. Returns the error text."""
+    done = subprocess.run([sys.executable, STATS_CALCULATOR, *argv], cwd=ROOT, text=True, capture_output=True)
+    if done.returncode != 2 or done.stdout.strip():
+        fail(f"the calculator should refuse {argv} with exit code 2 and no result; "
+             f"got code {done.returncode} and {done.stdout.strip()[:120]!r}")
+    return done.stderr
+
+
+def close(got: object, want: list[float], tolerance: float = 0.0006) -> bool:
+    return isinstance(got, list) and len(got) == len(want) and all(abs(a - b) <= tolerance for a, b in zip(got, want))
+
+
+def continuous_args(mean_a: str, sd_a: str, n_a: str, mean_b: str, sd_b: str, n_b: str) -> list[str]:
+    return ["continuous", "--mean-a", mean_a, "--sd-a", sd_a, "--n-a", n_a, "--mean-b", mean_b, "--sd-b", sd_b, "--n-b", n_b]
+
+
+def test_stats_calculator_t_critical_matches_tables() -> None:
+    """Two-sided 95% critical values of Student's t, as printed in any t table."""
+    module = load_stats_calculator()
+    table = {1: 12.706, 2: 4.303, 5: 2.571, 10: 2.228, 11: 2.201, 14: 2.145, 15: 2.131,
+             22: 2.074, 30: 2.042, 60: 2.000, 120: 1.980}
+    for df, want in table.items():
+        got = module.t_critical_95(df)
+        if abs(got - want) > 0.0006:
+            fail(f"t for df={df}: got {got:.4f}, the table says {want}")
+    between = module.t_critical_95(14.2915)  # Welch gives degrees of freedom that are not whole numbers
+    if abs(between - 2.1407) > 0.0002:
+        fail(f"t for df=14.2915: got {between:.5f}, wanted 2.1407")
+    if abs(module.t_critical_95(5_000_000) - 1.96) > 0.0005:
+        fail("for very large degrees of freedom t must approach 1.96")
+
+
+def test_stats_calculator_small_study_interval() -> None:
+    """12 per group with unequal SDs: Welch's t interval, not 1.96 standard errors."""
+    result = calculated(*continuous_args("-1.2", "0.9", "12", "-2.6", "2.3", "12"))
+    if not close(result["ci95"], [-0.1263, 2.9263]):
+        fail(f"Welch interval for the 12 per group example: got {result['ci95']}, wanted [-0.1263, 2.9263]")
+    if abs(float(result["degrees_of_freedom"]) - 14.29) > 0.006 or "Welch" not in str(result["ci_method"]):
+        fail(f"the result must state Welch degrees of freedom 14.29, got {result.get('degrees_of_freedom')}, "
+             f"{result.get('ci_method')!r}")
+    if not any("crosses the null" in flag for flag in result["flags"]):
+        fail("this interval includes zero, so the result must flag that it crosses the null")
+
+
+def test_stats_calculator_equal_groups_interval() -> None:
+    result = calculated(*continuous_args("2", "1", "12", "1", "1", "12"))
+    if not close(result["ci95"], [0.1533, 1.8467]) or abs(float(result["degrees_of_freedom"]) - 22) > 0.001:
+        fail(f"equal groups of 12: got {result['ci95']} with df {result['degrees_of_freedom']}, "
+             "wanted [0.1533, 1.8467] with df 22")
+
+
+def test_stats_calculator_large_study_interval() -> None:
+    result = calculated(*continuous_args("2", "1", "5000", "1", "1", "5000"))
+    if not close(result["ci95"], [0.9608, 1.0392], 0.00006):
+        fail(f"5000 per group: the interval should equal the large-sample one, got {result['ci95']}")
+
+
+def test_stats_calculator_individual_interval() -> None:
+    """One new patient: mean +/- t(n-1) x SD x sqrt(1 + 1/n), wider than mean +/- 1.96 SD in a small group."""
+    result = calculated(*continuous_args("-1.2", "0.9", "12", "-2.6", "2.3", "12"))
+    if not close(result["group_b_individual_interval_approx"], [-7.869, 2.669], 0.001):
+        fail(f"prediction interval for -2.6 +/- 2.3 with n=12: got {result['group_b_individual_interval_approx']}, "
+             "wanted [-7.869, 2.669]")
+    if not any("prediction interval" in line for line in result["assumptions"]):
+        fail("the assumptions must name the prediction interval")
+
+
+def test_stats_calculator_zero_sd() -> None:
+    both = calculated(*continuous_args("2", "0", "10", "1", "0", "10"))
+    if both["ci95"] != [1.0, 1.0] or both["degrees_of_freedom"] is not None:
+        fail(f"with both SDs at zero there is no interval to compute, got {both['ci95']}, df {both['degrees_of_freedom']}")
+    if not any("SDs are zero" in flag for flag in both["flags"]):
+        fail("two SDs of zero must be flagged")
+    one = calculated(*continuous_args("2", "1", "10", "1", "0", "10"))
+    if abs(float(one["degrees_of_freedom"]) - 9) > 0.001:
+        fail(f"with one SD at zero the degrees of freedom are those of the other group (9), got {one['degrees_of_freedom']}")
+
+
+def test_stats_calculator_extreme_sds() -> None:
+    """Welch's degrees of freedom depend only on the ratio of the two variance terms. With very
+    small SDs their squares became 0 and the run ended in 0/0; with very large SDs they overflowed."""
+    tiny = calculated(*continuous_args("2", "1e-90", "12", "1", "1e-90", "12"))
+    if abs(float(tiny["degrees_of_freedom"]) - 22) > 0.001 or tiny["ci95"] != [1.0, 1.0]:
+        fail(f"SDs of 1e-90 in equal groups of 12: got {tiny['ci95']} with df {tiny['degrees_of_freedom']}, "
+             "wanted [1.0, 1.0] with df 22")
+    ordinary = calculated(*continuous_args("2", "1", "12", "1", "3", "12"))
+    if abs(float(ordinary["degrees_of_freedom"]) - 13.41) > 0.006:
+        fail(f"SDs of 1 and 3 in groups of 12 give 13.41 degrees of freedom, got {ordinary['degrees_of_freedom']}")
+    for scale in ("e80", "e-90"):
+        scaled = calculated(*continuous_args("2", "1" + scale, "12", "1", "3" + scale, "12"))
+        low, high = scaled["ci95"]
+        if scaled["degrees_of_freedom"] != ordinary["degrees_of_freedom"] or not low <= 1 <= high:
+            fail(f"SDs of 1{scale} and 3{scale}: the degrees of freedom must be those of SDs 1 and 3 "
+                 f"({ordinary['degrees_of_freedom']}) and the interval must hold the difference; "
+                 f"got df {scaled['degrees_of_freedom']} and {scaled['ci95']}")
+
+
+def test_stats_calculator_refuses_impossible_inputs() -> None:
+    cases = {
+        "a negative SD": continuous_args("1", "-0.5", "12", "0", "1", "12"),
+        "one patient in a group with an SD": continuous_args("1", "0.5", "1", "0", "1", "12"),
+        "a mean that is not a number": continuous_args("nan", "0.5", "12", "0", "1", "12"),
+        "an infinite SD": continuous_args("1", "inf", "12", "0", "1", "12"),
+        "a clinical threshold of zero": continuous_args("1", "0.5", "12", "0", "1", "12") + ["--clinical-threshold", "0"],
+        "a negative event count": ["binary", "--events-a", "-1", "--n-a", "10", "--events-b", "2", "--n-b", "10"],
+        "more events than patients": ["binary", "--events-a", "11", "--n-a", "10", "--events-b", "2", "--n-b", "10"],
+    }
+    for name, argv in cases.items():
+        if not refused(*argv).strip():
+            fail(f"the calculator refused {name} without saying why")
+
+
+def test_stats_calculator_binary_known_answers() -> None:
+    """Newcombe 1998 (Stat Med 17:873-90, PMID 9595617), method 10, the paper's own examples."""
+    known = {
+        ("56", "70", "48", "80"): [0.0524, 0.3339],
+        ("9", "10", "3", "10"): [0.1705, 0.8090],
+        ("5", "56", "0", "29"): [-0.0381, 0.1926],
+        ("10", "10", "0", "20"): [0.6791, 1.0],
+    }
+    for (events_a, n_a, events_b, n_b), want in known.items():
+        result = calculated("binary", "--events-a", events_a, "--n-a", n_a, "--events-b", events_b, "--n-b", n_b)
+        if not close(result["ci95_risk_difference"], want, 0.00006):
+            fail(f"{events_a}/{n_a} against {events_b}/{n_b}: got {result['ci95_risk_difference']}, the paper says {want}")
+        if "Newcombe" not in str(result["ci_method"]):
+            fail(f"the result must name the interval method, got {result.get('ci_method')!r}")
+
+
+def test_stats_calculator_clinical_threshold() -> None:
+    """Interval -0.13 to 2.93 mm: a threshold of 2 mm lies inside it, a threshold of 5 mm does not."""
+    study = continuous_args("-1.2", "0.9", "12", "-2.6", "2.3", "12")
+    inside = calculated(*study, "--clinical-threshold", "2")
+    if inside["crosses_clinical_threshold"] is not True or not any("crosses the supplied" in flag for flag in inside["flags"]):
+        fail(f"a threshold inside the interval must be reported and flagged, got {inside['crosses_clinical_threshold']}")
+    if not any("smaller than the supplied clinical threshold" in flag for flag in inside["flags"]):
+        fail("a difference of 1.4 is smaller than a threshold of 2 and must be flagged")
+    outside = calculated(*study, "--clinical-threshold", "5")
+    if outside["crosses_clinical_threshold"] is not False:
+        fail(f"a threshold outside the interval must be reported as not crossed, got {outside['crosses_clinical_threshold']}")
+    if calculated(*study)["crosses_clinical_threshold"] is not None:
+        fail("with no threshold given the field must be null")
+
+
+def test_stats_calculator_number_needed_to_treat() -> None:
+    """5 of 20 against 10 of 20: the risk difference is 0.25, so the number needed to treat is 4."""
+    result = calculated("binary", "--events-a", "5", "--n-a", "20", "--events-b", "10", "--n-b", "20")
+    if result["absolute_risk_difference"] != -0.25 or result["nnt_or_nnh"] != 4:
+        fail(f"risk difference {result['absolute_risk_difference']} and NNT {result['nnt_or_nnh']}; wanted -0.25 and 4")
+    same = calculated("binary", "--events-a", "5", "--n-a", "20", "--events-b", "5", "--n-b", "20")
+    if same["nnt_or_nnh"] is not None:
+        fail(f"with equal risks there is no number needed to treat, got {same['nnt_or_nnh']}")
+
+
+def test_stats_calculator_zero_events() -> None:
+    result = calculated("binary", "--events-a", "0", "--n-a", "10", "--events-b", "0", "--n-b", "10")
+    if not close(result["ci95_risk_difference"], [-0.2775, 0.2775], 0.00006):
+        fail(f"0/10 against 0/10: an interval of zero width is wrong, got {result['ci95_risk_difference']}, "
+             "wanted [-0.2775, 0.2775]")
+    if result["risk_ratio"] is not None or result["odds_ratio"] is not None:
+        fail("with zero events the ratios are undefined and must be null")
+    if not any("Sparse" in flag for flag in result["flags"]) or not any("crosses the null" in flag for flag in result["flags"]):
+        fail(f"zero events must be flagged as sparse and as crossing the null, got {result['flags']}")
+
+
+def fetch_record(pmid: str, **fields: object) -> dict[str, object]:
+    record = {"uid": pmid, "title": f"Invented test paper number {pmid}.", "source": "Invented J", "pubdate": "2020 Oct",
+              "authors": [{"name": "Example A"}],
+              "articleids": [{"idtype": "pubmed", "value": pmid}, {"idtype": "doi", "value": f"10.1234/invented.{pmid}"}]}
+    return {**record, **fields}
+
+
+def pubmed_records(*records: dict[str, object]) -> bytes:
+    result: dict[str, object] = {"uids": [str(record["uid"]) for record in records]}
+    for record in records:
+        result[str(record["uid"])] = record
+    return json.dumps({"result": result}).encode()
+
+
+def notice_link(kind: str, pmid: int) -> list[dict[str, object]]:
+    return [{"reftype": kind, "refsource": "Invented J. 2026 Apr 24;30(1):74.", "pmid": pmid, "note": ""}]
+
+
+TWO_PAGE_PDF = (b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+                b"2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj\n"
+                b"3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n4 0 obj << /Type /Page /Parent 2 0 R >> endobj\n%%EOF\n")
+
+
+def test_paper_fetch_reads_retraction_marks() -> None:
+    """The PubMed record the script already asks for says when a paper is retracted or under
+    an expression of concern. A paper outside PubMed takes the mark from its OpenAlex record."""
+    records = [
+        fetch_record("701"),
+        fetch_record("702", pubtype=["Journal Article", "Retracted Publication"]),
+        fetch_record("703", references=notice_link("Retraction in", 799)),
+        fetch_record("704", references=notice_link("Expression of concern in", 798)),
+        fetch_record("705", references=notice_link("Erratum in", 797)),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        pf = load_paper_fetch(pathlib.Path(tmp) / "papers", [("esummary.fcgi", pubmed_records(*records))])
+        got = {paper["pmid"]: paper.get("notice") for paper in pf.pubmed_papers(["701", "702", "703", "704", "705"])}
+        want = {"701": "", "702": "RETRACTED", "703": "RETRACTED", "704": "EXPRESSION OF CONCERN", "705": ""}
+        if got != want:
+            fail(f"retraction marks read from PubMed: got {got}, wanted {want}")
+        if len(pf.http_get.calls) != 1:
+            fail(f"the mark must come from the one summary request, the script made {len(pf.http_get.calls)}")
+        work = {"title": "Invented paper outside PubMed", "ids": {}, "publication_year": 2021, "is_retracted": True}
+        marked = pf.paper_from_openalex(work, "10.1234/invented.706").get("notice")
+        clean = pf.paper_from_openalex({**work, "is_retracted": False}, "10.1234/invented.707").get("notice")
+        if (marked, clean) != ("RETRACTED", ""):
+            fail(f"OpenAlex's is_retracted must set the mark, got {marked!r} and {clean!r}")
+
+
+def test_paper_fetch_prints_retraction_notice() -> None:
+    """get and import say RETRACTED or CONCERN before the result line, the index row carries
+    the mark, and a paper with no mark gets no such line. import says it for a file it looks
+    up: a file with the bytes of a library file is not looked up and gets no such line."""
+    records = pubmed_records(
+        fetch_record("701"),
+        fetch_record("702", pubtype=["Journal Article", "Retracted Publication"]),
+        fetch_record("704", references=notice_link("Expression of concern in", 798)))
+    work = {"doi": "https://doi.org/10.1234/invented.702", "title": "Invented test paper number 702",
+            "ids": {"pmid": "https://pubmed.ncbi.nlm.nih.gov/702"}, "open_access": {"oa_status": "gold"},
+            "best_oa_location": {"is_oa": True, "pdf_url": "https://journal.example/702.pdf"}, "locations": []}
+    with tempfile.TemporaryDirectory() as tmp:
+        papers = pathlib.Path(tmp) / "papers"
+
+        def one_record(pmid: str) -> bytes:
+            return pubmed_records(*[r for r in json.loads(records)["result"].values() if isinstance(r, dict) and r["uid"] == pmid])
+
+        def module_for(pmid: str):
+            pf = load_paper_fetch(papers, [
+                ("esummary.fcgi", one_record(pmid)),
+                ("api.openalex.org/works/doi:10.1234/invented.702", json.dumps(work).encode()),
+                ("https://journal.example/702.pdf", TWO_PAGE_PDF),
+            ])
+            pf.lookup_license = lambda paper: "CC BY"
+            return pf
+
+        pf = module_for("702")
+        (result, _), text = printed(pf.get_one, "702", "Test topic", False)
+        lines = text.splitlines()
+        notice = [i for i, line in enumerate(lines) if line.startswith("RETRACTED  PMID 702")]
+        saved = [i for i, line in enumerate(lines) if line.startswith("SAVED  ")]
+        if result != "SAVED" or not notice or not saved or notice[0] > saved[0]:
+            fail(f"a retracted paper must print RETRACTED before its SAVED line, got {result}:\n{text}")
+        rows = [row for row in pf.index_rows() if row.get("pmid") == "702"]
+        if len(rows) != 1 or rows[0].get("notice") != "RETRACTED":
+            fail(f"the index row of a retracted paper must say RETRACTED in the notice column, got {rows!r}")
+        with open(papers / "_index.csv", encoding="utf-8") as fh:
+            if "notice" not in fh.readline().strip().split(","):
+                fail("the index must have a notice column")
+
+        (result, _), text = printed(module_for("702").get_one, "702", "Test topic", False)
+        if result != "EXISTS" or not any(line.startswith("RETRACTED  PMID 702") for line in text.splitlines()):
+            fail(f"a retracted paper that is on disk already must still print RETRACTED, got {result}:\n{text}")
+
+        (result, _), text = printed(module_for("704").get_one, "704", "Test topic", False)
+        if not any(line.startswith("CONCERN  PMID 704") for line in text.splitlines()):
+            fail(f"an expression of concern must print a CONCERN line, got {result}:\n{text}")
+
+        (result, _), text = printed(module_for("701").get_one, "701", "Test topic", False)
+        if "RETRACTED" in text or "CONCERN" in text:
+            fail(f"a paper with no mark must print no notice line, got:\n{text}")
+
+        source = pathlib.Path(tmp) / "downloads"
+        source.mkdir()
+        pdf = source / "some paper [PMID 704].pdf"
+        pdf.write_bytes(TWO_PAGE_PDF + b"% another file\n")
+        args = types.SimpleNamespace(dry_run=True, move=False, no_figures=True)
+        result, text = printed(module_for("704").import_one, pdf, "Test topic", args, {"digests": set(), "tags": set()})
+        lines = text.splitlines()
+        notice = [i for i, line in enumerate(lines) if line.startswith("CONCERN  PMID 704")]
+        would = [i for i, line in enumerate(lines) if line.startswith("WOULD_IMPORT  ")]
+        if result != "WOULD_IMPORT" or not notice or not would or notice[0] > would[0]:
+            fail(f"import must print the notice before its result line, got {result}:\n{text}")
+
+        other = source / "the same paper, other bytes [PMID 702].pdf"
+        other.write_bytes(TWO_PAGE_PDF + b"% other bytes\n")
+        result, text = printed(module_for("702").import_one, other, "Test topic", args, {"digests": set(), "tags": set()})
+        if result != "EXISTS" or not text.startswith("RETRACTED  PMID 702"):
+            fail(f"import of a paper that is on disk already must print the notice before EXISTS, got {result}:\n{text}")
+        same = source / "the bytes of the library file.pdf"
+        same.write_bytes(TWO_PAGE_PDF)
+        pf = module_for("702")
+        result, text = printed(pf.import_one, same, "Test topic", args, {"digests": set(), "tags": set()})
+        if result != "DUPLICATE_BYTES" or "RETRACTED" in text or pf.http_get.calls:
+            fail(f"a file with the bytes of a library file is not looked up: DUPLICATE_BYTES, no notice and "
+                 f"no request, got {result} with {len(pf.http_get.calls)} requests:\n{text}")
+
+
+def test_paper_fetch_search_lists_retraction() -> None:
+    records = pubmed_records(fetch_record("701"), fetch_record("702", pubtype=["Journal Article", "Retracted Publication"]))
+    with tempfile.TemporaryDirectory() as tmp:
+        pf = load_paper_fetch(pathlib.Path(tmp) / "papers", [
+            ("esearch.fcgi", pubmed_found("701", "702")), ("esummary.fcgi", records)])
+        args = types.SimpleNamespace(query="invented", free=False, min_year=None, journal=None, sort="relevance",
+                                     max=5, download=False, topic=None, no_figures=True, emails=False)
+        code, text = printed(pf.cmd_search, args)
+        rows = {line.split()[0]: line for line in text.splitlines() if line.strip()[:3] in ("701", "702")}
+        if code != 0 or "RETRACTED" not in rows.get("702", "") or "RETRACTED" in rows.get("701", ""):
+            fail(f"the search list must mark the retracted paper and no other, got:\n{text}")
+
+
+RENDERER = "dental-evidence-report-artifact/scripts/render_evidence_report.py"
+LINK = 'rel="noopener noreferrer"'
+
+
+def rendered_report(**fields: object) -> str:
+    """Render a report payload with the bundled template and return the HTML."""
+    keep = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec = importlib.util.spec_from_file_location("renderer_under_test", ROOT / RENDERER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    payload = {"title": "Report", "verdict": "v", "metrics": [], "flags": [], "sections": [], "citations": []}
+    return module.render({**payload, **fields}, module.DEFAULT_TEMPLATE)
+
+
+def test_report_renderer_markdown_lite() -> None:
+    """Bold, emphasis, code and http links are rendered; everything else stays escaped text."""
+    html = rendered_report(
+        verdict="A **clear** verdict with <b>markup</b>.",
+        flags=[{"severity": "minor", "title": "t", "body": "Uses *emphasis* and `code with *stars*`."}],
+        sections=[{"heading": "H", "body": "See [the paper](https://pubmed.ncbi.nlm.nih.gov/12931761/) and "
+                                           "[a trap](javascript:alert(1)). The product 2 * 3 * 4 stays."}])
+    wanted = ["A <strong>clear</strong> verdict", "&lt;b&gt;markup&lt;/b&gt;", "Uses <em>emphasis</em> and",
+              "<code>code with *stars*</code>",
+              f'<a href="https://pubmed.ncbi.nlm.nih.gov/12931761/" {LINK}>the paper</a>',
+              "The product 2 * 3 * 4 stays."]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the rendered report lacks {missing}")
+    if "<b>markup</b>" in html or 'href="javascript' in html:
+        fail("raw markup or a javascript link reached the report")
+
+
+def test_report_renderer_source_links() -> None:
+    html = rendered_report(citations=[
+        {"label": "Iasella 2003", "detail": "J Periodontol 74(7):990-999. PMID 12931761.",
+         "url": "https://pubmed.ncbi.nlm.nih.gov/12931761/"},
+        {"label": "Workshop report", "detail": "doi:10.1111/jcpe.12957, PMID: 29926491"},
+        {"label": "Trap", "detail": "no identifiers", "url": "javascript:alert(1)"},
+    ])
+    wanted = [f'<a href="https://pubmed.ncbi.nlm.nih.gov/12931761/" {LINK}>Iasella 2003</a>',
+              f'<a href="https://pubmed.ncbi.nlm.nih.gov/12931761/" {LINK}>PMID 12931761</a>.',
+              f'<a href="https://doi.org/10.1111/jcpe.12957" {LINK}>doi:10.1111/jcpe.12957</a>,',
+              f'<a href="https://pubmed.ncbi.nlm.nih.gov/29926491/" {LINK}>PMID: 29926491</a>',
+              "<td>Trap</td>"]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the sources table lacks {missing}")
+    if 'href="javascript' in html:
+        fail("a javascript link reached the sources table")
+
+
+def test_report_renderer_markup_inside_links() -> None:
+    """No later step changes a link address or a code span, and bold may wrap a link."""
+    html = rendered_report(sections=[{"heading": "h", "body":
+                                      "[a](https://x.org/*a*) and *b*. **See [the record](https://x.org/r) now**. "
+                                      "[`code`](https://x.org/c). \x000\x00 **open only"}])
+    wanted = [f'<a href="https://x.org/*a*" {LINK}>a</a> and <em>b</em>.',
+              f'<strong>See <a href="https://x.org/r" {LINK}>the record</a> now</strong>.',
+              f'<a href="https://x.org/c" {LINK}><code>code</code></a>.',
+              " 0 **open only"]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the rendered report lacks {missing}")
+
+
+def test_report_renderer_identifier_edges() -> None:
+    """A link in the sources table ends where the identifier ends, and odd input stays plain text."""
+    html = rendered_report(citations=[
+        {"label": "A", "detail": 'In brackets (doi:10.1111/jcpe.12957). Quoted "DOI: 10.1111/clr.13126".'},
+        {"label": "B", "detail": "Old form doi:10.1002/(SICI)1097-4636(199822)43:2<113::AID-JBM5>3.0.CO;2-R, "
+                                 "and https://doi.org/10.1111/jcpe.12957 as an address."},
+        {"label": "C", "detail": "PMID 0, PMID: abc, doi:10.1111/. and <PMID 29926491> and **no bold here**."},
+    ])
+    wanted = [
+        f'(<a href="https://doi.org/10.1111/jcpe.12957" {LINK}>doi:10.1111/jcpe.12957</a>). Quoted &quot;'
+        f'<a href="https://doi.org/10.1111/clr.13126" {LINK}>DOI: 10.1111/clr.13126</a>&quot;.',
+        f'<a href="https://doi.org/10.1002/(SICI)1097-4636(199822)43:2%3C113::AID-JBM5%3E3.0.CO;2-R" {LINK}>'
+        "doi:10.1002/(SICI)1097-4636(199822)43:2&lt;113::AID-JBM5&gt;3.0.CO;2-R</a>, and",
+        f'and <a href="https://doi.org/10.1111/jcpe.12957" {LINK}>https://doi.org/10.1111/jcpe.12957</a> as an address.',
+        f'PMID 0, PMID: abc, doi:10.1111/. and &lt;<a href="https://pubmed.ncbi.nlm.nih.gov/29926491/" {LINK}>'
+        "PMID 29926491</a>&gt; and **no bold here**.",
+    ]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the sources table lacks {missing}")
+
+
+def test_report_renderer_doi_address_with_query() -> None:
+    """In a doi.org address a raw "?" starts a query, and the link keeps it as one. A "%3F" in
+    an address, a "?" after "doi:" and a "#" are characters of the DOI and stay encoded."""
+    html = rendered_report(citations=[
+        {"label": "A", "detail": "Tracked: https://doi.org/10.1038/nphys1170?utm_source=journal&utm_medium=email."},
+        {"label": "B", "detail": "Hash: https://doi.org/10.1234/invented#part and bare doi:10.1234/invented?part."},
+        {"label": "C", "detail": "Encoded: https://doi.org/10.1234/invented%3Fpart and https://doi.org/10.1234/invented%3Fpart?nosfx=y%20z here."},
+    ])
+    wanted = [
+        f'Tracked: <a href="https://doi.org/10.1038/nphys1170?utm_source=journal&amp;utm_medium=email" {LINK}>'
+        "https://doi.org/10.1038/nphys1170?utm_source=journal&amp;utm_medium=email</a>.",
+        f'Hash: <a href="https://doi.org/10.1234/invented%23part" {LINK}>https://doi.org/10.1234/invented#part</a> and',
+        f'bare <a href="https://doi.org/10.1234/invented%3Fpart" {LINK}>doi:10.1234/invented?part</a>.',
+        f'Encoded: <a href="https://doi.org/10.1234/invented%3Fpart" {LINK}>https://doi.org/10.1234/invented%3Fpart</a> and',
+        f'and <a href="https://doi.org/10.1234/invented%3Fpart?nosfx=y%20z" {LINK}>'
+        "https://doi.org/10.1234/invented%3Fpart?nosfx=y%20z</a> here.",
+    ]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the sources table lacks {missing}")
+
+
+def test_report_renderer_link_with_brackets() -> None:
+    """A Markdown link may hold a bracket pair in its address, as old DOIs do."""
+    html = rendered_report(sections=[{"heading": "h", "body":
+                                      "[paper](https://doi.org/10.1002/(SICI)1097-4636(199822)43:2<113::AID-JBM5>3.0.CO;2-R) "
+                                      "next words. ([see](https://x.org/a)). [open](https://x.org/a(b) end."}])
+    wanted = [f'<a href="https://doi.org/10.1002/(SICI)1097-4636(199822)43:2&lt;113::AID-JBM5&gt;3.0.CO;2-R" {LINK}>'
+              "paper</a> next words.",
+              f'(<a href="https://x.org/a" {LINK}>see</a>).',
+              "[open](https://x.org/a(b) end."]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the rendered report lacks {missing}")
+
+
+def test_report_renderer_stars_that_are_not_markup() -> None:
+    """Significance stars stay as typed, three stars give bold emphasis, and marks that overlap
+    are shown as typed, so the tags of the report are always closed in the right order."""
+    html = rendered_report(
+        verdict="*P < .05, **P < .01, ***P < .001",
+        flags=[{"severity": "minor", "title": "t", "body": "A ***strong and slanted*** finding."}],
+        sections=[{"heading": "h", "body": "Marks that overlap: *a **b* c**."}])
+    wanted = ["*P &lt; .05, **P &lt; .01, ***P &lt; .001",
+              "A <strong><em>strong and slanted</em></strong> finding.",
+              "Marks that overlap: *a **b* c**."]
+    missing = [text for text in wanted if text not in html]
+    if missing:
+        fail(f"the rendered report lacks {missing}")
+
+
+def test_report_renderer_escapes_every_field() -> None:
+    """Markup written in any field of the payload is shown as text, never interpreted."""
+    trap = "<script>alert(1)</script>"
+    names = ["title", "subtitle", "report_type", "source_skill", "retrieval_status", "generated_date",
+             "metric label", "metric value", "metric note", "flag title", "flag body", "section heading",
+             "section body", "table column", "table cell", "citation label", "citation detail", "verdict"]
+    text = {name: f"{name} {trap}" for name in names}
+    html = rendered_report(
+        title=text["title"], subtitle=text["subtitle"], report_type=text["report_type"],
+        source_skill=text["source_skill"], retrieval_status=text["retrieval_status"],
+        generated_date=text["generated_date"], verdict=text["verdict"],
+        metrics=[{"label": text["metric label"], "value": text["metric value"], "note": text["metric note"]}],
+        flags=[{"severity": "minor", "title": text["flag title"], "body": text["flag body"]}],
+        sections=[{"heading": text["section heading"], "body": text["section body"],
+                   "table": {"columns": [text["table column"]], "rows": [[text["table cell"]]]}}],
+        citations=[{"label": text["citation label"], "detail": text["citation detail"]}])
+    if "<script>alert" in html:
+        fail("markup from the payload reached the report without escaping")
+    shown = "&lt;script&gt;alert(1)&lt;/script&gt;"
+    missing = [name for name in names if f"{name} {shown}" not in html]
+    if missing:
+        fail(f"these fields are not shown as escaped text: {missing}")
+
+
+def test_report_renderer_drops_nul_characters() -> None:
+    html = rendered_report(title="Ti\x00tle", citations=[{"label": "La\x00bel", "detail": "De\x00tail PMID 29926491"}])
+    if "\x00" in html or "Title" not in html or "<td>Label</td>" not in html or "Detail <a href" not in html:
+        fail("a NUL character from the payload must be dropped everywhere, in the sources table too")
+
+
+def test_report_renderer_flag_keeps_line_breaks() -> None:
+    """The skill says line breaks are kept in a flag body: it needs the same class as a section body."""
+    html = rendered_report(flags=[{"severity": "minor", "title": "t", "body": "First line\nSecond line"}])
+    if '<div class="body-text">First line\nSecond line</div>' not in html:
+        fail("a flag body must be rendered with the body-text class, which keeps its line breaks")
+
+
+def test_report_renderer_keeps_template_words_in_text() -> None:
+    html = rendered_report(title="About {{VERDICT}} and {{CITATIONS}}", verdict="The verdict text",
+                           sections=[{"heading": "h", "body": "A body that names {{TITLE}} and {{METRICS}}."}])
+    if html.count("The verdict text") != 1:
+        fail(f"the verdict must appear once; a title that names {{{{VERDICT}}}} got it pasted in "
+             f"({html.count('The verdict text')} times)")
+    if "A body that names {{TITLE}} and {{METRICS}}." not in html or "About {{VERDICT}} and {{CITATIONS}}" not in html:
+        fail("text that names a template word must be shown as written")
+
+
+def test_image_generator_keeps_existing_file() -> None:
+    """An existing output file is not replaced, and no paid request is made, unless --overwrite is given."""
+    pixels = b"\x89PNG\r\n\x1a\nnew-image-bytes"
+    fake = FakeImagesApi(pixels)
+    module = load_image_generator(fake)
+    kept = os.environ.get("OPENAI_API_KEY")
+    os.environ["OPENAI_API_KEY"] = "test-key-not-real"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            output = pathlib.Path(tmp) / "implant.png"
+            output.write_bytes(b"my own picture")
+            code, text = printed(module.main, ["--prompt", "x", "--output", str(output)])
+            if code != 1 or output.read_bytes() != b"my own picture" or fake.requests:
+                fail(f"an existing file must stay as it is and no request may be sent: code {code}, "
+                     f"{len(fake.requests)} requests")
+            if "--overwrite" not in text or output.name not in text:
+                fail(f"the message must name the file and --overwrite, got {text!r}")
+            code, _ = printed(module.main, ["--prompt", "x", "--output", str(output), "--overwrite"])
+            if code != 0 or output.read_bytes() != pixels or len(fake.requests) != 1:
+                fail("--overwrite must replace the file with the new image")
+    finally:
+        if kept is None:
+            os.environ.pop("OPENAI_API_KEY", None)
+        else:
+            os.environ["OPENAI_API_KEY"] = kept
+
+
+def test_image_generator_file_appears_during_request() -> None:
+    """The output file was not there when the run started, but it is when the paid image comes
+    back. The file stays as it is and the image goes to the next free name beside it."""
+    pixels = b"\x89PNG\r\n\x1a\nnew-image-bytes"
+    theirs = b"written by another program"
+
+    class AppearsMeanwhile(FakeImagesApi):
+        appear: list[pathlib.Path] = []
+
+        def __call__(self, request, timeout: float = 0) -> io.BytesIO:
+            for path in self.appear:  # another program writes these while the request runs
+                path.write_bytes(theirs)
+            return super().__call__(request, timeout)
+
+    fake = AppearsMeanwhile(pixels)
+    module = load_image_generator(fake)
+    kept = os.environ.get("OPENAI_API_KEY")
+    os.environ["OPENAI_API_KEY"] = "test-key-not-real"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            output, spare = folder / "implant.png", folder / "implant-1.png"
+            fake.appear = [output]
+            code, text = printed(module.main, ["--prompt", "x", "--output", str(output)])
+            if code != 0 or output.read_bytes() != theirs or not spare.exists() or spare.read_bytes() != pixels:
+                fail(f"a file that appeared during the request must stay as it is and the paid image must be "
+                     f"saved beside it as {spare.name}: code {code}, files {sorted(f.name for f in folder.iterdir())}")
+            if "left as it is" not in text or str(output) not in text or f"Saved {spare}" not in text:
+                fail(f"the message must name the file that was left and the file with the new image, got {text!r}")
+
+            taken = [folder / "tooth.png", folder / "tooth-1.png"]
+            fake.appear = taken
+            code, text = printed(module.main, ["--prompt", "x", "--output", str(taken[0])])
+            if code != 0 or any(path.read_bytes() != theirs for path in taken) \
+                    or not (folder / "tooth-2.png").exists() or (folder / "tooth-2.png").read_bytes() != pixels:
+                fail(f"the image must go to the next free name, tooth-2.png, and no other file may change: "
+                     f"code {code}, files {sorted(f.name for f in folder.iterdir())}")
+
+            crown = folder / "crown.png"
+            fake.appear = [crown]
+            code, _ = printed(module.main, ["--prompt", "x", "--output", str(crown), "--overwrite"])
+            if code != 0 or crown.read_bytes() != pixels or (folder / "crown-1.png").exists():
+                fail("with --overwrite the output file is replaced, as before")
+
+            # A name at the 255-byte limit of the file system: "-1" must not make the spare name too long.
+            # The stem gives way first, down to one letter. Then the extension does: the script takes any extension.
+            long_names = (
+                ("a" * 251 + ".png", "a" * 249 + "-1.png"),
+                ("\u00e9" * 125 + "b.png", "\u00e9" * 124 + "-1.png"),  # 2-byte letters: none is cut in half
+                ("a." + "x" * 253, "a-1." + "x" * 251),  # an extension that leaves no room for the counter
+            )
+            for name, wanted in long_names:
+                long_name = folder / name
+                before = {f.name for f in folder.iterdir()}
+                fake.appear = [long_name]
+                code, text = printed(module.main, ["--prompt", "x", "--output", str(long_name)])
+                added = sorted({f.name for f in folder.iterdir()} - before - {name})
+                if code != 0 or long_name.read_bytes() != theirs or len(added) != 1:
+                    fail(f"a {len(name.encode())}-byte name that appeared during the request must stay as it is and "
+                         f"the paid image must be saved beside it ({name[:6]}...{name[-6:]}): code {code}, new files "
+                         f"{[n[:6] + '...' + n[-8:] for n in added]}, last line {text.strip().splitlines()[-1:]!r}"[:900])
+                spare = folder / added[0]
+                if added[0] != wanted or len(added[0].encode()) > 255 or spare.read_bytes() != pixels \
+                        or f"Saved {spare}" not in text:
+                    fail(f"the spare name of {name[:6]}...{name[-6:]} must be {wanted[:8]}...{wanted[-8:]} "
+                         f"({len(wanted.encode())} bytes), got {added[0][:8]}...{added[0][-8:]} "
+                         f"({len(added[0].encode())} bytes)")
+    finally:
+        if kept is None:
+            os.environ.pop("OPENAI_API_KEY", None)
+        else:
+            os.environ["OPENAI_API_KEY"] = kept
+
+
+def test_image_generator_broken_answer() -> None:
+    """A timeout while the answer is read, a dropped connection and an answer that is not JSON
+    end with exit code 1 and one plain line, not a traceback."""
+
+    class Stalls(io.BytesIO):
+        def __init__(self, error: Exception) -> None:
+            super().__init__()
+            self.error = error
+
+        def read(self, *args: object) -> bytes:
+            raise self.error
+
+    module = load_image_generator(FakeImagesApi(b""))
+    kept = os.environ.get("OPENAI_API_KEY")
+    os.environ["OPENAI_API_KEY"] = "test-key-not-real"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            output = pathlib.Path(tmp) / "implant.png"
+            cases = {
+                "a timeout while reading": lambda request, timeout=0: Stalls(TimeoutError("The read operation timed out")),
+                "a dropped connection": lambda request, timeout=0: Stalls(ConnectionResetError(54, "Connection reset by peer")),
+                "an answer that is not JSON": lambda request, timeout=0: io.BytesIO(b"<html>Bad gateway</html>"),
+            }
+            for name, answer in cases.items():
+                module.urlopen = answer
+                code, text = printed(module.main, ["--prompt", "x", "--output", str(output)])
+                if code != 1 or output.exists() or "OpenAI Images API" not in text or "Traceback" in text:
+                    fail(f"{name} must end with exit code 1, one plain line and no file, got code {code}: {text!r}")
+    finally:
+        if kept is None:
+            os.environ.pop("OPENAI_API_KEY", None)
+        else:
+            os.environ["OPENAI_API_KEY"] = kept
+
+
+class FakeSocket:
+    """Hands the bytes of one web answer to http.client.HTTPResponse."""
+
+    def __init__(self, raw: bytes) -> None:
+        self.raw = raw
+
+    def makefile(self, mode: str, *args: object) -> io.BytesIO:
+        return io.BytesIO(self.raw)
+
+
+def web_answer(body: bytes, promised: int | None = None) -> http.client.HTTPResponse:
+    """Python's own response object for a 200 answer. The header promises `promised` bytes
+    (the length of the body when not given), so a shorter body is a download that was cut."""
+    length = len(body) if promised is None else promised
+    head = f"HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {length}\r\n\r\n"
+    response = http.client.HTTPResponse(FakeSocket(head.encode() + body))
+    response.begin()
+    return response
+
+
+def test_paper_fetch_download_guards() -> None:
+    """The download helper opens web addresses only, and stops at the size limit."""
+    with tempfile.TemporaryDirectory() as tmp:
+        pf = load_paper_fetch(pathlib.Path(tmp) / "papers")
+        local = pathlib.Path(tmp) / "local.pdf"
+        local.write_bytes(b"%PDF-1.4 a file on this computer\n")
+        for address in (local.as_uri(), "ftp://example.org/paper.pdf", "/etc/hosts"):
+            try:
+                pf.real_http_get(address, tries=1)
+            except ValueError as error:
+                if "http" not in str(error):
+                    fail(f"the refusal of {address} should say that only http and https are opened, got {error}")
+            else:
+                fail(f"the download helper opened {address}: it must open http and https addresses only")
+
+        keep = pf.open_url
+        pf.open_url = lambda request, timeout=0, keyed=False: web_answer(b"%PDF-1.4 " + b"x" * 91)  # 100 bytes
+        try:
+            pf.MAX_DOWNLOAD_BYTES = 100
+            if len(pf.real_http_get("https://journal.example/small.pdf", tries=1)) != 100:
+                fail("a download of exactly the limit must pass")
+            pf.MAX_DOWNLOAD_BYTES = 99
+            try:
+                pf.real_http_get("https://journal.example/big.pdf", tries=1)
+            except ValueError as error:
+                if "limit" not in str(error):
+                    fail(f"the refusal of a download over the limit should name the limit, got {error}")
+            else:
+                fail("a download over the size limit must be refused")
+        finally:
+            pf.open_url = keep
+
+        # the curl retry carries the same limit
+        pf.MAX_DOWNLOAD_BYTES = 99
+        pf.shutil = tools_found("curl")
+        pf.subprocess = FakeProcesses(0, b"%PDF-1.4 " + b"x" * 91)
+        data, reason = pf.curl_get("https://journal.example/big.pdf")
+        command = pf.subprocess.commands[0]
+        if data or "--max-filesize" not in command or command[command.index("--max-filesize") + 1] != "99":
+            fail(f"curl must get --max-filesize and an answer over the limit must be dropped, got {command!r}")
+
+
+def test_paper_fetch_cut_download() -> None:
+    """A download that ends before the promised length is an error, never a paper to save."""
+    with tempfile.TemporaryDirectory() as tmp:
+        pf = load_paper_fetch(pathlib.Path(tmp) / "papers")
+        whole = len(TWO_PAGE_PDF)
+        keep = pf.open_url
+        try:
+            pf.open_url = lambda request, timeout=0, keyed=False: web_answer(TWO_PAGE_PDF[:whole - 40], promised=whole)
+            try:
+                pf.real_http_get("https://journal.example/cut.pdf", tries=1)
+            except http.client.IncompleteRead as error:
+                if error.expected != 40:
+                    fail(f"the error should say that 40 bytes are missing, got {error.expected}")
+            else:
+                fail("a download that ends before the promised length must raise an error")
+            pf.open_url = lambda request, timeout=0, keyed=False: web_answer(TWO_PAGE_PDF)
+            if pf.real_http_get("https://journal.example/whole.pdf", tries=1) != TWO_PAGE_PDF:
+                fail("a complete download must come back as it was sent")
+        finally:
+            pf.open_url = keep
+
+
+def test_paper_fetch_redirect_stays_on_the_web() -> None:
+    """A redirect to an address that is not http or https is refused before any connection is
+    made: Python's own redirect rule follows one to ftp://. A redirect to another web address
+    is followed as before. Everything here stays on 127.0.0.1."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    target = f"ftp://127.0.0.1:{listener.getsockname()[1]}/paper.pdf"
+
+    class Answers(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - the name http.server asks for
+            moved = {"/to-ftp.pdf": target, "/old.pdf": "/new.pdf"}.get(self.path)
+            body = b"" if moved else TWO_PAGE_PDF
+            self.send_response(302 if moved else 200)
+            if moved:
+                self.send_header("Location", moved)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Answers)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    refusal = None
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            pf = load_paper_fetch(pathlib.Path(tmp) / "papers")
+            if pf.real_http_get(base + "/old.pdf", timeout=2, tries=1) != TWO_PAGE_PDF:
+                fail("a redirect to another http address must still be followed")
+            try:
+                pf.real_http_get(base + "/to-ftp.pdf", timeout=2, tries=1)
+            except urllib.error.HTTPError as error:
+                refusal = str(error)
+                error.close()
+            except Exception:  # noqa: BLE001 - without the rule: an FTP error, after the connection was made
+                pass
+        listener.settimeout(0.2)
+        try:
+            listener.accept()[0].close()
+            reached = True
+        except OSError:
+            reached = False
+    finally:
+        server.shutdown()
+        server.server_close()
+        listener.close()
+    if reached:
+        fail("a redirect to ftp:// was followed: the download helper must stay on http and https")
+    if refusal is None or "refused" not in refusal:
+        fail(f"a redirect to ftp:// must be refused with a clear error, got {refusal!r}")
+
+
 TESTS = [
     test_required_skills_present,
     test_skill_frontmatter_validator,
@@ -1426,9 +2632,55 @@ TESTS = [
     test_openai_metadata,
     test_statistical_forensics_references_exist,
     test_examples_and_artifact_renderer,
+    test_report_renderer_markdown_lite,
+    test_report_renderer_source_links,
+    test_report_renderer_markup_inside_links,
+    test_report_renderer_identifier_edges,
+    test_report_renderer_doi_address_with_query,
+    test_report_renderer_link_with_brackets,
+    test_report_renderer_stars_that_are_not_markup,
+    test_report_renderer_escapes_every_field,
+    test_report_renderer_drops_nul_characters,
+    test_report_renderer_flag_keeps_line_breaks,
+    test_report_renderer_keeps_template_words_in_text,
     test_helper_scripts,
+    test_stats_calculator_t_critical_matches_tables,
+    test_stats_calculator_small_study_interval,
+    test_stats_calculator_equal_groups_interval,
+    test_stats_calculator_large_study_interval,
+    test_stats_calculator_individual_interval,
+    test_stats_calculator_zero_sd,
+    test_stats_calculator_extreme_sds,
+    test_stats_calculator_refuses_impossible_inputs,
+    test_stats_calculator_binary_known_answers,
+    test_stats_calculator_clinical_threshold,
+    test_stats_calculator_number_needed_to_treat,
+    test_stats_calculator_zero_events,
+    test_citation_validator_accepts_common_id_forms,
+    test_citation_validator_rejects_bad_ids,
+    test_citation_validator_reads_a_link_as_a_whole,
+    test_citation_validator_unknown_pmid_fails,
+    test_citation_validator_shows_paper_details,
+    test_citation_validator_marks_retracted_pmid,
+    test_citation_validator_marks_expression_of_concern,
+    test_citation_validator_doi_details_and_retraction,
+    test_citation_validator_crossref_error_body,
+    test_citation_validator_crossref_record_of_another_doi,
+    test_citation_validator_record_without_title,
+    test_citation_validator_pubmed_record_of_another_pmid,
+    test_citation_validator_unknown_doi_fails,
+    test_citation_validator_doi_outside_crossref,
+    test_citation_validator_no_answer_is_unverified,
+    test_citation_validator_one_pubmed_request,
+    test_citation_validator_pmcid,
+    test_citation_validator_other_crossref_marks,
+    test_citation_validator_says_when_nothing_was_looked_up,
+    test_citation_validator_pmc_without_pubmed_link,
     test_image_generator_cli_offline,
     test_image_generator_fake_api,
+    test_image_generator_keeps_existing_file,
+    test_image_generator_file_appears_during_request,
+    test_image_generator_broken_answer,
     test_paper_fetch_offline,
     test_paper_fetch_version_folder,
     test_paper_fetch_webp_figures,
@@ -1443,6 +2695,12 @@ TESTS = [
     test_paper_fetch_library_commands,
     test_paper_fetch_sources_and_safety,
     test_paper_fetch_notice_pdf,
+    test_paper_fetch_reads_retraction_marks,
+    test_paper_fetch_prints_retraction_notice,
+    test_paper_fetch_search_lists_retraction,
+    test_paper_fetch_download_guards,
+    test_paper_fetch_cut_download,
+    test_paper_fetch_redirect_stays_on_the_web,
     test_fixtures,
     test_iasella_golden_concepts,
     test_iasella_example_interval,

@@ -17,7 +17,9 @@ You **never fabricate results**. If live retrieval is not possible in the curren
 
 ## Optional Deterministic Helper
 
-Use `scripts/citation_validator.py` when the task requires checking DOI/PMID syntax or, when network access is available, whether identifiers resolve. Do not treat a recalled citation as verified unless it passes an actual validation step or the user supplied the source metadata.
+Use `scripts/citation_validator.py` to check DOI, PMID and PMCID identifiers. Without options it checks the form only and looks nothing up. With `--check-network` it asks PubMed, PMC and Crossref for each record, prints the title, first author, journal and year, and marks papers that the registry lists as retracted or under an expression of concern. An exit code other than 0 means that at least one identifier failed or could not be checked.
+
+A record that exists does not prove the citation: the identifier of another paper exists too. Compare the printed title, first author, journal and year with the claim you cite it for. A paper with no retraction mark may still be retracted, because registries can lag. Do not treat a recalled citation as verified unless it passes an actual validation step or the user supplied the source metadata.
 
 ---
 
@@ -64,7 +66,7 @@ Convert the clinical question into a PICO. If the question is ambiguous, write t
 - Outcomes (critical/important): [list, ordered by importance]
 - Study design filter: [RCT only / SR + RCT / observational accepted / all designs]
 - Publication window: [e.g., last 10 years / no limit]
-- Follow-up horizon: [short-term under 3 years / medium-term 3 to 5 years / long-term 5 years or more, as `clinical-evidence-reviewer` defines it]
+- Follow-up horizon: [short-term under 3 years / medium-term 3 to under 5 years / long-term 5 years or more, as `clinical-evidence-reviewer` defines it]
 - Language filter: [English / English+Spanish+Portuguese / no limit]
 ```
 
@@ -280,8 +282,9 @@ This skill must be re-reviewed when any of the following changes materially:
 - Available retrieval tools in Claude Code / claude.ai / API runtimes.
 
 **Dated changes:**
+- 2026-12-10 (helper): `scripts/citation_validator.py` reads the common forms of a PMID, a DOI and a PMCID (bare, with a label, as a link). With `--check-network` it asks PubMed, PMC and Crossref for the record, prints title, first author, journal and year, and marks papers listed as retracted or under an expression of concern. It ends with code 1 when an identifier is malformed, unknown or marked, and with code 3 when one could not be verified. Before, it refused `PMID 29926491`, never showed the paper, and ended with code 0 for an identifier that the registry did not know. Since 2026-12-11 a PubMed or PMC link is read only when the whole value is the address of one record: an optional label, the exact host, the identifier, and at most a query or fragment. Before, the link was looked for anywhere in the value, so `10.1000/pubmed.ncbi.nlm.nih.gov/123` was read as PMID 123. Query syntax and repository URLs were not re-reviewed for this change.
 - 2026-09-30 (full text): New subsection "Full text first" under Step 4 names `dental-paper-fetch` as the way to get the PDF of each paper that is handed off. The Retrieval Mode block has one new line, "Full text obtained: [yes / partial / abstract only] via [source]". Query syntax and repository URLs were not re-reviewed for this change.
-- 2026-09-30 (re-audit): The PICO field "Time horizon / publication window" is now "Publication window", and a separate "Follow-up horizon" line uses the follow-up bands of `clinical-evidence-reviewer`, so the two meanings of "time horizon" no longer share one field. Query syntax and repository URLs were not re-reviewed for this change.
+- 2026-09-30 (re-audit): The PICO field "Time horizon / publication window" is now "Publication window", and a separate "Follow-up horizon" line uses the follow-up bands of `clinical-evidence-reviewer`, so the two meanings of "time horizon" no longer share one field. Since 2026-12-11 the bands on that line no longer overlap (medium-term is 3 to under 5 years). Query syntax and repository URLs were not re-reviewed for this change.
 
 ---
 

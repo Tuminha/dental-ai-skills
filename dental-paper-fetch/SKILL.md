@@ -97,9 +97,10 @@ What the tool saves in `<PAPERS_DIR>/<Topic>/`:
 - `references.bib`, with the BibTeX entry from doi.org.
 - `figures/<PMID n>/`, with the figure files and `figures.json`.
 - `<PAPERS_DIR>/_index.csv`, the catalog of all papers: one row per file with its topic,
-  identifiers, year, first author, journal, title, license, source, file, `sha256` and
+  identifiers, year, first author, journal, title, license, source, file, `sha256`,
   `oa_status` (the open-access status from OpenAlex when its record was read: gold, hybrid,
-  green, bronze, diamond or closed; else `unknown`).
+  green, bronze, diamond or closed; else `unknown`) and `notice` (`RETRACTED`,
+  `EXPRESSION OF CONCERN` or empty, as read on the day the file was saved).
 
 A paper is never saved twice. `get` looks for its `[PMID n]` or `[DOI ...]` tag in every
 topic folder and answers `EXISTS`; a file saved under the older name without the journal
@@ -115,6 +116,19 @@ indexed twice, even under two names.
 | `OPEN_MANUALLY` | A free copy is listed, but every link failed for the script: a bot check, a refusal, a page with no PDF, or a network error. When a server failed the certificate check and the one retry with curl failed the check too, the lines under it say "the server has a certificate problem" instead of "the site blocks download scripts". When the server did not answer within the time limit, in Python or in the curl retry, the lines say "the server did not answer in time". A one-page PDF under 60 KB is treated as a repository notice ("the full text is not available"), not the paper: it is not saved and the lines say so. | Give the user the printed links to open in a browser. Do not try to get past the block. On a certificate problem, tell the user not to continue past a browser security warning. On "did not answer in time", run the command again later before giving the user the link. |
 | `NO_FREE_COPY` | No free legal copy was found. Most often the paper is paywalled. | Follow "When a paper does not download". |
 | `NOT_FOUND` | The identifier or title matched no paper. | Check the identifier. |
+
+**Retraction lines.** A paper that PubMed marks as retracted, or links to an expression of
+concern, gets one more line before its result line: `RETRACTED` or `CONCERN`. `search` shows
+`[RETRACTED]` or `[EXPRESSION OF CONCERN]` before the title, and the index column `notice`
+holds the mark found on the day the file was saved. The paper is still fetched, because a
+reader may need it to see what a review relied on. Tell the user about this line before
+anything else, and never present a retracted paper as valid evidence.
+
+The mark is read on the day of the run, from the PubMed record the tool asks for anyway, or
+from OpenAlex for a paper outside PubMed (OpenAlex knows retractions only). A paper saved
+earlier may have been retracted since, and an empty `notice` cell is not proof: run `get`
+again to read the current mark, or check the PubMed record. `import` prints the line for a
+file it looks up. A file that ends as `DUPLICATE_BYTES` is not looked up, so it gets none.
 
 `import` prints one line per file: `IMPORTED`, `EXISTS` (the paper is on disk, under any
 name), `DUPLICATE_BYTES` (a file with the same sha256 is in the index), `NO_MATCH` (no tag
@@ -260,6 +274,9 @@ before anything is published.
 - Certificate checking stays on. When a server fails Python's certificate check, the same
   link is tried once with the system curl, also with checking on. The tool never switches
   the check off and never passes `-k` or `--insecure` to curl.
+- The tool opens `http` and `https` addresses only. A link of any other kind in a repository
+  record, for example `file://`, is refused, and so is a redirect to one. A download over
+  200 MB is refused too.
 - Never use Sci-Hub, LibGen, mirrors or proxies. Never add them to the script.
 - No way around a paywall, CAPTCHA, login wall or bot check. The tool prints the link and
   stops.
@@ -354,6 +371,22 @@ Re-review this skill when any of the following changes materially:
 - The library layout: the file name pattern, the index columns, the mount guard.
 
 **Dated changes:**
+- 2026-12-10 (download guards): The download helper refuses any address that is not `http`
+  or `https`, and any download over 200 MB (`MAX_DOWNLOAD_BYTES`), also on the curl retry
+  (`--max-filesize`). Before, a `file://` link in a repository record would have been read
+  from this computer. Since 2026-12-11 a redirect to an address that is not `http` or
+  `https` is refused too, before any connection is made, also on the curl retry
+  (`--proto-redir =http,https`). Python and curl both follow a redirect to `ftp://` when
+  nothing stops them: read in the source of Python 3.14.7 and seen with curl 8.7.1 against
+  a local server.
+- 2026-12-10 (retractions): `get`, `search` and `import` read PubMed's retraction mark and
+  its expression-of-concern link from the summary record they already request, with no
+  extra request. They print `RETRACTED` or `CONCERN` before the result line and write the
+  mark to the new index column `notice`. The cell is written when the file is saved and is
+  not refreshed later: `get` on a paper that is on disk prints the current mark and leaves
+  the cell as it is (made exact in the text on 2026-12-11). For a paper outside PubMed the
+  mark comes from OpenAlex's `is_retracted`. Checked live on 2026-12-10 with PMID 40358774
+  (retracted) and PMID 38664778 (expression of concern).
 - 2026-09-30: First public version. Storage moved to `PAPERS_DIR`, default `./papers`. One
   User-Agent for every request. Author addresses are printed only with `--emails`. Checked
   live on 2026-09-30: the CORE key registration page, the AWS Open Data registry entry for

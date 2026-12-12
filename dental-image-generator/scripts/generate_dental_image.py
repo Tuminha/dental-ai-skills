@@ -11,6 +11,9 @@ Usage:
     python3 generate_dental_image.py --prompt "Periodontal comparison" --style clinical --quality low --output perio.png
     python3 generate_dental_image.py --prompt "Post-op instructions" --brand-asset clinic-logo.png --output branded.png
     python3 generate_dental_image.py --prompt "Sinus lift, 4 panels" --dry-run
+    python3 generate_dental_image.py --prompt "Dental implant cross-section" --output implant.png --overwrite
+
+An output file that exists is never replaced without --overwrite, and no request is sent.
 
 API reference (read 2026-09-30): https://developers.openai.com/api/docs/guides/image-generation
 and the OpenAPI spec at https://github.com/openai/openai-openapi (CreateImageRequest,
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import sys
@@ -34,6 +38,7 @@ DEFAULT_QUALITY = "medium"
 GENERATIONS_URL = "https://api.openai.com/v1/images/generations"
 EDITS_URL = "https://api.openai.com/v1/images/edits"
 TIMEOUT_SECONDS = 300
+NAME_MAX_BYTES = 255  # the longest file name on APFS, ext4 and most other file systems
 # Quality values the Images API lists for the GPT image models; xhigh and max are for the
 # gpt-image-2.5 models only (OpenAPI spec, CreateImageRequest.quality, read 2026-09-30).
 QUALITIES = ("low", "medium", "high", "xhigh", "max", "auto")
@@ -171,16 +176,47 @@ def api_error_message(error: HTTPError, api_key: str) -> str:
     return f"HTTP {error.code}: {str(message).replace(api_key, '<OPENAI_API_KEY>')}"
 
 
-def save_image(payload: dict, output: str) -> Path:
-    """Write data[0].b64_json to the output file and return its path."""
+def spare_path(path: Path, number: int) -> Path:
+    """name-1.png, name-2.png, ...: the next names to try beside an output file that is taken.
+    A name at the length limit loses letters, so the spare name fits too: first from the end of its
+    stem, down to one letter, then from the end of its extension."""
+    counter = f"-{number}"
+    stem, suffix = path.stem, path.suffix
+
+    def too_long() -> bool:
+        return len(os.fsencode(stem + counter + suffix)) > NAME_MAX_BYTES
+
+    while len(stem) > 1 and too_long():
+        stem = stem[:-1]
+    while len(suffix) > 1 and too_long():  # any extension is taken, also one that leaves no room
+        suffix = suffix[:-1]
+    return path.with_name(stem + counter + suffix)
+
+
+def save_image(payload: dict, output: str, overwrite: bool = False) -> Path:
+    """Write data[0].b64_json and return the path of the file written. Without overwrite the
+    file is only ever created, never replaced: when the output file appeared while the request
+    ran, it stays as it is and the paid image goes to the next free name beside it
+    (name-1.png, name-2.png, ...)."""
     items = payload.get("data") or []
     b64 = items[0].get("b64_json") if items and isinstance(items[0], dict) else None
     if not b64:
         raise ValueError("The API returned no image (no data[0].b64_json in the answer).")
+    image = base64.b64decode(b64)
     path = Path(output)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(base64.b64decode(b64))
-    return path
+    if overwrite:
+        path.write_bytes(image)
+        return path
+    target, number = path, 0
+    while True:
+        try:
+            with open(target, "xb") as handle:  # "x": fails when the file exists, replaces nothing
+                handle.write(image)
+            return target
+        except FileExistsError:
+            number += 1
+            target = spare_path(path, number)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -214,6 +250,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--dry-run", action="store_true",
                         help="Print the request that would be sent and exit without calling the API")
+    parser.add_argument("--overwrite", action="store_true",
+                        help="Replace the output file if it exists; without this an existing file stops the run")
     return parser.parse_args(argv)
 
 
@@ -236,6 +274,11 @@ def main(argv: list[str] | None = None) -> int:
         print("Set OPENAI_API_KEY to a paid OpenAI API key (https://platform.openai.com/api-keys) and run again.")
         return 2
 
+    if Path(args.output).exists() and not args.overwrite:
+        print(f"{args.output} exists already. Choose another --output, or add --overwrite to replace it. "
+              "No request was sent.")
+        return 1
+
     print(f"Generating a {args.style} image with {args.model} ({args.size}, quality {args.quality})...")
     try:
         payload = post_json(url, body, api_key)
@@ -245,13 +288,23 @@ def main(argv: list[str] | None = None) -> int:
     except URLError as error:
         print(f"Could not reach the OpenAI Images API: {error.reason}")
         return 1
+    except (OSError, http.client.HTTPException) as error:  # a timeout or a drop while the answer is read
+        print(f"The connection to the OpenAI Images API broke or timed out before the answer was complete "
+              f"({error}). No image was saved.")
+        return 1
+    except ValueError:
+        print("The OpenAI Images API sent an answer that is not valid JSON. No image was saved.")
+        return 1
 
     try:
-        path = save_image(payload, args.output)
+        path = save_image(payload, args.output, args.overwrite)
     except ValueError as error:
         print(error)
         return 1
 
+    if path != Path(args.output):
+        print(f"{args.output} appeared while the image was being made and was left as it is. "
+              f"The new image is in {path}.")
     usage = payload.get("usage") or {}
     print(f"Saved {path} ({path.stat().st_size / 1024:.0f} KB)")
     print(

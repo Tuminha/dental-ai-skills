@@ -49,9 +49,23 @@ Minimum JSON shape:
   "flags": [{"severity": "moderate", "title": "High dispersion", "body": "SD limits individual predictability."}],
   "sections": [{"heading": "Clinical Interpretation", "body": "Markdown-lite text.",
                 "table": {"columns": ["Author", "Status"], "rows": [["A. Author", "declared in paper"]]}}],
-  "citations": [{"label": "Iasella 2003", "detail": "User-provided PDF"}]
+  "citations": [{"label": "Iasella 2003", "detail": "J Periodontol 74(7):990-999. PMID 12931761.",
+                 "url": "https://pubmed.ncbi.nlm.nih.gov/12931761/"}]
 }
 ```
+
+"Markdown-lite" means four marks, in the `verdict`, in a flag `body` and in a section `body`:
+`**bold**`, `*emphasis*`, `` `code` `` and `[text](https://...)`. Line breaks are kept. Lists
+and headings are shown as typed, and so are stars that are not a mark, such as the
+significance stars in `*P < .05, **P < .01`. All other text is escaped, so HTML written in the payload
+is shown, not interpreted, and a link opens only an `http` or `https` address.
+
+A citation may carry an optional `url`; the renderer then links the `label` to it. In the
+`detail`, the forms `PMID 12345678`, `doi:10.xxxx/...` and a `doi.org` address become links
+to PubMed and doi.org. The renderer builds a link from the identifier as given: it does not
+check that the record exists or that it is the cited paper. Run
+`citation_validator.py --check-network` from `dental-evidence-retriever` for that. Never add
+a `url` or an identifier that the source analysis did not contain.
 
 A section may carry an optional `table` with `columns` (a list of headings) and `rows`
 (a list of lists, one per row). The renderer writes it as an HTML table under the
@@ -88,3 +102,12 @@ When asked to create an artifact, provide:
 - the path to the generated HTML, if generated locally;
 - a brief statement of what source analysis was used;
 - any missing data that prevented a richer report.
+
+## Methodology Review Date
+
+**Last methodology review:** 2026-12-10
+
+Re-review this skill when the JSON shape read by `scripts/render_evidence_report.py` changes, when the template changes, or when one of the analysis skills changes the output it hands over.
+
+**Dated changes:**
+- 2026-12-10: The renderer reads four Markdown-lite marks (`**bold**`, `*emphasis*`, `` `code` ``, `[text](https://...)`), links a citation's optional `url`, `PMID 12345678`, `doi:10.xxxx/...` and `doi.org` addresses in the sources table, and fills the template in one pass. Before, the script printed all text as typed and the sources had no links. Since 2026-12-11 the query of a `doi.org` address (`https://doi.org/10.xxxx/...?utm_source=...`) stays a query in the link. Before, its `?` was encoded as a character of the DOI, so the link asked doi.org for another DOI.

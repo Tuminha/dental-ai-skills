@@ -50,6 +50,11 @@ OpenAlex (gold, hybrid, green, bronze, diamond, closed, or unknown when no recor
 
 Result lines: SAVED, EXISTS, OPEN_MANUALLY (free, but the script could not download it: a
 person must open the link), NO_FREE_COPY (no free legal copy found) or NOT_FOUND.
+A paper that PubMed marks as retracted, or links to an expression of concern, gets a line
+RETRACTED or CONCERN before its result line, and the mark goes in the index column
+"notice". The mark is read from the record the script asks for anyway (PubMed, or OpenAlex
+for a paper outside PubMed, which knows retractions only). It is the state on the day of the
+run: a paper saved earlier may have been retracted since, and an empty cell is not proof.
 A run of `get` or `search --download` ends with one count line, for example:
   SAVED 12: PubMed Central 10, OpenAlex 2 | OPEN_MANUALLY 8 | NO_FREE_COPY 20
 
@@ -104,7 +109,7 @@ from pathlib import Path
 # Everything is saved under PAPERS_DIR; without it, under ./papers in the current directory
 ROOT = Path(os.environ.get("PAPERS_DIR") or "papers").expanduser().absolute()
 INDEX_FIELDS = ["saved_at", "topic", "pmid", "pmcid", "doi", "year", "first_author",
-                "journal", "title", "license", "source", "file", "sha256", "oa_status"]
+                "journal", "title", "license", "source", "file", "sha256", "oa_status", "notice"]
 # One honest identity for every request: APIs, repositories and publisher sites alike
 USER_AGENT = "dental-paper-fetch/1.0 (+https://github.com/Tuminha/dental-ai-skills)"
 # Optional contact address, sent to PubMed (email), OpenAlex and Crossref (mailto) only
@@ -113,6 +118,8 @@ EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 PMC_S3 = "https://pmc-oa-opendata.s3.amazonaws.com"
 S3_NS = {"s3": "http://s3.amazonaws.com/doc/2006-03-01/"}
 NET_ERRORS = (OSError, ValueError, http.client.HTTPException, ET.ParseError)
+# No paper PDF comes near this size; a larger answer is refused instead of filling the disk
+MAX_DOWNLOAD_BYTES = 200_000_000
 
 # Licenses that allow adapting a figure for any use, commercial included, with credit.
 OPEN_LICENSES = {"CC0", "CC BY", "PUBLIC-DOMAIN"}
@@ -141,15 +148,44 @@ class SameHostRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+class WebRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuses a redirect to an address that is not http or https. Python's own rule also
+    follows a redirect to ftp://. Used for every request without an API key."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme.lower() not in ("http", "https"):
+            raise urllib.error.HTTPError(
+                req.full_url, code, "redirect to an address that is not http or https refused",
+                headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def open_url(req, timeout, keyed=False):
+    """Open one request under the redirect rule for its kind: with an API key it stays on its
+    host, without one it stays on http and https."""
+    return urllib.request.build_opener(SameHostRedirects if keyed else WebRedirects).open(req, timeout=timeout)
+
+
 def http_get(url, timeout=60, tries=3, accept="*/*", headers=None):
+    # A link from a repository record is data from outside: open web addresses only, never a
+    # file on this computer (file://) or another protocol. open_url holds redirects to the same.
+    if urllib.parse.urlsplit(url).scheme.lower() not in ("http", "https"):
+        raise ValueError(f"only http and https addresses are opened, got: {url[:80]}")
     keyed = any(h.lower() == "authorization" for h in headers or {})
-    open_url = urllib.request.build_opener(SameHostRedirects).open if keyed else urllib.request.urlopen
     for attempt in range(tries):
         try:
             req = urllib.request.Request(
                 url, headers={"User-Agent": USER_AGENT, "Accept": accept, **(headers or {})})
-            with open_url(req, timeout=timeout) as resp:
-                return resp.read()
+            with open_url(req, timeout, keyed) as resp:
+                data = resp.read(MAX_DOWNLOAD_BYTES + 1)
+                promised = resp.headers.get("Content-Length") or ""
+            if len(data) > MAX_DOWNLOAD_BYTES:
+                raise ValueError(f"the download is over the size limit of {MAX_DOWNLOAD_BYTES:,} bytes: {url[:80]}")
+            # read() with a size returns a body that was cut short without an error, so compare
+            # it with the length the server promised: half a PDF must never be saved as a paper
+            if promised.isdigit() and len(data) < int(promised):
+                raise http.client.IncompleteRead(data, int(promised) - len(data))
+            return data
         except urllib.error.HTTPError as e:
             if e.code not in (429, 500, 502, 503, 504) or attempt == tries - 1:
                 raise
@@ -205,6 +241,15 @@ def pubmed_search(term, n, sort="relevance"):
     return r.get("idlist", []), int(r.get("count", 0))
 
 
+def pubmed_notice(record):
+    """RETRACTED, EXPRESSION OF CONCERN or "": PubMed marks a retracted paper by publication
+    type and links the notice. A correction (Erratum in) is no such mark."""
+    links = {ref.get("reftype") for ref in record.get("references") or [] if isinstance(ref, dict)}
+    if "Retracted Publication" in (record.get("pubtype") or []) or "Retraction in" in links:
+        return "RETRACTED"
+    return "EXPRESSION OF CONCERN" if "Expression of concern in" in links else ""
+
+
 def pubmed_papers(pmids):
     if not pmids:
         return []
@@ -225,6 +270,7 @@ def pubmed_papers(pmids):
             "year": (r.get("pubdate") or "")[:4],
             # PubMed names look like "Liu Z" or "van der Berg J": drop the initials
             "first_author": authors[0]["name"].rsplit(" ", 1)[0] if authors else "",
+            "notice": pubmed_notice(r),
         })
     return papers
 
@@ -275,6 +321,7 @@ def paper_from_openalex(w, doi):
         "year": str(w.get("publication_year") or ""),
         "first_author": " ".join((authors[0]["author"].get("display_name") or "").split()[-1:])
         if authors else "",
+        "notice": "RETRACTED" if w.get("is_retracted") else "",
     }
 
 
@@ -506,7 +553,8 @@ def curl_get(url, timeout=120):
     certificate, which Python cannot. -q in first place skips any curl config file, so no
     setting from there can switch the check off. --fail returns no body for an HTTP error
     page. --retry 1 repeats the transfer once after a timeout or a 5xx answer, because the
-    one publisher seen with this fault takes 30 to 60 seconds per PDF.
+    one publisher seen with this fault takes 30 to 60 seconds per PDF. --proto-redir keeps
+    redirects on http and https: curl alone would also follow one to ftp.
 
     Returns (bytes, reason). The reason is "" when curl answered or the server refused,
     "certificate" when curl is missing or its certificate check failed too, and "timeout"
@@ -516,13 +564,14 @@ def curl_get(url, timeout=120):
         return b"", "certificate"
     try:
         done = subprocess.run([curl, "-q", "-sSL", "--fail", "--retry", "1", "--max-time", str(timeout),
+                               "--max-filesize", str(MAX_DOWNLOAD_BYTES), "--proto-redir", "=http,https",
                                "-A", USER_AGENT, url], capture_output=True, timeout=2 * timeout + 10)
     except subprocess.TimeoutExpired:
         return b"", "timeout"
     except (subprocess.SubprocessError, OSError):
         return b"", ""
     if done.returncode == 0:
-        return done.stdout, ""
+        return (done.stdout, "") if len(done.stdout) <= MAX_DOWNLOAD_BYTES else (b"", "")
     if done.returncode == 28:
         return b"", "timeout"
     return b"", "certificate" if done.returncode in CURL_CERTIFICATE_EXITS else ""
@@ -987,6 +1036,18 @@ def describe(paper):
     return " | ".join(p for p in parts if p)
 
 
+def print_notice(paper):
+    """One loud line before the result line when the registry marks the paper. The paper is
+    still fetched: a reader may need it to see what a review relied on."""
+    notice = paper.get("notice")
+    if notice == "RETRACTED":
+        print(f"RETRACTED  {describe(paper)}\n"
+              f"       This paper is marked as retracted. Do not use it as valid evidence.")
+    elif notice:
+        print(f"CONCERN  {describe(paper)}\n"
+              f"       An expression of concern is linked to this paper. Read the notice before you use it.")
+
+
 # ---------- commands ----------
 
 def get_one(ident, topic, with_figures=True, show_emails=False):
@@ -998,6 +1059,7 @@ def get_one(ident, topic, with_figures=True, show_emails=False):
         return "NOT_FOUND", ""
     if note:
         print(note)
+    print_notice(paper)
     existing = find_existing(paper)
     if existing:
         print(f"EXISTS  {existing}")
@@ -1320,6 +1382,7 @@ def import_one(pdf, topic, args, seen):
               f"       To file it by hand: rename it with \"[PMID n]\", put it in the topic folder, "
               f"then run: python3 paper_fetch.py get <PMID> --topic \"{topic}\"")
         return result
+    print_notice(paper)
     existing = find_existing(paper)
     if existing or file_tag(paper) in seen["tags"]:
         where = existing or f"[{file_tag(paper)}] from an earlier file in this run"
@@ -1445,7 +1508,7 @@ def cmd_search(args):
     for p in papers:
         print(f"{p['pmid']:>9}  {p['year']:4}  {cites.get(p['pmid'], ''):>5}  "
               f"{'PMC' if p['pmcid'] else '   '}  {p['first_author'][:18]:<18}  "
-              f"{p['journal'][:22]:<22}  {p['title']}")
+              f"{p['journal'][:22]:<22}  {'[' + p['notice'] + '] ' if p.get('notice') else ''}{p['title']}")
     if not args.download:
         return 0
     print()
