@@ -1,0 +1,77 @@
+{
+ "paper": "P03",
+ "drafted_by": "claude-fable-5-2",
+ "candidates": 14,
+ "passed_the_check": 14,
+ "key_points": [
+  {
+   "id": "K1",
+   "point": "The authors treat a non-significant difference as proof the two techniques perform equally, but this small superiority trial set no equivalence margin, so a clinically relevant difference cannot be ruled out.",
+   "kind": "weakness",
+   "page": 7
+  },
+  {
+   "id": "K2",
+   "point": "Seven of 42 randomised patients (17%) did not return at three years and only completers were analysed, leaving exactly the minimum 17 per group and allowing attrition bias.",
+   "kind": "weakness",
+   "page": 5
+  },
+  {
+   "id": "K3",
+   "point": "The two arms differed in more than graft type (a vertical releasing incision and submerged healing with a second surgery only for GBR), so differences such as scarring cannot be attributed to the graft itself.",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K4",
+   "point": "The only significant finding (less scarring with CTG) is a secondary outcome with only moderate inter-rater agreement (ICC 0.508), one of many unadjusted comparisons, so it is fragile.",
+   "kind": "weakness",
+   "page": 6
+  },
+  {
+   "id": "K5",
+   "point": "The sample size was built on an admittedly arbitrary standard deviation and a 0.5 mm target difference, so the trial's real power to detect smaller but relevant differences is uncertain.",
+   "kind": "weakness",
+   "page": 4
+  },
+  {
+   "id": "K6",
+   "point": "The trial was never registered, so readers cannot verify that the primary outcome, time points and analyses were fixed in advance rather than chosen after seeing the data.",
+   "kind": "weakness",
+   "page": 9
+  },
+  {
+   "id": "K7",
+   "point": "The primary outcome was measured on superimposed digital models by a blinded examiner not involved in treatment, which reduces detection bias for the main result.",
+   "kind": "strength",
+   "page": 3
+  },
+  {
+   "id": "K8",
+   "point": "Randomisation used sealed envelopes opened by the surgeon, with no description of how the sequence was generated or whether envelopes were opaque and numbered, so allocation concealment cannot be confirmed.",
+   "kind": "weakness",
+   "page": 2
+  },
+  {
+   "id": "K9",
+   "point": "Defects were very small (about 1 mm on average) in a selected population with adequate bone and no smoking or periodontal disease, so the results do not apply to larger defects or higher-risk patients.",
+   "kind": "context",
+   "page": 3
+  },
+  {
+   "id": "K10",
+   "point": "Soft tissue profile was measured from conventional impressions poured in stone and then scanned, which adds dimensional error that matters when the changes of interest are around 1 mm.",
+   "kind": "weakness",
+   "page": 8
+  }
+ ],
+ "model_check": {
+  "checked_by": [
+   "claude-opus-5-5",
+   "claude-fable-5-2"
+  ],
+  "marked": 0,
+  "kept_by_the_owner": 0,
+  "dropped_by_the_owner": 0
+ }
+}

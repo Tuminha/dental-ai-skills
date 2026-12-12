@@ -1,6 +1,6 @@
 # With and without the skill: a blind test of Research Critic
 
-**Status on 2026-12-12: the pilot is done. The key points of 7 of the 10 papers are frozen. The other 3 lists wait for a check by two models, which replaces the owner's own check (see "Changes"). The full run has not started. There is no result yet.**
+**Status on 2026-12-12: the pilot is done. The key points of all 10 papers are frozen. For 3 of the lists, a check by two models replaced the owner's own check (see "Changes"). The full run has not started. There is no result yet.**
 
 This folder holds one test with one question:
 
@@ -155,6 +155,8 @@ Projection for the full run, not a measurement: the ten papers have 10 pages on 
 
 Measured on 2026-12-11: the key points of the other 8 papers cost 4.75 USD, 0.59 USD per paper on average. The program's count then stood at 13.01 USD.
 
+Measured on 2026-12-12: the 6 key-point checks cost 2.53 USD, 0.26 USD per call for `claude-opus-5-5` and 0.58 USD per call for `claude-fable-5-2`. The program's count then stood at 15.54 USD.
+
 The owner set a cap of 120 USD for the whole test. The program enforces it, and it refuses a higher cap. Before every call it writes down the most that the call could cost, and it refuses the call if the total could pass the cap. It also refuses to start when the measured cost per call says that the remaining calls will not fit under the cap.
 
 The program's count is on the safe side. A try that broke, ended early or hung after it started is charged at its worst case, because it may have been billed. So is a call that was running when the program itself was stopped. The real bill can be lower than the program's count. It should not be higher.
@@ -170,6 +172,7 @@ The program's count is on the safe side. A try that broke, ended early or hung a
 - 2026-12-10. Pilot round run for P02 and P09, run 1. All seven judge checks passed. The key points of P02 and P09 are frozen and added to `keypoints/`, 10 for each paper. For P09, 13 of the 14 drafted points passed the check. The measured cost is written under "Cost", and what the pilot showed about the main result is written under "Limits". No prompt and no setting was changed.
 - 2026-12-11. Key points drafted for the other 8 papers. The assistant checked every drafted point of P01, P04, P06, P08 and P10 against its paper. All 14 drafted points passed for P01, P04, P06 and P08, and 13 of 14 for P10. The key points of these five papers are frozen and added to `keypoints/`, 10 for each paper. The lists of P03, P05 and P07 are not frozen yet: they wait for the owner's check. No prompt and no setting was changed.
 - 2026-12-12. Change of plan, made before any review of P03, P05 or P07 exists. Until now the plan said that the repository owner checks the key-point lists of these three papers himself. At his request two models make that check instead: `claude-opus-5-5` and `claude-fable-5-2`, each in a call of its own that holds the paper and the 14 drafted points only (`prompts/keypoint_check.md`, stage `keypoint-check` in `run_eval.py`). He rules on every point that is not sound for both. No person reads the three lists in full. The check adds 6 calls. The drafted points, the other prompts and the settings of the other calls did not change. The 7 lists that were frozen before stay as they are.
+- 2026-12-12. The key-point check ran for P03, P05 and P07, 6 calls. Both models gave an answer that could be used for each list. Neither model marked a point: all 14 drafted points of each list are sound for both, 42 points in all. So there was no point for the owner to rule on, and no person has read these lists. The key points of the three papers are frozen and added to `keypoints/`, 10 for each paper. All 10 lists are now frozen. One reason names a gap and still calls the point sound: for drafted point 12 of P07, which is a spare and not a key point, `claude-fable-5-2` noted that the paper does not name who took the measurements during surgery. The check was not tried on a point that is known to be wrong, so this run does not show how often it would catch one. The check prompt and the settings did not change after the plan change above.
 
 ## How to run it
 

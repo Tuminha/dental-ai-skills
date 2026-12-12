@@ -1013,6 +1013,8 @@ def model_check_of(ctx: Ctx, paper: str) -> dict:
 
 def model_check_words(check: dict) -> str:
     marked = check["marked"]
+    if not marked:
+        return "checked by two models, no point marked"
     return (f"checked by two models, {marked} point{'' if marked == 1 else 's'} marked: the owner kept "
             f"{check['kept_by_the_owner']} and dropped {check['dropped_by_the_owner']}")
 

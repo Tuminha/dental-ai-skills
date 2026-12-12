@@ -1453,6 +1453,13 @@ class KeyPointCheckTests(unittest.TestCase):
         self.assertTrue(ev.keypoint_check_problems({"points": []}, ids))
         self.assertTrue(ev.keypoint_check_problems({"checks": ["D1", "D2"]}, ids))
 
+    def test_a_check_with_no_marked_point_is_said_in_plain_words(self):
+        check = {"checked_by": [OPUS, FABLE], "marked": 0, "kept_by_the_owner": 0, "dropped_by_the_owner": 0}
+        self.assertEqual(ev.model_check_words(check), "checked by two models, no point marked")
+        check.update(marked=2, kept_by_the_owner=1, dropped_by_the_owner=1)
+        self.assertEqual(ev.model_check_words(check),
+                         "checked by two models, 2 points marked: the owner kept 1 and dropped 1")
+
     def test_a_point_id_that_a_checker_wrote_loosely_is_still_read(self):
         self.assertEqual([ev.point_id(text) for text in ("D1", "d1", " D2. ", "3", "D 4", "K1", "")],
                          ["D1", "D1", "D2", "D3", "D4", "K1", ""])
