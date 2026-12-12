@@ -19,7 +19,9 @@ from common import ARMS, document_block, plain_request, r1
 
 CODE_EXECUTION_TOOL = {"type": "code_execution_20260521", "name": "code_execution"}
 REVIEW_BETAS: tuple = ()  # beta flags for both sides; empty means the normal messages API
-REVIEW_SETTINGS = {"max_tokens": 32000, "effort": "medium"}  # as in round 1
+# Each request of a review may write this much. Round 1 had 32,000 for a review with no tools; here
+# the steps in the machine and the answer share one request, and a review that is cut off loses its pair.
+REVIEW_SETTINGS = {"max_tokens": 64000, "effort": "medium"}
 MAX_CONTINUATIONS = 4  # how often a paused turn is continued before the call is kept as not usable
 REVIEW_RESERVE_USD = 5.0  # held against the cap for each request of a review; see the README on why it is flat
 OUTPUT_LIMIT = 20000  # characters of a tool's output that are kept in the record
@@ -66,6 +68,13 @@ def turn_text(blocks: list) -> str:
     return "".join(parts)
 
 
+# The first two lines of a skill's SKILL.md: a line of three dashes, then its name. An output that
+# shows them shows the start of that file. A line with the name alone (a search result) does not count.
+_FILE_START = re.compile(r"(?m)^(?:[ \t]*\d+[ \t:|]+)?---[ \t]*\r?\n(?:[ \t]*\d+[ \t:|]+)?name:[ \t]*[\"']?([\w.-]+)[\"']?[ \t]*$")
+MAX_STARTS = 50
+HEAD_LIMIT = 300  # of a file the model looked at, the first characters are kept for a person to see what it was
+
+
 def tool_log(blocks: list) -> list:
     """Every step the model ran in the machine, with what came back. Long output is cut."""
     log, by_id = [], {}
@@ -87,6 +96,12 @@ def tool_log(blocks: list) -> list:
                     result[name] = _field(content, name)[:OUTPUT_LIMIT]
             if isinstance(_field(content, "content"), str):
                 result["chars"] = len(_field(content, "content"))
+                result["head"] = _field(content, "content")[:HEAD_LIMIT]
+            # Read from the whole output, before the cut: one step can print many skill files in a row.
+            started = [name for text in (_field(content, "stdout"), _field(content, "content"))
+                       if isinstance(text, str) for name in _FILE_START.findall(text)]
+            if started:
+                result["skill_files_started"] = list(dict.fromkeys(started))[:MAX_STARTS]
             by_id[_field(block, "tool_use_id")]["result"] = result
     return log
 
@@ -130,12 +145,17 @@ def skills_used(log: list, names, scripts=()) -> dict:
     """Which skills the model opened and which of their scripts it ran, read from the steps it took.
 
     A skill counts as read when a step names its SKILL.md, in whatever folder the machine keeps the
-    skills. A script counts as run when a step starts it. Looking at a script's text is not running
-    it. The rules read the saved steps only, so they can be made better later and run again at no cost.
+    skills, or when the output of a step shows the first lines of that file. The second rule finds
+    a skill that was opened with no name in the command: after a change of folder, in a loop, or in
+    a folder with another name. A script counts as run when a step starts it. Looking at a script's
+    text is not running it. The rules read the saved steps only, so they can be made better later
+    and run again at no cost.
     """
     wanted = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
     files, ran = set(), set()
     for entry in log:
+        files.update(f"{name}/SKILL.md" for name in (entry.get("result") or {}).get("skill_files_started", [])
+                     if name in names)
         for step in _strings(entry.get("input", {})):
             if wanted:
                 for name, rest in re.findall(rf"(?<![\w.-])({wanted})/([\w./-]+)", step):

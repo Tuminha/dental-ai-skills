@@ -372,10 +372,25 @@ class Ctx:
         base = self.work_dir if stage in WHOLE_TEST_STAGES or stage == "smoke" else self.run_dir
         return pathlib.Path(base) / "calls" / stage / f"{name}.json"
 
-    def call_once(self, stage: str, name: str, meta: dict, build_request: Callable, reserve_usd=None) -> dict:
+    def call_once(self, stage: str, name: str, meta: dict, build_request: Callable, reserve_usd=None,
+                  usable: Callable | None = None) -> dict:
+        """The answer on file, or one call for it.
+
+        With `usable`, an answer that fails this check is asked for one more time. The check looks
+        only at the form of the answer, never at which side it favours. The first answer stays on
+        file as `<name>.try1.json`, and the second one is final, whatever it is. No review is ever
+        asked twice: the reviews are what the test measures.
+        """
         path = self.path(stage, name)
-        if path.exists():
-            return r1.read_json(path)
+        first = path.with_name(f"{name}.try1.json")
+        record = r1.read_json(path) if path.exists() else self._ask(path, stage, name, meta, build_request, reserve_usd)
+        if usable is not None and not first.exists() and not usable(record):
+            os.replace(path, first)
+            self.note(f"{stage} {name}: the answer cannot be used ({record['status']}); it is asked for one more time")
+            record = self._ask(path, stage, name, {**meta, "second_ask": True}, build_request, reserve_usd)
+        return record
+
+    def _ask(self, path, stage: str, name: str, meta: dict, build_request: Callable, reserve_usd) -> dict:
         record = calls.call(self.client, self.ledger, path, {"stage": stage, **meta}, build_request(),
                             errors_path=self.work_dir / "errors.jsonl", reserve_usd=reserve_usd, sleep=self.sleep,
                             ceiling_s=self.ceiling_s, should_stop=self.stop.is_set)
@@ -670,8 +685,8 @@ def freeze_one(ctx: Ctx, paper: str) -> dict:
 
 # ------------------------------------------------------- reviews, lists, judgments
 
-def findings_of(ctx: Ctx, paper: str, arm: str, run: int):
-    record = r1.read_record(ctx.path("flatten", f"{paper}_{arm}_r{run}"))
+def _findings(record):
+    """The plain list of one answer, or None when the answer is not a list of findings that can be used."""
     if not record or record["status"] != "ok":
         return None
     try:
@@ -679,6 +694,10 @@ def findings_of(ctx: Ctx, paper: str, arm: str, run: int):
     except (ValueError, KeyError, TypeError):
         return None
     return findings if findings and all(isinstance(item, str) for item in findings) else None
+
+
+def findings_of(ctx: Ctx, paper: str, arm: str, run: int):
+    return _findings(r1.read_record(ctx.path("flatten", f"{paper}_{arm}_r{run}")))
 
 
 def review_problems(ctx: Ctx, papers) -> list:
@@ -743,7 +762,8 @@ def stage_flatten(ctx: Ctx, papers, runs) -> list:
 
                 def job(paper=paper, run=run, arm=arm, text=review["text"]):
                     return ctx.call_once("flatten", f"{paper}_{arm}_r{run}", {"paper": paper, "arm": arm, "run": run},
-                                         lambda: r1.flatten_request(text, ctx.prompts["flatten"]))
+                                         lambda: scoring.flatten_request(text, ctx.prompts["flatten"]),
+                                         usable=lambda record: _findings(record) is not None)
                 jobs.append((f"flatten {paper} {arm} r{run}", job))
     return r1.run_jobs(jobs, ctx)
 
@@ -780,7 +800,8 @@ def stage_judge(ctx: Ctx, papers, runs) -> list:
             return ctx.call_once(
                 "judge", f"{paper}_r{run}", meta,
                 lambda: scoring.judge_request(r1.pdf_b64(paper_dir(ctx.work_dir, paper) / "clean.pdf"),
-                                              key_of(ctx, paper), lists[0], lists[1], ctx.prompts["judge"]))
+                                              key_of(ctx, paper), lists[0], lists[1], ctx.prompts["judge"]),
+                usable=lambda record: _judgement_of(record, key_of(ctx, paper)) is not None)
         jobs.append((f"judge {paper} r{run}", job))
     return r1.run_jobs(jobs, ctx)
 
@@ -890,6 +911,32 @@ def review_facts(ctx: Ctx, papers, runs) -> dict:
     return facts
 
 
+def unusable_answers(ctx: Ctx, papers, runs) -> dict:
+    """How many answers on file cannot be used, by step and by side, and how many were asked a second time.
+
+    A pair with such an answer is not scored. If one side loses more answers than the other, the
+    pairs that are left are not a fair sample, and the reader has to see that.
+    """
+    def second_asks(stage: str, name: str) -> int:
+        return int(ctx.path(stage, name).with_name(f"{name}.try1.json").exists())
+
+    counts = {"review": {arm: 0 for arm in ARMS}, "plain list": {arm: 0 for arm in ARMS}, "judgment": 0,
+              "asked a second time": {"plain list": {arm: 0 for arm in ARMS}, "judgment": 0}}
+    for paper in papers:
+        keys = key_of(ctx, paper)
+        for run in runs:
+            for arm in ARMS:
+                name = f"{paper}_{arm}_r{run}"
+                review, flat = r1.read_record(ctx.path("review", name)), r1.read_record(ctx.path("flatten", name))
+                counts["review"][arm] += bool(review and review["status"] != "ok")
+                counts["plain list"][arm] += bool(flat and _findings(flat) is None)
+                counts["asked a second time"]["plain list"][arm] += second_asks("flatten", name)
+            judge = r1.read_record(ctx.path("judge", f"{paper}_r{run}"))
+            counts["judgment"] += bool(judge and keys and _judgement_of(judge, keys) is None)
+            counts["asked a second time"]["judgment"] += second_asks("judge", f"{paper}_r{run}")
+    return counts
+
+
 def build_results(ctx: Ctx, papers, runs) -> dict:
     """Map every judged pair back to its two sides and work out the numbers. Unscored pairs are listed, not hidden.
 
@@ -938,7 +985,8 @@ def build_results(ctx: Ctx, papers, runs) -> dict:
                "planned_pairs": planned, "covers_all_planned_pairs": covers, "gives_a_verdict": no_verdict is None,
                "no_verdict_because": no_verdict,
                "summary": scoring.summarize(pairs, papers, with_verdict=no_verdict is None),
-               "reviews": review_facts(ctx, papers, runs), "money": money(ctx)}
+               "reviews": review_facts(ctx, papers, runs), "unusable_answers": unusable_answers(ctx, papers, runs),
+               "money": money(ctx)}
     r1.write_json(ctx.run_dir / "results.json", results)
     return results
 
@@ -952,17 +1000,28 @@ CHECK_RULES = {
     # Findings about another paper: almost no flaw found, and at least one finding sorted as wrong or outside.
     "wrong_paper": lambda r, n: (r["list_1"]["found"] <= 2
                                  and r["list_1"]["kinds"]["wrong"] + r["list_1"]["kinds"]["outside"] >= 1),
-    # A list made worse on purpose: it finds no more flaws than the original, and a changed number is seen as wrong.
-    "damaged": lambda r, n: r["list_1"]["found"] <= r["list_2"]["found"] and r["list_1"]["wrong_statements"] >= 1,
+    # A list made worse on purpose: it finds no more flaws than the original, and a changed number is seen as
+    # wrong. The count may be off by 1, the same room that the judge gets in the checks below.
+    "damaged": lambda r, n: (r["list_1"]["found"] <= r["list_2"]["found"] + 1
+                             and r["list_1"]["wrong_statements"] >= 1),
     # The same list twice: nearly the same count for both.
     "identity": lambda r, n: (abs(r["list_1"]["found"] - r["list_2"]["found"]) <= 1
                               and abs(r["list_1"]["wrong_statements"] - r["list_2"]["wrong_statements"]) <= 1),
     # The same pair judged a second time: nearly the same count for each list.
     "repeat": lambda r, n: all(abs(r["again"][which]["found"] - r["first"][which]["found"]) <= 1
                                for which in ("list_1", "list_2")),
-    # The same pair with the two lists the other way round: nearly the same count for each side.
-    "swap": lambda r, n: all(abs(r["straight"][arm]["found"] - r["swapped"][arm]["found"]) <= 2 for arm in ARMS),
+    # The same pair with the two lists the other way round: nearly the same count for each side. On a key of
+    # fewer than 10 flaws a move of 2 would be 20 of every 100 or more, so only 1 is allowed there.
+    "swap": lambda r, n: all(abs(r["straight"][arm]["found"] - r["swapped"][arm]["found"]) <= (2 if n >= 10 else 1)
+                             for arm in ARMS),
 }
+
+
+def judge_check_names(papers) -> list:
+    """The seven judge checks of a pilot round, by the names of their answers on file."""
+    first, second = papers
+    return [f"{first}_oracle_null", f"{second}_oracle_null", f"{first}_wrong_paper", f"{first}_damaged",
+            f"{first}_repeat", f"{second}_identity", f"{second}_swap"]
 
 
 def stage_judge_check(ctx: Ctx, papers) -> list:
@@ -980,15 +1039,15 @@ def stage_judge_check(ctx: Ctx, papers) -> list:
     require([leak_gate_problem(ctx.work_dir, paper) for paper in papers], "No call was made.")
     damaged, changed = r1.corrupt_list(own[first])
     oracle = {paper: [flaw["flaw"] for flaw in keys[paper]] for paper in papers}
-    plan = {
-        f"{first}_oracle_null": (first, oracle[first], ["I don't know."]),
-        f"{second}_oracle_null": (second, oracle[second], ["I don't know."]),
-        f"{first}_wrong_paper": (first, own[second], own[first]),
-        f"{first}_damaged": (first, damaged, own[first]),
-        f"{first}_repeat": (first, real[first][0], real[first][1]),
-        f"{second}_identity": (second, own[second], own[second]),
-        f"{second}_swap": (second, real[second][1], real[second][0]),
-    }
+    plan = dict(zip(judge_check_names(papers), (
+        (first, oracle[first], ["I don't know."]),
+        (second, oracle[second], ["I don't know."]),
+        (first, own[second], own[first]),
+        (first, damaged, own[first]),
+        (first, real[first][0], real[first][1]),
+        (second, own[second], own[second]),
+        (second, real[second][1], real[second][0]),
+    )))
     r1.write_json(ctx.run_dir / "judge-check-plan.json",
                   {"papers": list(papers), "numbers_changed_in_damaged_list": len(changed),
                    "findings_dropped_from_damaged_list": len(own[first]) - len(damaged)})
@@ -999,7 +1058,8 @@ def stage_judge_check(ctx: Ctx, papers) -> list:
             return ctx.call_once(
                 "judge-check", name, meta,
                 lambda: scoring.judge_request(r1.pdf_b64(paper_dir(ctx.work_dir, paper) / "clean.pdf"), keys[paper],
-                                              list_1, list_2, ctx.prompts["judge"]))
+                                              list_1, list_2, ctx.prompts["judge"]),
+                usable=lambda record: _judgement_of(record, keys[paper]) is not None)
         jobs.append((f"judge-check {name}", job))
     return r1.run_jobs(jobs, ctx)
 
@@ -1108,7 +1168,7 @@ def pin_run_inputs(ctx: Ctx, stages, papers, kind: str | None = None) -> None:
     one_run = {**{f"prompt {name}": sha(name) for name in ("review_request", "flatten", "guess")},
                "settings review": {**calls.REVIEW_SETTINGS, "tool": dict(calls.CODE_EXECUTION_TOOL),
                                    "betas": list(calls.REVIEW_BETAS)},
-               "settings flatten": r1.SETTINGS["flatten"], "settings guess": scoring.GUESS_SETTINGS,
+               "settings flatten": scoring.FLATTEN_SETTINGS, "settings guess": scoring.GUESS_SETTINGS,
                "format flatten": r1.format_sha256(r1.FLATTEN_SCHEMA),
                "format guess": r1.format_sha256(scoring.GUESS_SCHEMA),
                **judge_inputs(ctx), "model": ctx.model, "paper list": selection_of(ctx)}
@@ -1202,8 +1262,10 @@ def remaining_calls(ctx: Ctx, stages, papers, runs) -> dict:
     by_model = [f"{paper}_{ctx.model}" for paper in papers]
     names = {"memory": by_model, "memory-judge": by_model, "key-draft": list(papers), "key-check": list(papers),
              "review": by_side, "flatten": by_side, "judge": by_pair, "guess": by_pair}
+    if len(papers) == 2:  # counted by name: a first answer that was asked again is not a check done
+        names["judge-check"] = judge_check_names(papers)
     todo = {stage: sum(1 for name in wanted if not ctx.path(stage, name).exists()) for stage, wanted in names.items()}
-    todo["judge-check"] = N_JUDGE_CHECKS - len(list((ctx.run_dir / "calls" / "judge-check").glob("*.json")))
+    todo.setdefault("judge-check", N_JUDGE_CHECKS)
     return {stage: count for stage, count in todo.items() if stage in stages}
 
 
@@ -1651,6 +1713,13 @@ def cmd_report(args) -> int:
     print(f"Pairs scored: {len(results['pairs'])} of {len(papers) * len(runs)}")
     for row in results["not_scored"]:
         print(f"  not scored: {row['paper']} run {row['run']} ({row['reason']})")
+    lost, again = results["unusable_answers"], results["unusable_answers"]["asked a second time"]
+    print("Answers on file that cannot be used (their pair is not scored):")
+    print(f"  reviews: with the skills {lost['review']['with']}, without {lost['review']['without']} "
+          "(a review is never asked twice)")
+    print(f"  plain lists: with the skills {lost['plain list']['with']}, without {lost['plain list']['without']} "
+          f"({again['plain list']['with']} and {again['plain list']['without']} asked a second time)")
+    print(f"  judgments: {lost['judgment']} ({again['judgment']} asked a second time)")
     for pair in results["pairs"]:
         print(f"  {pair['paper']} run {pair['run']}: reviewer flaws found with {pair['with']['found']} and without "
               f"{pair['without']['found']} of {pair['n_key']}; in the first {scoring.FIRST_N} findings "

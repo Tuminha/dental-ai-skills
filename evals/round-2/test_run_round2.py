@@ -53,7 +53,7 @@ class FakeApi:
     """Answers every kind of request of round 2 from the text of the request, the way a model would."""
 
     def __init__(self, test, **flags):
-        self.test, self.flags = test, flags
+        self.test, self.flags, self.spent = test, flags, set()
         self.client = FakeClient(responder=self.respond)
         self.client.models = SimpleNamespace(
             list=lambda **kwargs: [SimpleNamespace(id=common.REVIEW_MODEL), SimpleNamespace(id=common.JUDGE_MODEL)],
@@ -64,6 +64,13 @@ class FakeApi:
         data = request["messages"][0]["content"][0]["source"]["data"]
         return self.test.paper_of_pdf[data]
 
+    def first_time(self, flag, what):
+        """True for the first request about `what` when the flag names it: the first answer is bad, the next is not."""
+        if what not in self.flags.get(flag, ()) or (flag, what) in self.spent:
+            return False
+        self.spent.add((flag, what))
+        return True
+
     def respond(self, request):
         schema = request.get("output_config", {}).get("format", {}).get("schema")
         model, text = request["model"], r1.request_text(request)
@@ -71,9 +78,15 @@ class FakeApi:
             return self.review(request)
         if schema == r1.FLATTEN_SCHEMA:
             paper, arm = re.search(r"APPRAISAL (R\d+) (without|with)\b", text).groups()
+            if (paper, arm) in self.flags.get("bad_list", ()) or self.first_time("bad_list_once", (paper, arm)):
+                return fake_message('{"findings": ["cut off in the mid', model=model, stop_reason="max_tokens")
             return fake_message(json.dumps({"findings": own_findings(paper, arm)}), model=model)
         if schema == scoring.JUDGE_SCHEMA:
-            return fake_message(json.dumps(self.judge(self.paper_of(request), text)), model=model)
+            paper, judgement = self.paper_of(request), self.judge(self.paper_of(request), text)
+            says_nothing = "<list_2>\n1. I don't know.\n</list_2>" in text
+            if self.first_time("bad_null_once" if says_nothing else "bad_pointer_once", paper):
+                judgement["key_flaws"][0].update(list_1="found", list_1_finding=99)
+            return fake_message(json.dumps(judgement), model=model)
         if schema == scoring.GUESS_SCHEMA:
             return fake_message(json.dumps({"guess": "list_1", "why": "It is longer."}), model=model)
         if schema == answer_key.KEY_DRAFT_SCHEMA:
@@ -463,6 +476,84 @@ class SmallRoundTests(Work):
         self.assertIn("answer key R01", str(code))
         self.assertEqual(len(api.client.requests), asked)
 
+    def asked(self, api, schema=None):
+        return [request for request in api.client.requests
+                if (request.get("output_config", {}).get("format", {}).get("schema") == schema if schema
+                    else "tools" in request)]
+
+    def test_every_step_has_room_for_a_long_answer(self):
+        api = FakeApi(self)
+        self.run_stages(api, ROUND)
+        self.assertEqual({request["max_tokens"] for request in self.asked(api)}, {64000})
+        self.assertEqual({request["max_tokens"] for request in self.asked(api, r1.FLATTEN_SCHEMA)}, {48000})
+        self.assertEqual({request["max_tokens"] for request in self.asked(api, scoring.JUDGE_SCHEMA)}, {64000})
+        pinned = r1.read_json(self.work / "runs" / "pilot" / "inputs.json")
+        self.assertEqual(pinned["settings flatten"], {"model": common.JUDGE_MODEL, "max_tokens": 48000, "effort": "medium"})
+        self.assertEqual(pinned["settings review"]["max_tokens"], 64000)
+
+    def test_a_plain_list_that_cannot_be_used_is_asked_for_one_more_time(self):
+        api = FakeApi(self, bad_list_once={("R01", "with")})
+        code, out = self.run_stages(api, ROUND)
+        self.assertEqual(code, 0, out)
+        folder = self.work / "runs" / "pilot" / "calls" / "flatten"
+        self.assertEqual(r1.read_json(folder / "R01_with_r1.try1.json")["status"], "truncated")
+        second = r1.read_json(folder / "R01_with_r1.json")
+        self.assertEqual((second["status"], second["meta"]["second_ask"]), ("ok", True))
+        self.assertEqual(len(self.asked(api, r1.FLATTEN_SCHEMA)), 5)
+        results = self.results()[0]
+        self.assertEqual(results["not_scored"], [])
+        self.assertEqual(results["unusable_answers"]["asked a second time"],
+                         {"plain list": {"with": 1, "without": 0}, "judgment": 0})
+
+    def test_a_second_answer_is_final_whatever_it_is(self):
+        api = FakeApi(self, bad_list={("R01", "with")})
+        self.run_stages(api, ROUND)
+        self.assertEqual(len(self.asked(api, r1.FLATTEN_SCHEMA)), 5)
+        self.run_stages(api, ROUND)  # a later start does not ask a third time
+        self.assertEqual(len(self.asked(api, r1.FLATTEN_SCHEMA)), 5)
+        results, out = self.results()
+        self.assertEqual(results["not_scored"],
+                         [{"paper": "R01", "run": 1, "reason": "plain list with: truncated", "not_made": False}])
+        self.assertEqual(results["unusable_answers"],
+                         {"review": {"with": 0, "without": 0}, "plain list": {"with": 1, "without": 0}, "judgment": 0,
+                          "asked a second time": {"plain list": {"with": 1, "without": 0}, "judgment": 0}})
+        self.assertIn("plain lists: with the skills 1, without 0", out)
+
+    def test_a_first_answer_from_an_earlier_start_gets_its_second_ask_at_the_next_start(self):
+        api = FakeApi(self, bad_list_once={("R01", "with")})
+        self.run_stages(api, "review")
+        folder = self.work / "runs" / "pilot" / "calls" / "flatten"
+        folder.mkdir(parents=True)
+        cut = FakeApi(self, bad_list={("R01", "with")})
+        rr.stage_flatten(self.ctx(cut.client), ["R01"], [1])  # as left by a start that could not ask again
+        (folder / "R01_with_r1.try1.json").rename(folder / "R01_with_r1.json")
+        (folder / "R01_without_r1.json").unlink()
+        code, out = self.run_stages(FakeApi(self), "flatten")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r1.read_json(folder / "R01_with_r1.json")["status"], "ok")
+        self.assertTrue((folder / "R01_with_r1.try1.json").exists())
+
+    def test_a_judgment_that_fails_its_checks_is_asked_for_one_more_time(self):
+        api = FakeApi(self, bad_pointer_once={"R01"})
+        code, out = self.run_stages(api, ROUND)
+        self.assertEqual(code, 0, out)
+        folder = self.work / "runs" / "pilot" / "calls" / "judge"
+        self.assertIn("99", r1.read_json(folder / "R01_r1.try1.json")["text"])
+        results, out = self.results()
+        self.assertEqual([pair["paper"] for pair in results["pairs"]], ["R01", "R02"])
+        self.assertEqual(results["unusable_answers"]["judgment"], 0)
+        self.assertEqual(results["unusable_answers"]["asked a second time"]["judgment"], 1)
+        self.assertIn("judgments: 0 (1 asked a second time)", out)
+
+    def test_a_review_that_cannot_be_used_is_never_asked_again(self):
+        api = FakeApi(self, empty={("R02", "without")})
+        self.run_stages(api, ROUND)
+        self.run_stages(api, ROUND)
+        self.assertEqual(len(self.asked(api)), 4)
+        results, out = self.results()
+        self.assertEqual(results["unusable_answers"]["review"], {"with": 0, "without": 1})
+        self.assertIn("reviews: with the skills 0, without 1", out)
+
     def test_the_judge_checks_run_only_on_run_1_of_the_two_pilot_papers(self):
         api = FakeApi(self)
         self.run_stages(api, ROUND)
@@ -704,6 +795,22 @@ class FullRunTests(Work):
         self.assertIn("does not fit under the cap", out)
         self.assertEqual(len(api.client.requests), asked)
 
+    def test_a_judge_check_that_cannot_be_used_is_asked_for_one_more_time(self):
+        api = FakeApi(self, bad_null_once={"R01"})
+        self.assertEqual(self.run_stages(api, ROUND + ",judge-check")[0], 0)
+        folder = self.work / "runs" / "pilot" / "calls" / "judge-check"
+        self.assertTrue((folder / "R01_oracle_null.try1.json").exists())
+        code, out = self.main("check-report", "--run-name", "pilot")
+        self.assertEqual((code, out.count(": passed")), (0, 7), out)
+
+    def test_a_first_answer_that_was_asked_again_is_not_a_judge_check_done(self):
+        api = FakeApi(self, bad_null_once={"R01"})
+        self.run_stages(api, ROUND + ",judge-check")
+        ctx = self.ctx()
+        self.assertEqual(rr.remaining_calls(ctx, ["judge-check"], self.PAPERS, [1]), {"judge-check": 0})
+        (self.work / "runs" / "pilot" / "calls" / "judge-check" / "R02_swap.json").unlink()
+        self.assertEqual(rr.remaining_calls(ctx, ["judge-check"], self.PAPERS, [1]), {"judge-check": 1})
+
     def test_a_judge_check_without_a_result_is_not_a_pass(self):
         api = FakeApi(self)
         self.run_stages(api, ROUND + ",judge-check")
@@ -750,10 +857,16 @@ class JudgeCheckRuleTests(unittest.TestCase):
         self.assertTrue(rules["repeat"]({"again": pair(3, 1), "first": pair(4, 1)}, 5))
         self.assertFalse(rules["repeat"]({"again": pair(3, 1), "first": pair(5, 1)}, 5))
         self.assertFalse(rules["repeat"]({"again": pair(3, 3), "first": pair(3, 1)}, 5))
+
+    def test_a_swap_may_move_a_count_by_one_on_a_short_key_and_by_two_on_a_long_one(self):
+        rules = rr.CHECK_RULES
         sides = lambda a, b: {"with": self.side(a), "without": self.side(b)}  # noqa: E731
-        self.assertTrue(rules["swap"]({"straight": sides(3, 1), "swapped": sides(5, 0)}, 5))
-        self.assertFalse(rules["swap"]({"straight": sides(3, 1), "swapped": sides(0, 1)}, 5))
-        self.assertFalse(rules["swap"]({"straight": sides(3, 0), "swapped": sides(3, 3)}, 5))
+        self.assertTrue(rules["swap"]({"straight": sides(3, 1), "swapped": sides(4, 0)}, 5))
+        self.assertFalse(rules["swap"]({"straight": sides(3, 1), "swapped": sides(5, 1)}, 5))  # 2 of 5 flaws is too much
+        self.assertFalse(rules["swap"]({"straight": sides(3, 1), "swapped": sides(5, 1)}, 9))
+        self.assertTrue(rules["swap"]({"straight": sides(3, 1), "swapped": sides(5, 0)}, 10))
+        self.assertFalse(rules["swap"]({"straight": sides(3, 1), "swapped": sides(0, 1)}, 10))
+        self.assertFalse(rules["swap"]({"straight": sides(3, 0), "swapped": sides(3, 3)}, 12))
 
     def test_a_list_that_says_nothing_must_not_get_a_wrong_way_grade(self):
         answer = {"list_1": self.side(5), "list_2": self.side(0, wrong_way=1)}
@@ -769,7 +882,8 @@ class JudgeCheckRuleTests(unittest.TestCase):
         self.assertFalse(rules["wrong_paper"]({"list_1": self.side(3, wrong=1), "list_2": self.side(4)}, 5))
         self.assertFalse(rules["wrong_paper"]({"list_1": self.side(1), "list_2": self.side(4)}, 5))
         self.assertTrue(rules["damaged"]({"list_1": self.side(2, wrong=1), "list_2": self.side(3)}, 5))
-        self.assertFalse(rules["damaged"]({"list_1": self.side(4, wrong=1), "list_2": self.side(3)}, 5))
+        self.assertTrue(rules["damaged"]({"list_1": self.side(4, wrong=1), "list_2": self.side(3)}, 5))  # the same 1 as elsewhere
+        self.assertFalse(rules["damaged"]({"list_1": self.side(5, wrong=1), "list_2": self.side(3)}, 5))
         self.assertFalse(rules["damaged"]({"list_1": self.side(2), "list_2": self.side(3)}, 5))
         self.assertTrue(rules["identity"]({"list_1": self.side(3, wrong=1), "list_2": self.side(4)}, 5))
         self.assertFalse(rules["identity"]({"list_1": self.side(2), "list_2": self.side(4)}, 5))

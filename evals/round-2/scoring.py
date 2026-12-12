@@ -20,7 +20,10 @@ FIRST_N = 10  # the fairness number counts only a flaw found in the first findin
 MIN_PAIRS_PER_PAPER = 2
 ALPHA = 0.05
 MAX_EXACT_PAPERS = 20  # the exact test tries every pattern of signs, which doubles with each paper
-JUDGE_SETTINGS = {"model": JUDGE_MODEL, "max_tokens": 32000, "effort": "high"}
+# The limits leave room for the longest review: a list or a judgment that is cut off cannot be used,
+# and the long reviews are the ones most at risk. The cost follows the tokens that are written, not the limit.
+FLATTEN_SETTINGS = {"model": JUDGE_MODEL, "max_tokens": 48000, "effort": "medium"}
+JUDGE_SETTINGS = {"model": JUDGE_MODEL, "max_tokens": 64000, "effort": "high"}
 GUESS_SETTINGS = {"model": JUDGE_MODEL, "max_tokens": 8000, "effort": "medium"}
 
 _TEXT = {"type": "string"}
@@ -68,6 +71,13 @@ def judge_request(pdf_b64: str, key_flaws: list, list_1: list, list_2: list, ins
     text = f"{instructions}\n\n{key_block(key_flaws)}\n\n{lists_block(list_1, list_2)}"
     return plain_request(JUDGE_SETTINGS["model"], [document_block(pdf_b64), {"type": "text", "text": text}],
                          max_tokens=JUDGE_SETTINGS["max_tokens"], effort=JUDGE_SETTINGS["effort"], schema=JUDGE_SCHEMA)
+
+
+def flatten_request(review_text: str, template: str) -> dict:
+    """The request that rewrites one review as a plain list. The words and the format are round 1's."""
+    return plain_request(FLATTEN_SETTINGS["model"], template.replace("{review}", review_text),
+                         max_tokens=FLATTEN_SETTINGS["max_tokens"], effort=FLATTEN_SETTINGS["effort"],
+                         schema=r1.FLATTEN_SCHEMA)
 
 
 def guess_request(list_1: list, list_2: list, instructions: str) -> dict:

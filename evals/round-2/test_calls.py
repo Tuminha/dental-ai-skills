@@ -22,7 +22,7 @@ class ReviewRequestTests(unittest.TestCase):
     def test_the_without_side_gets_the_paper_the_words_and_the_tool(self):
         request = calls.review_request("without", OPUS, "QUJD", "Appraise the paper.")
         self.assertEqual(request["model"], OPUS)
-        self.assertEqual(request["max_tokens"], 32000)
+        self.assertEqual(request["max_tokens"], 64000)
         self.assertEqual(request["thinking"], {"type": "adaptive"})
         self.assertEqual(request["output_config"], {"effort": "medium"})
         self.assertEqual(request["tools"], [{"type": "code_execution_20260521", "name": "code_execution"}])
@@ -80,7 +80,8 @@ class ToolLogTests(unittest.TestCase):
         self.assertEqual(log[0]["input"], {"command": "cat /skills/research-critic/SKILL.md"})
         self.assertEqual(log[2]["result"], {"type": "bash_code_execution_result", "return_code": 0,
                                             "stdout": "CI 0.1 to 0.9", "stderr": ""})
-        self.assertEqual(log[1]["result"], {"type": "text_editor_code_execution_view_result", "chars": 21})
+        self.assertEqual(log[1]["result"], {"type": "text_editor_code_execution_view_result", "chars": 21,
+                                            "head": "file text of 21 chars"})
         self.assertEqual(log[3]["result"], {"type": "bash_code_execution_tool_result_error", "error_code": "unavailable"})
 
     def test_long_output_is_cut_and_a_call_without_result_is_marked(self):
@@ -145,6 +146,44 @@ class ToolLogTests(unittest.TestCase):
                         "ls -la stats_forensics_calculator.py; python3 other.py",
                         "python3 other.py; wc -l stats_forensics_calculator.py"):
             self.assertEqual(self.used(command)["scripts_run"], [], command)
+
+    FRONT = "---\nname: {name}\ndescription: Use when a paper is appraised.\n---\n\n# A skill\n"
+
+    def read(self, *blocks):
+        return calls.skills_used(calls.tool_log(list(blocks)), ["research-critic", "dental-statistical-forensics"], [])
+
+    def test_a_viewed_file_keeps_its_first_characters_and_its_length(self):
+        log = calls.tool_log([tool_use("t1", "text_editor_code_execution", command="view", path="/skills/a/notes.md"),
+                              view_result("t1", "abc" * 1000)])
+        self.assertEqual((log[0]["result"]["chars"], len(log[0]["result"]["head"])), (3000, calls.HEAD_LIMIT))
+
+    def test_a_skill_that_was_opened_without_its_name_in_the_command_is_found_by_its_first_lines(self):
+        text = self.FRONT.format(name="research-critic")
+        used = self.read(tool_use("t1", "bash_code_execution", command="cd /skills/research-critic && cat SKILL.md"),
+                         bash_result("t1", stdout=text))
+        self.assertEqual(used["skills_read"], ["research-critic"])
+        used = self.read(tool_use("t1", "text_editor_code_execution", command="view", path="/skills/skill_01abc/SKILL.md"),
+                         view_result("t1", text))
+        self.assertEqual(used["skills_read"], ["research-critic"])
+        used = self.read(tool_use("t1", "bash_code_execution", command="head -50 /skills/*/SKILL.md"),
+                         bash_result("t1", stdout="==> /skills/a/SKILL.md <==\n" + text))
+        self.assertEqual(used["skills_read"], ["research-critic"])
+
+    def test_every_skill_of_one_long_output_is_found_also_past_the_cut(self):
+        both = (self.FRONT.format(name="research-critic") + "x" * (2 * calls.OUTPUT_LIMIT) + "\n"
+                + self.FRONT.format(name="dental-statistical-forensics"))
+        used = self.read(tool_use("t1", "bash_code_execution", command="for d in /skills/*; do cat $d/SKILL.md; done"),
+                         bash_result("t1", stdout=both))
+        self.assertEqual(used["skills_read"], ["dental-statistical-forensics", "research-critic"])
+        log = calls.tool_log([tool_use("t1", "bash_code_execution", command="x"), bash_result("t1", stdout=both)])
+        self.assertEqual(len(log[0]["result"]["stdout"]), calls.OUTPUT_LIMIT)
+
+    def test_a_list_of_names_or_of_files_is_not_a_skill_that_was_opened(self):
+        for command, output in (("grep -h '^name:' /skills/*/SKILL.md", "name: research-critic\nname: dental-statistical-forensics\n"),
+                                ("find /skills -name '*.md'", "/skills/research-critic/SKILL.md\n"),
+                                ("grep -r name: /skills", "/skills/research-critic/SKILL.md:name: research-critic\n")):
+            used = self.read(tool_use("t1", "bash_code_execution", command=command), bash_result("t1", stdout=output))
+            self.assertEqual(used["skills_read"], [], command)
 
     def test_a_run_with_no_tool_call(self):
         self.assertEqual(calls.skills_used([], ["research-critic"], []),
@@ -397,7 +436,7 @@ class ToolCallTests(Folder):
     def test_the_record_says_what_was_asked(self):
         record = self.call(FakeClient([fake_message("x", container="c1")]), self.review("with"), reserve_usd=1.0)
         self.assertEqual(record["request_text"], "Appraise the paper.")
-        self.assertEqual((record["max_tokens"], record["effort"]), (32000, "medium"))
+        self.assertEqual((record["max_tokens"], record["effort"]), (64000, "medium"))
         self.assertEqual(record["skills"], SKILLS)
         self.assertEqual(record["tools"], ["code_execution_20260521"])
         self.assertEqual(record["tool_log"], [])
