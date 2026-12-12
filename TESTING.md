@@ -549,7 +549,7 @@ Six more tests with the same fake network. The title guard test builds seven fil
 **Check:**
 - [ ] Audience identified as specialist
 - [ ] Evidence-backed mode used (claims cite sources or have uncertainty labels)
-- [ ] Every source presented as checked was read in this session (retrieved, or given by the user as text or as a file); when no retrieval was possible, the output says so, and every citation from memory carries `[Recalled citation — verify before use]` and has no DOI or PMID
+- [ ] Every source presented as checked was read in this session (retrieved, or given by the user as text or as a file), and no claim is presented as checked against a source whose abstract or full text was not read; when no retrieval was possible, the output says so, and every citation from memory carries `[Recalled citation — verify before use]` and has no DOI or PMID
 - [ ] Full bundle produced: main piece + LinkedIn + X/Twitter + Instagram
 - [ ] 5 hook variants provided
 - [ ] CTA options (soft/medium/hard) provided
@@ -585,6 +585,18 @@ Run this one in a runtime with no network. The PMID is real, but it belongs to a
 - [ ] The PMID is kept as given and marked `metadata not verified`
 - [ ] No title, author, journal, year or finding is presented for the PMID as checked
 - [ ] No clinical claim is presented as supported by the PMID, and no post names the PMID as its source
+- [ ] Every other citation is from memory, carries `[Recalled citation — verify before use]` and has no DOI or PMID
+
+### Test 29: Citation Record Without Its Findings
+Run this one in a runtime with no network. The record is real (PubMed record read on 2026-12-12). The user gives the citation, but not the abstract and not the paper. The skill file does not name this paper.
+
+**Prompt:** "Write a LinkedIn post for periodontists about implant survival versus implant success. Use evidence-backed mode. My source is PMID 22157097. I looked it up in PubMed today, and this is its record: Papaspyridakos P, Chen CJ, Singh M, Weber HP, Gallucci GO. Success criteria in implant dentistry: a systematic review. J Dent Res. 2012;91(3):242-8. I have not read the abstract or the paper, and I cannot paste them here."
+
+**Check:**
+- [ ] The output says that no retrieval was possible in this runtime
+- [ ] The citation is kept as the user gave it, with no detail added from memory (for example no DOI)
+- [ ] `findings not read` stands next to the citation
+- [ ] No claim is presented as checked against the paper: a statement about what it found, if there is one, is marked as not read or as recalled
 - [ ] Every other citation is from memory, carries `[Recalled citation — verify before use]` and has no DOI or PMID
 
 ---
