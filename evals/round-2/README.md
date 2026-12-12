@@ -246,6 +246,7 @@ The full run starts only when all seven checks pass. A check with no result does
 - The leak check does not read text inside pictures. The look by eye covers three pages of each paper.
 - The count of opened skills is a lower bound.
 - Only one of the 9 skills' jobs is tested: the appraisal of one paper.
+- The judge's sorting of findings into "important" and "small" moves between two judgments of the same list. In the judge checks of the pilot round, one list got 15 important findings outside the key in one judgment and 29 in the other. The count of reviewer flaws found did not move in any check. So the count of important findings outside the key is a rough figure.
 - The uploaded copy of a skill may lack front matter keys that the API does not take. If so, the keys are named under "Changes".
 
 Not part of this round's program yet, each to be listed under "Changes" before it runs: a second judge from another company on one pair per paper, a second review model (`claude-sonnet-5-5`), and a part with planted number errors.
@@ -253,6 +254,9 @@ Not part of this round's program yet, each to be listed under "Changes" before i
 ## Cost
 
 The program counts tokens at the published prices and stops at the cap. The bill of the API account is the final figure. Planned caps: a first cap for the first try, the memory check, the answer keys of all 10 papers and the pilot round; then a second cap for the full run, set from the measured cost of the pilot. The owner sets each cap before it is used. The caps and the measured costs are added here.
+
+- First cap, set by the owner on 2026-12-12: 45 USD. Used for the first try, the memory check, the 10 answer keys and the pilot round with its seven judge checks. The ledger stands at 32.84 USD: 20.00 USD for finished calls and 12.84 USD held for five tries that broke after they started (no answer for 5 to 10 minutes, on an unstable network).
+- Measured in the pilot round, for one pair: two reviews 0.75 and 0.38 USD, two plain lists 0.36 and 0.21 USD, the judge 1.52 USD, the guess 0.10 USD. That is about 3.3 USD for a pair and about 100 USD for the 30 pairs of the full run, before any broken try.
 
 ## Data
 
@@ -265,6 +269,7 @@ The program counts tokens at the published prices and stops at the cap. The bill
 - 2026-12-12. Plan written, before any paid call.
 - 2026-12-12. A second assistant reviewed the program and this plan, still before any paid call. After that review the plan says more exactly: when a run gives a verdict, what the leak check looks for, the one second ask for a helper step, the output limits, the room of the judge checks, and that all answer keys are frozen before the pilot round.
 - 2026-12-12. The 10 answer keys were frozen (139 flaws) and the pilot round was started. During the pilot round another assistant reviewed the program a second time. Three rules were made exact, before the full run. (1) Reviews by a model other than the one that the papers were checked for in the memory check are refused in this work folder. (2) The report names the model that the run was made with, not the one named on the command line of the report. (3) A script counts as run only when it was started with work to do: a start that only asks for its help text is counted apart, and code that opens the file of a script reads it. Rule 3 changes what the report says about the pilot reviews; their saved steps are unchanged, and the pilot report was made again. No prompt, setting, answer key or paper changed.
+- 2026-12-12. The pilot round ended. All seven judge checks passed. Its two pairs are not counted in the result.
 
 ## How to run it
 

@@ -137,8 +137,13 @@ class ToolLogTests(unittest.TestCase):
                         "cd scripts && python -m stats_forensics_calculator ci",
                         "PYTHONPATH=/skills/x python3.11 stats_forensics_calculator.py",
                         "python3 -c 'import stats_forensics_calculator as calc; print(calc)'",
-                        'python3 - <<EOF\nimport subprocess\nsubprocess.run(["python3", "stats_forensics_calculator.py", "ci"])\nEOF'):
-            self.assertEqual(self.used(command)["scripts_run"], [self.CALC], command)
+                        'python3 - <<EOF\nimport subprocess\nsubprocess.run(["python3", "stats_forensics_calculator.py", "ci"])\nEOF',
+                        "python3 stats_forensics_calculator.py ci --mean 1  # see --help for the options",
+                        "python3 -c \"exec(open('stats_forensics_calculator.py').read())\" ci --mean 1",
+                        "python3 -c \"import runpy; runpy.run_path('/skills/dental-statistical-forensics/scripts/"
+                        "stats_forensics_calculator.py', run_name='__main__')\""):
+            used = self.used(command)
+            self.assertEqual((used["scripts_run"], used["scripts_help_only"]), ([self.CALC], []), command)
 
     def test_looking_at_a_script_is_not_running_it(self):
         for command in ("cat /skills/dental-statistical-forensics/scripts/stats_forensics_calculator.py",
@@ -147,7 +152,9 @@ class ToolLogTests(unittest.TestCase):
                         "python3 other.py; wc -l stats_forensics_calculator.py",
                         "python3 -c \"print(open('/skills/dental-statistical-forensics/scripts/"
                         "stats_forensics_calculator.py').read())\"",
-                        "python3 -I -c \"print(len(open('stats_forensics_calculator.py').read()))\""):
+                        "python3 -I -c \"print(len(open('stats_forensics_calculator.py').read()))\"",
+                        "# python3 stats_forensics_calculator.py ci --mean 1\nls /skills",
+                        "find /skills -name '*.py' -exec wc -l stats_forensics_calculator.py \\;"):
             used = self.used(command)
             self.assertEqual((used["scripts_run"], used["scripts_help_only"]), ([], []), command)
 
@@ -155,7 +162,8 @@ class ToolLogTests(unittest.TestCase):
         for command in ("cd /skills/dental-statistical-forensics; python3 scripts/stats_forensics_calculator.py --help 2>&1 | head -50",
                         "cd scripts; python3 stats_forensics_calculator.py binary --help | head -30",
                         "/skills/dental-statistical-forensics/scripts/stats_forensics_calculator.py -h",
-                        "python -m stats_forensics_calculator --help"):
+                        "python -m stats_forensics_calculator --help",
+                        "python3 stats_forensics_calculator.py --help  # what can it do"):
             used = self.used(command)
             self.assertEqual((used["scripts_run"], used["scripts_help_only"]), ([], [self.CALC]), command)
 

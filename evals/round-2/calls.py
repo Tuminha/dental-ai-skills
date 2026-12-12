@@ -126,15 +126,17 @@ def _start(step: str, base: str):
     """How the step starts the script: "run", "help" when every start only asks for its help text, or None.
 
     A script is started by Python, as a module, by its own name, or by importing it. Code that is
-    handed to Python on the command line (-c) starts the script only by importing it: opening the
-    file there is reading it.
+    handed to Python on the command line (-c) starts the script only by importing or executing it
+    (exec, runpy): opening the file there is reading it. A shell comment starts nothing.
     """
     stem = base.removesuffix(".py")
     kinds = set()
-    if re.search(rf"\b(?:import|from)\s+{re.escape(stem)}\b", step):
+    if re.search(rf"\b(?:import|from)\s+{re.escape(stem)}\b", step) or re.search(
+            rf"(?<![\w-])(?:exec|run_path|run_module)\s*\([^\n;]*{re.escape(stem)}", step):
         kinds.add("run")
     for part in re.split(r"&&|\|\||[;|\n]", step):
         words = re.sub(r"[\"',\[\]()]", " ", part).split()
+        words = list(itertools.takewhile(lambda item: not item.startswith("#"), words))  # the rest is a comment
         while words and (words[0] in _WRAPPERS or re.fullmatch(r"\w+=\S*", words[0])):
             words = words[1:]
         after = words[1:] if words and (words[0] == base or words[0].endswith("/" + base)) else None
