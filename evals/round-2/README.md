@@ -76,7 +76,7 @@ A check then searches each clean copy for traces of the review:
 - the full name of each reviewer, as whole words, so a short name inside other words is no hit;
 - every sentence of the reports that has 60 or more letters and digits. Shorter sentences are too common to prove a leak.
 
-The check reads the page text, the title fields, the bookmarks and the link targets of the file. It does not read text inside pictures. So the assistant also looks at pictures of the first two pages and the last page of every clean copy.
+The check reads the page text, the title fields (also those in the XML block of the file), the bookmarks and the link targets of the file. It does not read text inside pictures. So the assistant also looks at pictures of the first two pages and the last page of every clean copy.
 
 One open hit stops every step that would show the paper to a model. The check is worked out again before each such step, from the file, the reports and the allowed hits as they are at that moment. Every hit says how often it stands in the file and where.
 
@@ -129,7 +129,7 @@ Reviewers also miss flaws. So correct findings outside the key are counted too.
 - A plain list or a judgment that fails this check is asked for one more time. The first answer stays on file, and the second one is final. If it fails too, the pair is not scored and the report names the reason.
 - The check looks only at the form of an answer, never at which side it favours.
 - A review is never asked twice. The reviews are what the test measures, and asking again after a bad one would pick reviews by how they came out.
-- The report counts the answers that could not be used, for each step and each side. If one side loses more answers than the other, the pairs that are left are not a fair sample, and the result page says so.
+- The report counts the answers that could not be used: reviews and plain lists for each side, and judgments. If one side loses more answers than the other, the pairs that are left are not a fair sample, and the result page says so.
 
 **Pilot.** Before the full run, the steps run once for two papers. The seed fixes which two. The pilot measures the real cost, shows whether the model opens the skills by itself, and checks the judge. Pilot reviews and judgments are not counted in the result: the full run reviews these two papers again, in its own run folder.
 
@@ -201,7 +201,7 @@ The full run starts only when all seven checks pass. A check with no result does
 
 **Requests that fail**
 
-- A request that the API turns away as busy is tried again after a wait, up to 6 times for each request. These tries cost nothing.
+- A request that the API turns away as busy, or that cannot connect at all, is tried again after a wait. These tries cost nothing. After 6 of them for one request, the call is given up.
 - A request that breaks after it started may have been billed. It is counted at the amount that was held for it and tried again, up to 3 broken tries for one call.
 - A request that gets no answer within 30 minutes is counted at the amount held and is not tried again.
 - A request that the API refuses outright stops the run with a plain line. Nothing is charged for it.
