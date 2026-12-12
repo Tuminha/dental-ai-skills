@@ -1,0 +1,285 @@
+"""One paid call of round 2, from the first request to the saved answer.
+
+Round 1 sent every request once and got one answer. In round 2 the reviews run with the code
+execution tool: the model works in a closed machine at Anthropic, may run several steps there,
+and the API can pause a long turn and hand it back to be continued. So one call can be several
+requests. Each request is reserved against the cap before it is sent and counted at its real
+cost after it. The rules for a try that failed are those of round 1.
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import time
+from typing import Callable
+
+import common
+from common import ARMS, document_block, plain_request, r1
+
+CODE_EXECUTION_TOOL = {"type": "code_execution_20260521", "name": "code_execution"}
+REVIEW_BETAS: tuple = ()  # beta flags for both sides; empty means the normal messages API
+REVIEW_SETTINGS = {"max_tokens": 32000, "effort": "medium"}  # as in round 1
+MAX_CONTINUATIONS = 4  # how often a paused turn is continued before the call is kept as not usable
+REVIEW_RESERVE_USD = 5.0  # held against the cap for each request of a review; see the README on why it is flat
+OUTPUT_LIMIT = 20000  # characters of a tool's output that are kept in the record
+
+
+def review_request(arm: str, model: str, pdf_b64: str, request_text: str, skills=None) -> dict:
+    """The same paper, the same words and the same tool for both sides. Only `with` gets the skills."""
+    if arm not in ARMS:
+        raise ValueError(f"unknown side {arm!r}")
+    if arm == "with" and not skills:
+        raise ValueError("the `with` side needs the uploaded skills")
+    if arm == "without" and skills:
+        raise ValueError("the `without` side gets no skills")
+    content = [document_block(pdf_b64, cached=True), {"type": "text", "text": request_text}]
+    request = plain_request(model, content, max_tokens=REVIEW_SETTINGS["max_tokens"], effort=REVIEW_SETTINGS["effort"])
+    request["tools"] = [dict(CODE_EXECUTION_TOOL)]
+    if REVIEW_BETAS:
+        request["betas"] = list(REVIEW_BETAS)
+    if arm == "with":
+        request["container"] = {"skills": [dict(skill) for skill in skills]}
+    return request
+
+
+def _field(thing, name: str, default=None):
+    return thing.get(name, default) if isinstance(thing, dict) else getattr(thing, name, default)
+
+
+def _is_tool_result(kind) -> bool:
+    return isinstance(kind, str) and kind.endswith("_tool_result")
+
+
+def turn_text(blocks: list) -> str:
+    """Everything the model wrote to the reader in one turn. A blank line marks where a tool ran in between."""
+    parts, tool_ran = [], False
+    for block in blocks:
+        kind = _field(block, "type")
+        if kind == "text":
+            if parts and tool_ran:
+                parts.append("\n\n")
+            parts.append(_field(block, "text", "") or "")
+            tool_ran = False
+        elif kind == "server_tool_use" or _is_tool_result(kind):
+            tool_ran = True
+    return "".join(parts)
+
+
+def tool_log(blocks: list) -> list:
+    """Every step the model ran in the machine, with what came back. Long output is cut."""
+    log, by_id = [], {}
+    for block in blocks:
+        kind = _field(block, "type")
+        if kind == "server_tool_use":
+            entry = {"id": _field(block, "id"), "name": _field(block, "name"),
+                     "input": json.loads(json.dumps(_field(block, "input", {}) or {}, default=str)), "result": None}
+            log.append(entry)
+            by_id[entry["id"]] = entry
+        elif _is_tool_result(kind) and _field(block, "tool_use_id") in by_id:
+            content = _field(block, "content")
+            result = {"type": _field(content, "type")}
+            for name in ("return_code", "error_code"):
+                if _field(content, name) is not None:
+                    result[name] = _field(content, name)
+            for name in ("stdout", "stderr"):
+                if isinstance(_field(content, name), str):
+                    result[name] = _field(content, name)[:OUTPUT_LIMIT]
+            if isinstance(_field(content, "content"), str):
+                result["chars"] = len(_field(content, "content"))
+            by_id[_field(block, "tool_use_id")]["result"] = result
+    return log
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _strings(item)
+
+
+_WRAPPERS = ("time", "bash", "sh", "exec", "nohup", "env")
+
+
+def _runs(step: str, base: str) -> bool:
+    """True when the step starts the script: by Python, as a module, by its own name, or by importing it."""
+    stem = base.removesuffix(".py")
+    if re.search(rf"\b(?:import|from)\s+{re.escape(stem)}\b", step):
+        return True
+    for part in re.split(r"&&|\|\||[;|\n]", step):
+        words = re.sub(r"[\"',\[\]()]", " ", part).split()
+        while words and (words[0] in _WRAPPERS or re.fullmatch(r"\w+=\S*", words[0])):
+            words = words[1:]
+        if words and (words[0] == base or words[0].endswith("/" + base)):
+            return True
+        for index, word in enumerate(words):
+            if re.fullmatch(r"(?:\S*/)?python[\d.]*", word):
+                rest = words[index + 1:]
+                if any(later == base or later.endswith("/" + base) for later in rest):
+                    return True
+                if any(flag == "-m" and module == stem for flag, module in zip(rest, rest[1:])):
+                    return True
+    return False
+
+
+def skills_used(log: list, names, scripts=()) -> dict:
+    """Which skills the model opened and which of their scripts it ran, read from the steps it took.
+
+    A skill counts as read when a step names its SKILL.md, in whatever folder the machine keeps the
+    skills. A script counts as run when a step starts it. Looking at a script's text is not running
+    it. The rules read the saved steps only, so they can be made better later and run again at no cost.
+    """
+    wanted = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+    files, ran = set(), set()
+    for entry in log:
+        for step in _strings(entry.get("input", {})):
+            if wanted:
+                for name, rest in re.findall(rf"(?<![\w.-])({wanted})/([\w./-]+)", step):
+                    rest = rest.rstrip("./")
+                    if re.search(r"\.\w+$", rest):
+                        files.add(f"{name}/{rest}")
+            for script in scripts:
+                if _runs(step, script.rsplit("/", 1)[-1]):
+                    ran.add(script)
+    return {"skills_read": sorted(name for name in names if f"{name}/SKILL.md" in files),
+            "skill_files": sorted(files), "scripts_run": sorted(ran), "tool_calls": len(log)}
+
+
+def _send(route, ledger, meta: dict, request: dict, worst: float, tries: dict, *, errors_path, sleep: Callable,
+          ceiling_s: float, should_stop: Callable) -> tuple:
+    """One request, tried until it gives a finished answer from the model that was asked for.
+
+    A try that the API turned away with a status code costs nothing, and so does a try that could
+    not connect at all. A try that broke, hung or ended early after it started may have been
+    billed, so it is charged at the amount that was reserved for it.
+    """
+    model = request["model"]
+    while True:
+        if should_stop():  # asked before every try: the run may have had to stop during a wait
+            raise r1.RunStopping(f"not tried{' again' if tries['attempts'] else ''}, the run is stopping")
+        token = ledger.reserve(worst, meta)
+        tries["attempts"] += 1
+        kind, result, seconds, request_id = r1._attempt(route, request, ceiling_s)
+        if kind == "ok":
+            break
+        status_code = getattr(result, "status_code", None)
+        detail = {"timeout": "no answer within the time limit",
+                  "incomplete": "the answer ended without a stop reason"}.get(kind, repr(result)[:300])
+        row = {"ts": r1.now(), **meta, "attempt": tries["attempts"], "status_code": status_code, "detail": detail}
+        if kind == "turned_away" and isinstance(status_code, int):
+            ledger.release(token)
+            again = status_code == 429 or status_code >= 500
+            r1.append_line(errors_path, {**row, "class": "rate_limited" if again else "api_error", "charged_usd": 0.0})
+            if not again:
+                raise result
+            tries["free"] += 1
+            if tries["free"] >= r1.MAX_FREE_TRIES:
+                raise r1.CallFailed(f"turned away {tries['free']} times (status {status_code})")
+            sleep(r1.wait_seconds(result, tries["free"]))
+            continue
+        if kind == "turned_away" and isinstance(result, (TypeError, ValueError)):
+            ledger.release(token)  # the request never left this machine
+            raise result
+        if kind == "turned_away" and r1._never_connected(result):
+            ledger.release(token)
+            r1.append_line(errors_path, {**row, "class": "no_connection", "charged_usd": 0.0})
+            tries["free"] += 1
+            if tries["free"] >= r1.MAX_FREE_TRIES:
+                raise r1.CallFailed(f"no connection to the API on {tries['free']} tries")
+            sleep(r1.wait_seconds(None, tries["free"]))
+            continue
+        ledger.settle(token, {**meta, "kind": "failed_try_charged_at_the_reserve"}, worst)
+        failure = kind if kind in ("timeout", "incomplete") else "api_error"
+        r1.append_line(errors_path, {**row, "class": failure, "charged_usd": worst})
+        tries["charged"] += 1
+        if kind == "timeout" or tries["charged"] >= r1.MAX_CHARGED_TRIES:
+            raise r1.CallFailed(f"{failure} on try {tries['attempts']}")
+        sleep(r1.wait_seconds(None, tries["charged"]))
+    message = result
+    usage = common.usage_dict(message.usage)
+    served = str(getattr(message, "model", ""))
+    if not r1.served_matches(model, served):
+        ledger.settle(token, {**meta, "kind": "wrong_model_charged_at_the_reserve"}, worst)
+        r1.append_line(errors_path, {"ts": r1.now(), **meta, "attempt": tries["attempts"], "class": "model_mismatch",
+                                     "charged_usd": worst, "model": served, "usage": usage})
+        raise r1.ModelMismatch(f"asked for {model}, answered by {served}")
+    cost = common.cost_usd(served, usage)
+    ledger.settle(token, {**meta, "kind": "call", "model": served, "usage": usage}, cost)
+    if cost > worst + 1e-9:
+        r1.append_line(errors_path, {"ts": r1.now(), **meta, "class": "cost_above_reserve", "reserve_usd": worst,
+                                     "cost_usd": round(cost, 6)})
+    return message, seconds, request_id, served, usage, cost
+
+
+def _continuation(request: dict, blocks: list, container_id) -> dict:
+    """The request that continues a paused turn: the same words, what the model wrote so far, the same machine."""
+    following = dict(request)
+    following["messages"] = [request["messages"][0], {"role": "assistant", "content": list(blocks)}]
+    if container_id:
+        skills = (request.get("container") or {}).get("skills")
+        following["container"] = {"id": container_id, **({"skills": skills} if skills else {})}
+    return following
+
+
+def call(client, ledger, out_path, meta: dict, request: dict, *, errors_path, reserve_usd: float | None = None,
+         sleep: Callable = time.sleep, ceiling_s: float = r1.CALL_CEILING_S,
+         should_stop: Callable = lambda: False, max_continuations: int = MAX_CONTINUATIONS) -> dict:
+    """Make one call unless its answer is already on file. Every cent goes through the ledger.
+
+    Without `reserve_usd` the worst case of the request is worked out from a free token count, as
+    in round 1. A request with tools has no such worst case, because the model decides how many
+    steps it runs; for those the caller gives a fixed amount to hold.
+    """
+    out_path = pathlib.Path(out_path)
+    if out_path.exists():
+        return r1.read_json(out_path)
+    model = request["model"]
+    if reserve_usd is None:
+        counted = r1.count_input_tokens(client, request, sleep)
+        worst = common.worst_case_usd(model, r1.padded_input(counted), request["max_tokens"])
+    else:
+        worst = float(reserve_usd)
+    route = client.beta if "betas" in request else client
+    tries = {"attempts": 0, "free": 0, "charged": 0}
+    blocks: list = []
+    rows: list = []
+    usage: dict = {}
+    seconds_total, cost_total, container_id, served, current = 0.0, 0.0, None, model, request
+    while True:
+        message, seconds, request_id, served, row_usage, cost = _send(
+            route, ledger, meta, current, worst, tries, errors_path=errors_path, sleep=sleep, ceiling_s=ceiling_s,
+            should_stop=should_stop)
+        rows.append({"request_id": request_id or getattr(message, "_request_id", None), "usage": row_usage,
+                     "cost_usd": cost, "stop_reason": message.stop_reason, "latency_s": round(seconds, 1)})
+        usage = common.add_usage(usage, row_usage)
+        seconds_total, cost_total = seconds_total + seconds, cost_total + cost
+        blocks += list(message.content)
+        container_id = getattr(getattr(message, "container", None), "id", None) or container_id
+        if message.stop_reason != "pause_turn" or len(rows) > max_continuations:
+            break
+        current = _continuation(request, blocks, container_id)
+    text, stop = turn_text(blocks), rows[-1]["stop_reason"]
+    if stop == "pause_turn":
+        status = "paused_out"
+    elif stop == "refusal":
+        status = "refusal"
+    elif stop == "max_tokens":
+        status = "truncated"
+    elif stop == "end_turn":
+        status = "ok" if text.strip() else "empty"
+    else:
+        status = "other"
+    record = {"meta": meta, "status": status, "model_requested": model, "model_served": served, "stop_reason": stop,
+              "usage": usage, "cost_usd": cost_total, "requests": rows, "attempts": tries["attempts"],
+              "latency_s": round(seconds_total, 1), "finished_at": r1.now(), "max_tokens": request["max_tokens"],
+              "effort": request.get("output_config", {}).get("effort"),
+              "system_sha256": r1.sha256_text(request["system"]) if "system" in request else None,
+              "tools": [tool.get("type") for tool in request.get("tools", [])],
+              "skills": (request.get("container") or {}).get("skills"), "container_id": container_id,
+              "request_text": r1.request_text(request), "text": text, "tool_log": tool_log(blocks)}
+    r1.write_json(out_path, record)
+    return record
