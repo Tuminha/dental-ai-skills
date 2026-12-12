@@ -215,10 +215,15 @@ def _send(route, ledger, meta: dict, request: dict, worst: float, tries: dict, *
     return message, seconds, request_id, served, usage, cost
 
 
-def _continuation(request: dict, blocks: list, container_id) -> dict:
-    """The request that continues a paused turn: the same words, what the model wrote so far, the same machine."""
+def _continuation(request: dict, paused: list, container_id) -> dict:
+    """The request that continues a paused turn: the same words, every paused answer, the same machine.
+
+    Each paused answer goes back as a message of its own, exactly as the API gave it. The newest
+    models check that what they wrote earlier comes back unchanged.
+    """
     following = dict(request)
-    following["messages"] = [request["messages"][0], {"role": "assistant", "content": list(blocks)}]
+    following["messages"] = [request["messages"][0]] + [{"role": "assistant", "content": list(content)}
+                                                        for content in paused]
     if container_id:
         skills = (request.get("container") or {}).get("skills")
         following["container"] = {"id": container_id, **({"skills": skills} if skills else {})}
@@ -246,13 +251,25 @@ def call(client, ledger, out_path, meta: dict, request: dict, *, errors_path, re
     route = client.beta if "betas" in request else client
     tries = {"attempts": 0, "free": 0, "charged": 0}
     blocks: list = []
+    paused: list = []  # every paused answer as the API gave it
     rows: list = []
     usage: dict = {}
     seconds_total, cost_total, container_id, served, current = 0.0, 0.0, None, model, request
     while True:
-        message, seconds, request_id, served, row_usage, cost = _send(
-            route, ledger, meta, current, worst, tries, errors_path=errors_path, sleep=sleep, ceiling_s=ceiling_s,
-            should_stop=should_stop)
+        tries["free"] = 0  # a busy API is counted for each request; a try that broke is counted for the whole call
+        try:
+            # A call that has a paid request behind it is not cut off because the run has to stop:
+            # its answer is only kept when it ends.
+            message, seconds, request_id, served, row_usage, cost = _send(
+                route, ledger, meta, current, worst, tries, errors_path=errors_path, sleep=sleep, ceiling_s=ceiling_s,
+                should_stop=(lambda: False) if rows else should_stop)
+        except BaseException as error:
+            if rows:  # what was paid so far bought an answer that is now lost; say so where a person will look
+                r1.append_line(errors_path, {"ts": r1.now(), **meta, "class": "paid_requests_lost",
+                                             "paid_requests": len(rows), "paid_usd": round(cost_total, 6),
+                                             "request_ids": [row["request_id"] for row in rows],
+                                             "detail": repr(error)[:300]})
+            raise
         rows.append({"request_id": request_id or getattr(message, "_request_id", None), "usage": row_usage,
                      "cost_usd": cost, "stop_reason": message.stop_reason, "latency_s": round(seconds, 1)})
         usage = common.add_usage(usage, row_usage)
@@ -261,7 +278,8 @@ def call(client, ledger, out_path, meta: dict, request: dict, *, errors_path, re
         container_id = getattr(getattr(message, "container", None), "id", None) or container_id
         if message.stop_reason != "pause_turn" or len(rows) > max_continuations:
             break
-        current = _continuation(request, blocks, container_id)
+        paused.append(list(message.content))
+        current = _continuation(request, paused, container_id)
     text, stop = turn_text(blocks), rows[-1]["stop_reason"]
     if stop == "pause_turn":
         status = "paused_out"

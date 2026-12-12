@@ -648,6 +648,25 @@ def findings_of(ctx: Ctx, paper: str, arm: str, run: int):
     return findings if findings and all(isinstance(item, str) for item in findings) else None
 
 
+def review_problems(ctx: Ctx, papers) -> list:
+    """Why no review may be made yet: an answer key that is not frozen, a leak, or skills that are not the commit's."""
+    not_frozen = [paper for paper in papers if not key_of(ctx, paper)]
+    return ([f"the answer key of {', '.join(not_frozen)} is not frozen yet"] if not_frozen else []) + [
+        leak_gate_problem(ctx.work_dir, paper) for paper in papers] + [skills_gate_problem(ctx.work_dir)]
+
+
+def start_problems(ctx: Ctx, stages, papers) -> list:
+    """Every reason to refuse a start, asked before anything is pinned. A refused start leaves no trace."""
+    problems: list = []
+    if "review" in stages:
+        problems += review_problems(ctx, papers)
+    if set(stages) & {"memory-judge", "key-check", "judge-check"}:
+        problems += [leak_gate_problem(ctx.work_dir, paper) for paper in papers]
+    if "judge" in stages:
+        problems += [leak_gate_problem(ctx.work_dir, paper) for paper in papers if key_of(ctx, paper)]
+    return list(dict.fromkeys(problem for problem in problems if problem))
+
+
 def stage_review(ctx: Ctx, papers, runs) -> list:
     """Two reviews per paper and run: the same paper, words and tool. Only one side gets the skills.
 
@@ -655,11 +674,7 @@ def stage_review(ctx: Ctx, papers, runs) -> list:
     leak check, and the uploaded skills are the ones of the commit.
     """
     in_selection(ctx, papers)
-    not_frozen = [paper for paper in papers if not key_of(ctx, paper)]
-    if not_frozen:
-        raise SystemExit(f"the answer key of {', '.join(not_frozen)} is not frozen yet. No review was made.")
-    require([leak_gate_problem(ctx.work_dir, paper) for paper in papers] + [skills_gate_problem(ctx.work_dir)],
-            "No review was made.")
+    require(review_problems(ctx, papers), "No review was made.")
     skills = skills_bundle.skills_param(read_manifest(ctx.work_dir)["skills"])
     jobs = []
     for paper in papers:
@@ -1116,6 +1131,16 @@ def require_skill_use(ctx: Ctx, pilot_run: str) -> None:
                          "--skills-not-opened-ok. Nothing was run.")
 
 
+def room_problem(ctx: Ctx, reviews: int, how: str = "") -> str | None:
+    """Why the reviews cannot start: each request of a review holds a fixed amount, and the cap has too little room."""
+    room, held = ctx.ledger.cap - ctx.ledger.spent(), reviews * ctx.review_reserve_usd
+    if reviews and room + 1e-9 < held:
+        return (f"The cap leaves {room:.2f} USD of room, and {reviews} review{'s' if reviews != 1 else ''} {how}hold"
+                f"{'s' if reviews == 1 else ''} {held:.2f} USD (--review-reserve-usd for each request). "
+                "Nothing was run.")
+    return None
+
+
 def measured_costs(work_dir) -> dict:
     """What each finished call cost, by stage, from every answer on file."""
     costs: dict = {}
@@ -1360,9 +1385,14 @@ def cmd_smoke(args) -> int:
         if args.tool_type:
             calls.CODE_EXECUTION_TOOL = {**kept[1], "type": args.tool_type}
         ctx = _context(args, client=client, cap_usd=args.cap_usd, review_reserve_usd=args.review_reserve_usd)
+        short = room_problem(ctx, sum(1 for arm in arms if not ctx.path("smoke", f"{args.name}_{arm}").exists()))
+        if short:
+            print(short)
+            return 3
         skills = skills_bundle.skills_param(read_manifest(work)["skills"])
         scripts, refused = skill_scripts(work), 0
         for arm in arms:
+            before = ctx.ledger.spent()
             try:
                 record = ctx.call_once(
                     "smoke", f"{args.name}_{arm}", {"name": args.name, "arm": arm},
@@ -1370,16 +1400,22 @@ def cmd_smoke(args) -> int:
                                                  skills if arm == "with" else None),
                     reserve_usd=ctx.review_reserve_usd)
             except r1.BudgetExceeded as error:
-                print(f"STOPPED AT THE CAP. {error}")
+                charged = ctx.ledger.spent() - before
+                print(f"STOPPED AT THE CAP. {error}" + (f" {charged:.2f} USD were charged for requests of this try "
+                                                        "before it stopped. Its answer is lost." if charged > 1e-9 else ""))
                 return 2
             except Exception as error:  # the try exists to show exactly this
                 refused += 1
-                status = getattr(error, "status_code", None)
-                if isinstance(status, int) and not isinstance(error, r1.CallFailed):
+                status, charged = getattr(error, "status_code", None), ctx.ledger.spent() - before
+                refusal = isinstance(status, int) and not isinstance(error, r1.CallFailed)
+                if charged > 1e-9:
+                    print(f"{arm}: no answer{f' (status {status})' if refusal else ''}. {charged:.2f} USD were charged for "
+                          "requests of this try: those that were answered before it broke off, and tries that broke "
+                          "off after they began, at the amount held.")
+                elif refusal:
                     print(f"{arm}: the API refused the request (status {status}). Nothing was charged for it.")
                 else:
-                    print(f"{arm}: no answer. Tries that broke off after they began are charged at the amount held; "
-                          "see the total below.")
+                    print(f"{arm}: no answer. Nothing was charged for it.")
                 print(f"    {error!r}"[:900])
                 continue
             used = calls.skills_used(record["tool_log"], skills_bundle.SKILL_NAMES, scripts)
@@ -1431,6 +1467,25 @@ def cmd_run(args) -> int:
             require_the_judge_checks(ctx, args.pilot_run_name)
             if not args.skills_not_opened_ok:
                 require_skill_use(ctx, args.pilot_run_name)
+        # Every check comes before the pins: a start that is refused must not fix a file or use up a run name.
+        require(start_problems(ctx, stages, papers), "Nothing was run.")
+        measured, todo = measured_costs(ctx.work_dir), remaining_calls(ctx, stages, papers, runs)
+        if not measured.get("review") and measured.get("smoke"):
+            measured["review"] = measured["smoke"]  # the first try was a review of the same kind, on another paper
+        expected, unmeasured = r1.projected_cost(measured, todo)
+        spent = ctx.ledger.spent()
+        print(f"Spent so far: {spent:.2f} USD. Cap for this start: {ctx.ledger.cap:.2f} USD.")
+        if expected:
+            print(f"The calls still to make should cost about {expected:.2f} USD, from the calls measured so far.")
+        if unmeasured:
+            print(f"No measured cost yet for: {', '.join(unmeasured)}.")
+        if spent + expected > ctx.ledger.cap:
+            print("The expected cost does not fit under the cap. Nothing was run.")
+            return 3
+        short = room_problem(ctx, min(ctx.workers, todo.get("review", 0)), "at once ")
+        if short:
+            print(short)
+            return 3
         pin_run_inputs(ctx, stages, papers, kind)
         try:
             import anthropic
@@ -1444,17 +1499,6 @@ def cmd_run(args) -> int:
             "program_sha256": {path.name: file_sha256(path) for path in sorted(HERE.glob("*.py"))
                                if not path.name.startswith("test_")},
             "prompts_sha256": {name: r1.sha256_text(text) for name, text in ctx.prompts.items()}})
-        expected, unmeasured = r1.projected_cost(measured_costs(ctx.work_dir),
-                                                 remaining_calls(ctx, stages, papers, runs))
-        spent = ctx.ledger.spent()
-        print(f"Spent so far: {spent:.2f} USD. Cap for this start: {ctx.ledger.cap:.2f} USD.")
-        if expected:
-            print(f"The calls still to make should cost about {expected:.2f} USD, from the calls measured so far.")
-        if unmeasured:
-            print(f"No measured cost yet for: {', '.join(unmeasured)}.")
-        if spent + expected > ctx.ledger.cap:
-            print("The expected cost does not fit under the cap. Nothing was run.")
-            return 3
         steps = {"memory": lambda: stage_memory(ctx, papers),
                  "memory-judge": lambda: stage_memory_judge(ctx, papers),
                  "key-draft": lambda: stage_key_draft(ctx, papers),
@@ -1482,6 +1526,13 @@ def cmd_run(args) -> int:
     except r1.TooManyFailures as error:
         print(f"STOPPED. {error}")
         return 5
+    except Exception as error:
+        status = getattr(error, "status_code", None)
+        if not isinstance(status, int):
+            raise
+        print(f"STOPPED. The API refused a request (status {status}): {error!r}"[:900])
+        print("Nothing was charged for the refused request. See errors.jsonl for paid requests whose answer is lost.")
+        return 6
     finally:
         lock.release()
 

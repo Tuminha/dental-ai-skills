@@ -103,6 +103,11 @@ class FakeApi:
         if (paper, arm) in self.flags.get("pause", ()):
             return fake_message(blocks=[tool_use("t", "bash_code_execution", command="sleep 1")],
                                 stop_reason="pause_turn", container="c1", model=model)
+        if (paper, arm) in self.flags.get("breaks_after_pause", ()):
+            if len(request["messages"]) > 1:
+                return FakeStream(StatusError(400), fails_at_start=True)
+            return fake_message(blocks=[tool_use("t", "bash_code_execution", command="sleep 1")],
+                                stop_reason="pause_turn", container="c1", model=model)
         blocks = [thinking_block()]
         if (paper, arm) in self.flags.get("empty", ()):
             return fake_message(blocks=blocks, model=model, container="c1")
@@ -472,9 +477,43 @@ class SmallRoundTests(Work):
     def test_a_start_at_a_cap_that_is_too_low_makes_no_review(self):
         api = FakeApi(self)
         code, out = self.run_stages(api, "review", cap="3")
-        self.assertEqual(code, 2)
-        self.assertIn("CAP", out)
+        self.assertEqual(code, 3)
+        self.assertIn("The cap leaves 3.00 USD of room", out)
+        self.assertIn("Nothing was run.", out)
         self.assertEqual(api.client.requests, [])
+        self.assertFalse((self.work / "runs" / "pilot" / "inputs.json").exists())
+
+    def test_the_room_under_the_cap_must_hold_every_review_that_runs_at_once(self):
+        api = FakeApi(self)
+        code, out = self.main("run", "--run-name", "pilot", "--stages", "review", "--papers", "pilot", "--runs", "1",
+                              "--cap-usd", "9", "--org-tail", "abcd1234", "--workers", "2", api=api)
+        self.assertEqual(code, 3)
+        self.assertIn("2 reviews at once hold 10.00 USD", out)
+        self.assertEqual(api.client.requests, [])
+        code, out = self.main("run", "--run-name", "pilot", "--stages", "review", "--papers", "pilot", "--runs", "1",
+                              "--cap-usd", "9", "--org-tail", "abcd1234", "--workers", "2",
+                              "--review-reserve-usd", "4", api=api)
+        self.assertEqual(code, 0, out)
+
+    def test_a_review_that_the_api_refuses_to_continue_stops_the_run_with_a_plain_line(self):
+        api = FakeApi(self, breaks_after_pause=(("R01", "with"),))
+        code, out = self.run_stages(api, "review")
+        self.assertEqual(code, 6, out)
+        self.assertIn("STOPPED. The API refused a request (status 400)", out)
+        lost = [row for row in map(json.loads, (self.work / "errors.jsonl").read_text().splitlines())
+                if row["class"] == "paid_requests_lost"]
+        self.assertEqual([(row["paper"], row["arm"], row["run"]) for row in lost], [("R01", "with", 1)])
+        self.assertGreater(lost[0]["paid_usd"], 0)
+
+    def test_the_first_try_gives_the_expected_cost_of_the_first_reviews(self):
+        api = FakeApi(self)
+        pdf = rr.paper_dir(self.work, "R01") / "clean.pdf"
+        self.assertEqual(self.main("smoke", "--pdf", str(pdf), "--name", "t1", "--cap-usd", "12", "--org-tail",
+                                   "abcd1234", api=api)[0], 0)
+        code, out = self.run_stages(api, "review")
+        self.assertEqual(code, 0, out)
+        self.assertIn("The calls still to make should cost about", out)
+        self.assertNotIn("No measured cost yet for: review", out)
 
     def test_a_cap_above_the_limit_is_refused(self):
         api = FakeApi(self)
@@ -497,6 +536,23 @@ class StartCheckTests(Work):
         code, out = self.run_stages(api, ROUND, tail="34")
         self.assertNotEqual(code, 0)
         self.assertEqual(api.client.requests, [])
+
+    def test_a_start_that_a_gate_refuses_pins_nothing_and_uses_up_no_run_name(self):
+        self.add_leak_hit("R01")
+        api = FakeApi(self)
+        code, out = self.run_stages(api, ROUND)
+        self.assertIn("leak", str(code))
+        self.assertEqual(api.client.requests, [])
+        self.assertFalse((self.work / "inputs.json").exists())
+        self.assertFalse((self.work / "runs" / "pilot").exists())
+        self.assertFalse((self.work / "manifest.jsonl").exists())
+
+    def test_a_start_without_the_uploaded_skills_pins_nothing(self):
+        (self.work / "skills-manifest.json").unlink()
+        code, out = self.run_stages(FakeApi(self), ROUND)
+        self.assertIn("skills", str(code))
+        self.assertFalse((self.work / "inputs.json").exists())
+        self.assertFalse((self.work / "runs" / "pilot").exists())
 
     def test_a_changed_request_text_needs_a_new_run_name(self):
         api = FakeApi(self)
@@ -772,7 +828,9 @@ class KeyTests(Work):
         self.add_leak_hit("R01")
         code, out = self.draft()
         self.assertIn("leak", str(code))
-        self.assertEqual(len(self.api.client.requests), 1)  # the draft, which is made from the reports alone
+        self.assertEqual(self.api.client.requests, [])  # a start that is refused makes no call at all
+        code, out = self.run_stages(self.api, "key-draft", papers="R01")
+        self.assertEqual((code, len(self.api.client.requests)), (0, 1))  # the draft is made from the reports alone
 
     def test_a_line_whose_sentence_is_not_in_the_report_cannot_be_kept(self):
         self.draft()
@@ -1182,6 +1240,25 @@ class FreeCheckTests(Work):
         self.assertEqual(code, 1)
         self.assertIn("with: the API refused the request (status 400). Nothing was charged for it.", out)
         self.assertEqual(common.Ledger(self.work / "ledger.jsonl", 12).spent(), 0)
+
+    def test_a_first_try_needs_room_under_the_cap_for_each_side(self):
+        api = FakeApi(self)
+        pdf = rr.paper_dir(self.work, "R01") / "clean.pdf"
+        code, out = self.main("smoke", "--pdf", str(pdf), "--name", "t6", "--cap-usd", "5", "--org-tail", "abcd1234",
+                              api=api)
+        self.assertEqual(code, 3)
+        self.assertIn("2 reviews hold 10.00 USD", out)
+        self.assertIn("Nothing was run.", out)
+        self.assertEqual(api.client.requests, [])
+
+    def test_a_first_try_that_the_api_refuses_to_continue_says_what_was_paid(self):
+        api = FakeApi(self, breaks_after_pause=(("R01", "with"),))
+        pdf = rr.paper_dir(self.work, "R01") / "clean.pdf"
+        code, out = self.main("smoke", "--pdf", str(pdf), "--name", "t7", "--cap-usd", "12", "--org-tail", "abcd1234",
+                              "--arms", "with", api=api)
+        self.assertEqual(code, 1)
+        self.assertNotIn("Nothing was charged", out)
+        self.assertIn("were charged for requests of this try", out)
 
     def test_a_first_try_that_breaks_after_it_started_says_what_it_cost(self):
         api = FakeApi(self)

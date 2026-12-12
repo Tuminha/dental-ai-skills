@@ -313,15 +313,57 @@ class ToolCallTests(Folder):
         self.assertEqual(client.requests[1]["container"], {"id": "container_9"})
         self.assertNotIn("container", client.requests[0])
 
-    def test_a_second_pause_sends_everything_written_so_far(self):
-        def paused(tool_id):
-            return fake_message(blocks=[tool_use(tool_id, "bash_code_execution", command="sleep 1")],
-                                stop_reason="pause_turn", container="c1")
-        one, two = paused("t1"), paused("t2")
+    def paused(self, tool_id="t1", **more):
+        return fake_message(blocks=[tool_use(tool_id, "bash_code_execution", command="sleep 1")],
+                            stop_reason="pause_turn", container="c1", **more)
+
+    def test_a_second_pause_sends_each_paused_answer_as_its_own_message_unchanged(self):
+        one, two = self.paused("t1"), self.paused("t2")
         client = FakeClient([one, two, fake_message("done", container="c1")])
         record = self.call(client, self.review("without"), reserve_usd=1.0)
-        self.assertEqual(client.requests[2]["messages"][1]["content"], one.content + two.content)
+        sent = client.requests[2]["messages"]
+        self.assertEqual([message["role"] for message in sent], ["user", "assistant", "assistant"])
+        self.assertEqual((sent[1]["content"], sent[2]["content"]), (one.content, two.content))
         self.assertEqual(len(record["requests"]), 3)
+        self.assertEqual([entry["id"] for entry in record["tool_log"]], ["t1", "t2"])
+
+    def test_a_review_that_has_begun_goes_on_when_the_run_is_stopping(self):
+        client = FakeClient([self.paused(), fake_message("done", container="c1")])
+        asked = []
+
+        def should_stop():
+            asked.append(1)
+            return len(asked) > 1  # the run has to stop while the first request is out
+
+        record = self.call(client, self.review("without"), reserve_usd=1.0, should_stop=should_stop)
+        self.assertEqual((record["status"], len(client.requests)), ("ok", 2))
+        self.assertTrue(self.out.exists())
+
+    def test_a_busy_api_is_counted_for_each_request_of_a_review(self):
+        def busy():
+            return [FakeStream(StatusError(429), fails_at_start=True) for _ in range(r1.MAX_FREE_TRIES - 1)]
+        client = FakeClient(busy() + [self.paused()] + busy() + [fake_message("done", container="c1")])
+        record = self.call(client, self.review("without"), reserve_usd=1.0)
+        self.assertEqual(record["status"], "ok")
+        self.assertAlmostEqual(self.ledger.spent(), record["cost_usd"])
+
+    def test_a_review_that_breaks_after_a_paid_request_leaves_a_line_with_the_money(self):
+        first = self.paused(input_tokens=100_000, output_tokens=0)
+        client = FakeClient([first, FakeStream(StatusError(400), fails_at_start=True)])
+        with self.assertRaises(StatusError):
+            self.call(client, self.review("without"), reserve_usd=1.0)
+        self.assertFalse(self.out.exists())
+        lost = [row for row in read_lines(self.errors) if row["class"] == "paid_requests_lost"]
+        self.assertEqual(len(lost), 1)
+        self.assertEqual((lost[0]["paid_requests"], lost[0]["paid_usd"]), (1, 0.4))
+        self.assertEqual({name: lost[0][name] for name in META}, META)
+        self.assertAlmostEqual(self.ledger.spent(), 0.4)
+
+    def test_a_call_that_fails_before_any_paid_request_leaves_no_such_line(self):
+        client = FakeClient([FakeStream(StatusError(400), fails_at_start=True)])
+        with self.assertRaises(StatusError):
+            self.call(client, self.review("without"), reserve_usd=1.0)
+        self.assertEqual([row["class"] for row in read_lines(self.errors)], ["api_error"])
 
     def test_a_turn_that_keeps_pausing_is_stopped_and_kept_as_not_usable(self):
         def responder(request):
@@ -349,6 +391,8 @@ class ToolCallTests(Folder):
         self.assertEqual(len(client.requests), 1)
         self.assertAlmostEqual(self.ledger.spent(), 4.0)
         self.assertFalse(self.out.exists())
+        lost = [row for row in read_lines(self.errors) if row["class"] == "paid_requests_lost"]
+        self.assertEqual([(row["paid_requests"], row["paid_usd"]) for row in lost], [(1, 4.0)])
 
     def test_the_record_says_what_was_asked(self):
         record = self.call(FakeClient([fake_message("x", container="c1")]), self.review("with"), reserve_usd=1.0)
