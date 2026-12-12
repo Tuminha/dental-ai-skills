@@ -2420,6 +2420,23 @@ def test_image_generator_file_appears_during_request() -> None:
             code, _ = printed(module.main, ["--prompt", "x", "--output", str(crown), "--overwrite"])
             if code != 0 or crown.read_bytes() != pixels or (folder / "crown-1.png").exists():
                 fail("with --overwrite the output file is replaced, as before")
+
+            # A name at the 255-byte limit of the file system: "-1" must not make the spare name too long.
+            for stem in ("a" * 251, "\u00e9" * 125 + "b"):  # 255 bytes with ".png", the second in 2-byte letters
+                long_name = folder / f"{stem}.png"
+                before = {f.name for f in folder.iterdir()}
+                fake.appear = [long_name]
+                code, text = printed(module.main, ["--prompt", "x", "--output", str(long_name)])
+                added = sorted({f.name for f in folder.iterdir()} - before - {long_name.name})
+                if code != 0 or long_name.read_bytes() != theirs or len(added) != 1:
+                    fail(f"a {len(long_name.name.encode())}-byte name that appeared during the request must stay as "
+                         f"it is and the paid image must be saved beside it: code {code}, new files {added}, "
+                         f"last line {text.strip().splitlines()[-1:]!r}")
+                spare = folder / added[0]
+                if spare.read_bytes() != pixels or len(added[0].encode()) > 255 or not added[0].endswith("-1.png") \
+                        or not long_name.name.startswith(added[0][:-len("-1.png")]) or f"Saved {spare}" not in text:
+                    fail(f"the spare name must fit in 255 bytes, keep the start of the name and end in -1.png: "
+                         f"{len(added[0].encode())} bytes, {added[0][:12]}...{added[0][-10:]}")
     finally:
         if kept is None:
             os.environ.pop("OPENAI_API_KEY", None)

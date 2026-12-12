@@ -38,6 +38,7 @@ DEFAULT_QUALITY = "medium"
 GENERATIONS_URL = "https://api.openai.com/v1/images/generations"
 EDITS_URL = "https://api.openai.com/v1/images/edits"
 TIMEOUT_SECONDS = 300
+NAME_MAX_BYTES = 255  # the longest file name on APFS, ext4 and most other file systems
 # Quality values the Images API lists for the GPT image models; xhigh and max are for the
 # gpt-image-2.5 models only (OpenAPI spec, CreateImageRequest.quality, read 2026-09-30).
 QUALITIES = ("low", "medium", "high", "xhigh", "max", "auto")
@@ -175,6 +176,16 @@ def api_error_message(error: HTTPError, api_key: str) -> str:
     return f"HTTP {error.code}: {str(message).replace(api_key, '<OPENAI_API_KEY>')}"
 
 
+def spare_path(path: Path, number: int) -> Path:
+    """name-1.png, name-2.png, ...: the next names to try beside an output file that is taken.
+    A name at the length limit loses letters from the end of its stem, so the spare name fits too."""
+    tail = f"-{number}{path.suffix}"
+    stem = path.stem
+    while stem and len(os.fsencode(stem + tail)) > NAME_MAX_BYTES:
+        stem = stem[:-1]
+    return path.with_name(stem + tail)
+
+
 def save_image(payload: dict, output: str, overwrite: bool = False) -> Path:
     """Write data[0].b64_json and return the path of the file written. Without overwrite the
     file is only ever created, never replaced: when the output file appeared while the request
@@ -198,7 +209,7 @@ def save_image(payload: dict, output: str, overwrite: bool = False) -> Path:
             return target
         except FileExistsError:
             number += 1
-            target = path.with_name(f"{path.stem}-{number}{path.suffix}")
+            target = spare_path(path, number)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
