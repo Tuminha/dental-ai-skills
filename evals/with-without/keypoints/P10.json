@@ -1,0 +1,68 @@
+{
+ "paper": "P10",
+ "drafted_by": "claude-fable-5-2",
+ "candidates": 14,
+ "passed_the_check": 13,
+ "key_points": [
+  {
+   "id": "K1",
+   "point": "The regression pooled six landmarks per implant and several implants per dog as if they were independent observations, so the P-values overstate the evidence from only 12 animals.",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K2",
+   "point": "Landmarks with no bone were dropped from the regression, so the headline claim that mucosa is thickest where the buccal plate is absent is not tested by the model and rests only on descriptive medians.",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K3",
+   "point": "The authors read the association as the mucosa physiologically compensating for missing bone, but a cross-sectional correlation from histology at sacrifice, with no baseline thickness, cannot show cause or direction.",
+   "kind": "weakness",
+   "page": 4
+  },
+  {
+   "id": "K4",
+   "point": "At 2 weeks the mucosa was thinnest at the implant shoulder, which also has no bone, and this contradicts the conclusion that mucosal thickness is greatest where the buccal plate is absent.",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K5",
+   "point": "The associations are weak (R2 of 0.22 and 0.37), so bone thickness explains only a minority of the variation in mucosal thickness and statistical significance should not be read as a strong relationship.",
+   "kind": "weakness",
+   "page": 1
+  },
+  {
+   "id": "K6",
+   "point": "Only untreated specimens with a fully intact soft tissue compartment were analysed (35 from 12 dogs), and the number and reasons for excluded sites per healing group are not given, so selection bias is possible.",
+   "kind": "weakness",
+   "page": 2
+  },
+  {
+   "id": "K7",
+   "point": "This is a supplementary analysis of biopsies from an earlier experiment designed to study bone regeneration, so the study was not planned or powered for the soft tissue question it now addresses.",
+   "kind": "weakness",
+   "page": 1
+  },
+  {
+   "id": "K8",
+   "point": "A single examiner made all measurements, and neither blinding to healing time nor any reproducibility figures are reported, so measurement error and observer bias cannot be judged.",
+   "kind": "weakness",
+   "page": 2
+  },
+  {
+   "id": "K9",
+   "point": "The findings come from surgically created chronic ridge defects in the mandibles of dogs, so transfer to human implant sites, immediate implants or the aesthetic zone discussed in the introduction is uncertain.",
+   "kind": "context",
+   "page": 1
+  },
+  {
+   "id": "K10",
+   "point": "Implants were submerged and unloaded and followed for at most 8 weeks, so the results say nothing about mature, loaded, transmucosal conditions or long-term stability of the relationship, as the authors acknowledge.",
+   "kind": "context",
+   "page": 4
+  }
+ ]
+}

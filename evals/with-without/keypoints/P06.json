@@ -1,0 +1,68 @@
+{
+ "paper": "P06",
+ "drafted_by": "claude-fable-5-2",
+ "candidates": 14,
+ "passed_the_check": 14,
+ "key_points": [
+  {
+   "id": "K1",
+   "point": "The design is cross-sectional, so the reported factors are only associations measured at one visit and cannot be shown to precede or cause the dehiscence.",
+   "kind": "weakness",
+   "page": 8
+  },
+  {
+   "id": "K2",
+   "point": "Participants were a convenience sample from one university graduate periodontics clinic, so the 54–57% figure is a clinic frequency rather than a population prevalence and may be inflated by referral of problem cases.",
+   "kind": "weakness",
+   "page": 2
+  },
+  {
+   "id": "K3",
+   "point": "Eligibility depended on the outcome, because patients with several adjacent implants showing dehiscence were excluded, which distorts both the prevalence estimate and the reported adjacent-implant association.",
+   "kind": "weakness",
+   "page": 2
+  },
+  {
+   "id": "K4",
+   "point": "Keratinized mucosa width and mucosal thickness were measured from the already-displaced soft tissue margin, so low values may be a result of the dehiscence rather than a cause, as the authors concede.",
+   "kind": "weakness",
+   "page": 8
+  },
+  {
+   "id": "K5",
+   "point": "The multivariate result for time in function is internally inconsistent, with a confidence interval that crosses 1 beside a P value of 0.001, so its listing as an independent risk indicator is unreliable.",
+   "kind": "weakness",
+   "page": 7
+  },
+  {
+   "id": "K6",
+   "point": "Mandibular sites were 36% of dehiscence implants against 7.9% of controls, yet arch was not tested in the regression and bucco-lingual implant position was not measured, so confounding is likely.",
+   "kind": "weakness",
+   "page": 6
+  },
+  {
+   "id": "K7",
+   "point": "No blinding is reported, although one examiner recorded both the dehiscence status and the clinical exposures and the ultrasound reader could see the margin position, so measurement bias is possible.",
+   "kind": "weakness",
+   "page": 0
+  },
+  {
+   "id": "K8",
+   "point": "Dehiscence was defined broadly as any apical shift relative to the contralateral tooth, including a merely longer crown, which raises the prevalence and prevents comparison with earlier studies that required abutment exposure.",
+   "kind": "context",
+   "page": 7
+  },
+  {
+   "id": "K9",
+   "point": "Predictors were selected by univariate significance, and only 4 control implants had an adjacent implant, so the model risks overfitting and the adjacent-implant odds ratio is very imprecise (CI 2.98 to 40.2).",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K10",
+   "point": "The report contains numerical errors: 158 subjects in the text against 153 elsewhere, and P < 0.001 in the text for KMW and BBD against 0.03 and 0.02 in Table 3, which lowers confidence in the reported analysis.",
+   "kind": "weakness",
+   "page": 3
+  }
+ ]
+}
