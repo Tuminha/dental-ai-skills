@@ -90,6 +90,8 @@ class FakeApi:
         if schema == scoring.GUESS_SCHEMA:
             return fake_message(json.dumps({"guess": "list_1", "why": "It is longer."}), model=model)
         if schema == answer_key.KEY_DRAFT_SCHEMA:
+            if self.first_time("bad_draft_once", "any"):
+                return fake_message('{"flaws": [{"flaw": "cut off in the mid', model=model, stop_reason="max_tokens")
             flaws = [{"flaw": f"Drafted flaw {i}.", "type": "bias",
                       "quotes": [{"report": 1 + i % 2, "sentence": SECOND_SENTENCE if i % 2 else REVIEW_SENTENCE}]}
                      for i in range(1, 7)]
@@ -98,6 +100,8 @@ class FakeApi:
             return fake_message(json.dumps({"flaws": flaws}), model=model)
         if schema == answer_key.KEY_CHECK_SCHEMA:
             lines = re.findall(r"^(D\d+)\. ", text, re.M)
+            if self.first_time("bad_key_check_once", "any"):
+                lines = lines[:-1]  # the answer skips the last drafted line
             checks = [{"id": line, "verdict": "wrong" if line == "D6" else "sound", "quote": "", "page": 0,
                        "why": "The paper reports it." if line == "D6" else "Not in the paper."} for line in lines]
             return fake_message(json.dumps({"checks": checks}), model=model)
@@ -919,6 +923,20 @@ class KeyTests(Work):
         requests = [request for request in self.api.client.requests]
         self.assertIsInstance(requests[0]["messages"][0]["content"], str)  # the drafter gets no paper
         self.assertEqual(requests[1]["messages"][0]["content"][0]["type"], "document")
+
+    def test_a_draft_or_a_model_check_that_cannot_be_used_is_asked_for_one_more_time(self):
+        self.api = FakeApi(self, bad_draft_once={"any"}, bad_key_check_once={"any"})
+        code, out = self.draft()
+        self.assertEqual(code, 0, out)
+        folder = self.work / "calls"
+        self.assertEqual(r1.read_json(folder / "key-draft" / "R01.try1.json")["status"], "truncated")
+        self.assertTrue((folder / "key-check" / "R01.try1.json").exists())
+        self.assertEqual(len(self.api.client.requests), 4)
+        draft, why_not = rr.drafted(self.ctx(), "R01")
+        self.assertIsNone(why_not)
+        self.assertIsNone(rr.checked(self.ctx(), "R01", draft["flaws"])[1])
+        code, out = self.draft()  # nothing is asked a third time
+        self.assertEqual(len(self.api.client.requests), 4)
 
     def test_the_report_of_the_key_shows_every_line_for_the_check_by_hand(self):
         self.draft()

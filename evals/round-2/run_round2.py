@@ -575,40 +575,44 @@ def make_selection(ctx: Ctx, n: int = N_PAPERS) -> dict:
 
 # -------------------------------------------------------------- the answer keys
 
-def drafted(ctx: Ctx, paper: str) -> tuple:
-    """The drafted lines of one paper with the quote check, and the record. Or the reason why not."""
-    record = r1.read_record(ctx.path("key-draft", paper))
+def _form(record, what: str, problems_of: Callable) -> tuple:
+    """The answer of one call when it has the form that the next step needs. Or the reason why not."""
     if not record:
-        return None, "the draft is missing"
+        return None, f"{what} is missing"
     if record["status"] != "ok":
-        return None, f"the draft is {record['status']}"
+        return None, f"{what} is {record['status']}"
     try:
         answer = json.loads(record["text"])
     except ValueError:
-        return None, "the draft is not valid JSON"
-    problems = answer_key.draft_problems(answer)
+        return None, f"{what} is not valid JSON"
+    problems = problems_of(answer)
     if problems:
-        return None, "the draft cannot be used: " + "; ".join(problems)
+        return None, f"{what} cannot be used: " + "; ".join(problems)
+    return answer, None
+
+
+def drafted(ctx: Ctx, paper: str) -> tuple:
+    """The drafted lines of one paper with the quote check, and the record. Or the reason why not."""
+    record = r1.read_record(ctx.path("key-draft", paper))
+    answer, why_not = _form(record, "the draft", answer_key.draft_problems)
+    if answer is None:
+        return None, why_not
     reports = facts_of(ctx.work_dir, paper)["reports"]
     if answer_key.reports_block(reports) not in record.get("request_text", ""):
         return None, "the reports on file are not the ones the drafter saw"
     return {"flaws": answer_key.mark_draft(answer["flaws"], reports), "record": record}, None
 
 
+def _check_problems(answer, flaws: list) -> list:
+    return answer_key.check_problems(answer, [f"D{number}" for number in range(1, len(flaws) + 1)])
+
+
 def checked(ctx: Ctx, paper: str, flaws: list) -> tuple:
     """The model check of the drafted lines, and the record. Or the reason why not."""
     record = r1.read_record(ctx.path("key-check", paper))
-    if not record:
-        return None, "the model check is missing"
-    if record["status"] != "ok":
-        return None, f"the model check is {record['status']}"
-    try:
-        answer = json.loads(record["text"])
-    except ValueError:
-        return None, "the model check is not valid JSON"
-    problems = answer_key.check_problems(answer, [f"D{number}" for number in range(1, len(flaws) + 1)])
-    if problems:
-        return None, "the model check cannot be used: " + "; ".join(problems)
+    answer, why_not = _form(record, "the model check", lambda found: _check_problems(found, flaws))
+    if answer is None:
+        return None, why_not
     if answer_key.draft_block(flaws) not in record.get("request_text", ""):
         return None, "the drafted lines on file are not the ones the checker saw"
     return {"checks": answer["checks"], "record": record}, None
@@ -620,8 +624,10 @@ def stage_key_draft(ctx: Ctx, papers) -> list:
     jobs = []
     for paper in papers:
         def job(paper=paper):
-            return ctx.call_once("key-draft", paper, {"paper": paper},
-                                 lambda: answer_key.key_draft_request(facts[paper]["reports"], ctx.prompts["key_draft"]))
+            return ctx.call_once(
+                "key-draft", paper, {"paper": paper},
+                lambda: answer_key.key_draft_request(facts[paper]["reports"], ctx.prompts["key_draft"]),
+                usable=lambda record: _form(record, "the draft", answer_key.draft_problems)[0] is not None)
         jobs.append((f"key-draft {paper}", job))
     return r1.run_jobs(jobs, ctx)
 
@@ -640,7 +646,9 @@ def stage_key_check(ctx: Ctx, papers) -> list:
             return ctx.call_once(
                 "key-check", paper, {"paper": paper},
                 lambda: answer_key.key_check_request(r1.pdf_b64(paper_dir(ctx.work_dir, paper) / "clean.pdf"), flaws,
-                                                     ctx.prompts["key_check"]))
+                                                     ctx.prompts["key_check"]),
+                usable=lambda record: _form(record, "the model check",
+                                            lambda found: _check_problems(found, flaws))[0] is not None)
         jobs.append((f"key-check {paper}", job))
     return r1.run_jobs(jobs, ctx)
 
