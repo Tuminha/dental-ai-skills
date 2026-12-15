@@ -1,0 +1,243 @@
+{
+ "paper": "R10",
+ "drafted_by": "claude-fable-5-2",
+ "checked_by": "claude-opus-5-5",
+ "candidates": 16,
+ "kept": 16,
+ "reports": [
+  {
+   "report": 1,
+   "doi": "10.5256/f1000research.186734.r488263"
+  },
+  {
+   "report": 2,
+   "doi": "10.5256/f1000research.186734.r477053"
+  }
+ ],
+ "key_flaws": [
+  {
+   "id": "K1",
+   "flaw": "The search date is inconsistent: the abstract states December 2024 while the methods state December 2022.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The abstract states the search was conducted in December 2024, while the methods list December 2022."
+    },
+    {
+     "report": 2,
+     "sentence": "The abstract states that the search was conducted between December 15–22, 2024, whereas the Methods section reports December 15–22, 2022."
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "flaw": "The eligibility period is contradictory: studies from 1980 to 2022 were said to be included, yet the paper also says no time limit was applied.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Furthermore, the article states that studies from 1980–2022 were included, but also states there was no time limit."
+    },
+    {
+     "report": 2,
+     "sentence": "The Methods also state that studies from 1980 to 2022 were eligible, while also saying that no time filter was applied."
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "flaw": "Only one study was included, so the article is a narrative synthesis of limited evidence rather than a systematic review capable of estimating prevalence.",
+   "type": "sample_size",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Because only one study was included, this article is more accurately described as a narrative synthesis of limited evidence than a systematic review capable of estimating prevalence."
+    },
+    {
+     "report": 2,
+     "sentence": "The authors should emphasize that the evidence is insufficient to estimate prevalence and that the main finding is the lack of robust epidemiological data in Latin American multi-sport events."
+    }
+   ]
+  },
+  {
+   "id": "K4",
+   "flaw": "The included study is not a population prevalence study: its denominator is athletes who sought dental care, not all athletes at risk.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The denominator is not all athletes at risk, but rather athletes seeking dental care."
+    },
+    {
+     "report": 2,
+     "sentence": "This is an important distinction: the denominator for trauma prevalence should be the population at risk, not only those seeking dental care."
+    }
+   ]
+  },
+  {
+   "id": "K5",
+   "flaw": "Complete search strings for each of the 12 databases/sources are not provided, so the methods cannot be replicated.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The authors cite 12 databases/sources but do not provide complete search strings for each."
+    },
+    {
+     "report": 2,
+     "sentence": "The review reports that 12 databases/sources were searched, but the exact search strategies for each database are not fully provided."
+    }
+   ]
+  },
+  {
+   "id": "K6",
+   "flaw": "The Boolean search strategy is ambiguous or incomplete, particularly the combination \"Latin America OR Pan American AND multi-sport event\".",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The Boolean strategy is also ambiguous, particularly the combination"
+    },
+    {
+     "report": 2,
+     "sentence": "The Boolean expression also appears incomplete or ambiguous, particularly regarding the use of"
+    }
+   ]
+  },
+  {
+   "id": "K7",
+   "flaw": "The PRISMA numbers are inconsistent: the flow diagram shows 815 records while the results report 798 articles.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Furthermore, the PRISMA numbers are inconsistent: the flowchart shows 815 records, while the results list 798 articles."
+    },
+    {
+     "report": 2,
+     "sentence": "The flow diagram reports 815 records identified, whereas the Results section reports 798 articles."
+    }
+   ]
+  },
+  {
+   "id": "K8",
+   "flaw": "The mention of SPSS is not meaningful and implies more statistical analysis than was done; the analysis is only a descriptive narrative.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The use of SPSS is not very meaningful in this context."
+    },
+    {
+     "report": 2,
+     "sentence": "This is not necessarily a problem, but the authors should avoid implying that statistical procedures beyond descriptive summaries were conducted."
+    }
+   ]
+  },
+  {
+   "id": "K9",
+   "flaw": "Data from dental consultations (18 acute cases out of 279 consultations) are interpreted as the prevalence of dentoalveolar trauma in all athletes.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Data on 18 cases of acute conditions from 279 dental consultations should not be directly interpreted as the prevalence of dentoalveolar trauma in all athletes."
+    },
+    {
+     "report": 2,
+     "sentence": "The current wording risks overinterpreting dental-service data as population prevalence."
+    }
+   ]
+  },
+  {
+   "id": "K10",
+   "flaw": "The abstract's statements are too strong: with one study based on dental consultations, the review cannot claim to provide insight into prevalence.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Some statements in the abstract are too strong, for example, stating that this review provides insight into prevalence."
+    },
+    {
+     "report": 2,
+     "sentence": "However, with only one included study, and with data based on dental consultations rather than population-based prevalence, the conclusions should be more cautious."
+    }
+   ]
+  },
+  {
+   "id": "K11",
+   "flaw": "The primary outcome is unclear: it is not stated whether the review assesses trauma prevalence, dental consultation frequency, or trauma frequency among dental service users.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Authors need to clarify the primary outcome: whether the assessment is trauma prevalence, dental consultation frequency, or trauma frequency among dental service users."
+    },
+    {
+     "report": 2,
+     "sentence": "Therefore, the authors should clarify whether the review is estimating prevalence, incidence, frequency of consultations, or frequency of trauma among dental-service users."
+    }
+   ]
+  },
+  {
+   "id": "K12",
+   "flaw": "The studies excluded after full-text assessment and the reasons for exclusion are not listed, although some cited studies that appear highly relevant were excluded without explanation.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "In addition, because only one article was included, the authors should provide a supplementary table listing the studies excluded after full-text assessment and the specific reason for exclusion."
+    }
+   ]
+  },
+  {
+   "id": "K13",
+   "flaw": "The Cochrane risk-of-bias tool/Robvis is inappropriate for the included study design, since its domains are designed for randomized trials and not observational prevalence or service-utilization studies.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "The use of the Cochrane risk-of-bias tool/Robvis appears inappropriate for the included study design."
+    }
+   ]
+  },
+  {
+   "id": "K14",
+   "flaw": "The PIO framework is not ideal as written because dentoalveolar trauma is not an intervention.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "The PIO framework is not ideal as written because “dentoalveolar trauma” is not an intervention."
+    }
+   ]
+  },
+  {
+   "id": "K15",
+   "flaw": "The term \"dentoalveolar trauma\" is not consistently defined, including whether soft-tissue injuries, jaw fractures, periapical abscesses and orthodontic appliance issues are included or excluded.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "should be consistently defined, including whether soft-tissue injuries, jaw fractures, periapical abscesses, and orthodontic appliance issues are included or excluded."
+    }
+   ]
+  },
+  {
+   "id": "K16",
+   "flaw": "The claim to be the \"first review in Latin America\" is not fully supported by the search and eligibility criteria.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "unless this claim is fully supported by the search and eligibility criteria"
+    }
+   ]
+  }
+ ],
+ "dropped": [],
+ "paper_doi": "10.12688/f1000research.169394.1",
+ "source": "https://f1000research.com/articles/15-554/v1",
+ "frozen_at": "2026-12-12T17:08:46Z"
+}

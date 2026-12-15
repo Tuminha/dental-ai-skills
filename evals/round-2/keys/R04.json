@@ -1,0 +1,193 @@
+{
+ "paper": "R04",
+ "drafted_by": "claude-fable-5-2",
+ "checked_by": "claude-opus-5-5",
+ "candidates": 14,
+ "kept": 14,
+ "reports": [
+  {
+   "report": 1,
+   "doi": "10.5256/f1000research.192658.r482309"
+  },
+  {
+   "report": 2,
+   "doi": "10.5256/f1000research.192658.r482308"
+  }
+ ],
+ "key_flaws": [
+  {
+   "id": "K1",
+   "flaw": "The stated significance threshold (p < 0.005) is inconsistent with the analyses, which treat results at the conventional p < 0.05 level as significant.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The manuscript states that p < 0.005 was considered statistically significant, whereas the analyses throughout the paper appear to follow the conventional p < 0.05 threshold."
+    },
+    {
+     "report": 2,
+     "sentence": "The manuscript inconsistently interprets statistical significance, as results with p-values between 0.005 and 0.05 are reported as significant despite the stated threshold"
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "flaw": "The reported mean age standard deviation (14.6 ± 12.13 years) is implausible for a population aged 10–18 years.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Additionally, the reported mean age standard deviation (14.6 ± 12.13 years) appears implausible for a population aged 10–18 years and should be verified."
+    },
+    {
+     "report": 2,
+     "sentence": "The reported mean age (14.6 ± 12.13 years) is incorrect, as the standard deviation is not possible within the 10–18 year range"
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "flaw": "The text on maternal literacy contradicts the table: it says nearly two-thirds of Afghan Turk participants had literate mothers, whereas the table indicates the opposite.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "For example, the text incorrectly states that nearly two-thirds of Afghan Turk participants had literate mothers, whereas the table indicates the opposite."
+    },
+    {
+     "report": 2,
+     "sentence": "The text and table are inconsistent, as the reported maternal literacy percentages appear reversed"
+    }
+   ]
+  },
+  {
+   "id": "K4",
+   "flaw": "The interpretation of oral hygiene between schools contradicts the values reported in the table.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Similarly, the oral hygiene interpretation between schools contradicts the reported table values."
+    }
+   ]
+  },
+  {
+   "id": "K5",
+   "flaw": "The oral hygiene assessment criteria are not clearly explained and no standardized oral hygiene index is reported.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Methodologically, the study would benefit from clearer explanation of oral hygiene assessment criteria and examiner calibration procedures."
+    }
+   ]
+  },
+  {
+   "id": "K6",
+   "flaw": "No information is given on examiner calibration procedures or inter-examiner reliability.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "No information is provided regarding inter-examiner reliability or use of standardized oral hygiene indices."
+    }
+   ]
+  },
+  {
+   "id": "K7",
+   "flaw": "The sampling method appears to be convenience-based and this is not acknowledged as a limitation.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The sampling method also appears to be convenience-based and should be explicitly acknowledged as a limitation."
+    }
+   ]
+  },
+  {
+   "id": "K8",
+   "flaw": "Causal wording such as \"influenced\" or \"affected\" is used where associative language would be more appropriate for a cross-sectional study.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "however, causal wording such as “influenced” or “affected” should be replaced with more appropriate associative language."
+    }
+   ]
+  },
+  {
+   "id": "K9",
+   "flaw": "The discussion lacks analytical interpretation of the observed differences between schools.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The discussion section effectively compares findings with previous regional and international studies, although greater analytical interpretation of the observed differences between schools would improve the manuscript further."
+    }
+   ]
+  },
+  {
+   "id": "K10",
+   "flaw": "One cited reference (Reference 18) is unrelated to caries prevalence.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Additionally, one cited reference appears unrelated to caries prevalence and should be verified."
+    },
+    {
+     "report": 2,
+     "sentence": "Reference 18 is unrelated to dental caries prevalence and should be replaced with an appropriate epidemiological citation."
+    }
+   ]
+  },
+  {
+   "id": "K11",
+   "flaw": "The introduction does not adequately justify the choice of adolescents or of private schools in Kabul.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "The introduction does not adequately justify the choice of adolescents or private schools in Kabul"
+    }
+   ]
+  },
+  {
+   "id": "K12",
+   "flaw": "There is not enough detail on participant recruitment and sampling (sampling method, eligible population, participation rates, exclusion criteria) to assess representativeness and bias.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "The manuscript does not provide enough detail on participant recruitment and sampling"
+    }
+   ]
+  },
+  {
+   "id": "K13",
+   "flaw": "Dental caries is not clearly defined: it is unclear whether non-cavitated lesions were included and why filled teeth were not.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "The manuscript does not clearly define dental caries"
+    }
+   ]
+  },
+  {
+   "id": "K14",
+   "flaw": "The limited inclusion of female participants and its effect on generalizability is not addressed.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "The manuscript can include the limited inclusion of female participants and its effect on generalizability."
+    }
+   ]
+  }
+ ],
+ "dropped": [],
+ "paper_doi": "10.12688/f1000research.174734.1",
+ "source": "https://f1000research.com/articles/15-130/v1",
+ "frozen_at": "2026-12-12T17:08:46Z"
+}

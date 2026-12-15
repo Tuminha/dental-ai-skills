@@ -1,0 +1,231 @@
+{
+ "paper": "R02",
+ "drafted_by": "claude-fable-5-2",
+ "checked_by": "claude-opus-5-5",
+ "candidates": 19,
+ "kept": 17,
+ "reports": [
+  {
+   "report": 1,
+   "doi": "10.5256/f1000research.175618.r375392"
+  },
+  {
+   "report": 2,
+   "doi": "10.5256/f1000research.175618.r375395"
+  }
+ ],
+ "key_flaws": [
+  {
+   "id": "K1",
+   "flaw": "The randomization method and technique are not described.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Mention the randomization method , technique employed, blinding status ,"
+    },
+    {
+     "report": 2,
+     "sentence": "Details regarding the randomization process are not provided."
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "flaw": "The blinding status is not reported, and if blinding was not feasible this is not acknowledged as a limitation.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Mention the randomization method , technique employed, blinding status ,"
+    },
+    {
+     "report": 2,
+     "sentence": "There is no information regarding blinding (masking)."
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "flaw": "No power analysis or sample size calculation is reported.",
+   "type": "sample_size",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Mention data power, sample size calculation and method used."
+    },
+    {
+     "report": 2,
+     "sentence": "It is unclear whether a power analysis was conducted to determine the sample size."
+    }
+   ]
+  },
+  {
+   "id": "K4",
+   "flaw": "The temperature achieved in the oral / cheek mucosa was not recorded with a temperature probe, so the temperature reached is not documented scientifically.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "What was temperature achieved in oral / cheek mucosa by chemotherapy recorded any temperature probe used."
+    }
+   ]
+  },
+  {
+   "id": "K5",
+   "flaw": "How the ice was placed in the mouth, whether suction was used to remove the water, and the position of the patient are not described in detail.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Mention in details how ice were placed in mouth , suction used to remove the water , position of patient."
+    }
+   ]
+  },
+  {
+   "id": "K6",
+   "flaw": "The frequency of the chemotherapy cycle (weekly or 3 weekly) is not stated.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Clearly mention the what was frequency of chemo cycle used weekly / 3 weekly ."
+    }
+   ]
+  },
+  {
+   "id": "K7",
+   "flaw": "It is not stated whether the enrolled patients were all receiving their first chemotherapy cycle or were in different cycles at enrollment.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Mention on which cycle of chemo the patients enrolled are all receiving their first cycle or are in different number of cycle at time of enrollment ."
+    }
+   ]
+  },
+  {
+   "id": "K8",
+   "flaw": "Patients on the same chemotherapy were not compared and no subgroup analysis was done, which limits interpretation of the results.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "It would have been ideal to compare same chemo patients or do as sub group analysis for better interpretation of results."
+    }
+   ]
+  },
+  {
+   "id": "K9",
+   "flaw": "The mucositis grade was not defined as part of the inclusion criteria (for instance only grade 2 or grade 3), which leaves room for bias.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "To reduce potential bias and achieve more precise results, it would have been beneficial to define the mucositis grade as part of the inclusion criteria—for instance, including only patients with grade 2 or grade 3 mucositis."
+    }
+   ]
+  },
+  {
+   "id": "K10",
+   "flaw": "Chronic illnesses such as diabetes, which may influence healing and the effectiveness of the intervention, were not considered.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Another important consideration is the presence of chronic illnesses, which may influence the healing process."
+    }
+   ]
+  },
+  {
+   "id": "K11",
+   "flaw": "The total duration of the intervention (e.g., 21 days or one month) for each study group is not clearly specified in the methodology.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Although the duration of the intervention (e.g., over a 21-day period or one month) is mentioned in the abstract and conclusion, it is not clearly specified in the intervention section of the methodology."
+    }
+   ]
+  },
+  {
+   "id": "K12",
+   "flaw": "It is not stated whether the data were analyzed by intention-to-treat or per-protocol.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "In the statistical analysis section, it is not stated whether the data were analyzed using an intention-to-treat or per-protocol approach."
+    }
+   ]
+  },
+  {
+   "id": "K13",
+   "flaw": "P-values are reported without effect size measures, which limits the interpretability of the clinical relevance of the findings.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Although p-values are reported, the omission of effect size measures limits the interpretability of the clinical relevance of the findings."
+    }
+   ]
+  },
+  {
+   "id": "K14",
+   "flaw": "The statistical approach used to associate mucositis with sociodemographic variables is not clearly explained.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "The method of associating mucositis with sociodemographic variables in cancer patients receiving alkylating agents is not clearly explained."
+    }
+   ]
+  },
+  {
+   "id": "K15",
+   "flaw": "The discussion mainly reiterates the findings without in-depth interpretation, explanation of why the results turned out as they did, or the mechanisms behind them.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "The current text mainly reiterates the findings without providing an in-depth interpretation of their significance."
+    }
+   ]
+  },
+  {
+   "id": "K16",
+   "flaw": "Other studies are only cited by name, with no detailed comparison of their methods, samples, interventions or intervention duration with the current study.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Additionally, while other studies are mentioned, only their names are cited, and there is no detailed comparison of the methodological similarities and differences, sample variations, or intervention duration."
+    }
+   ]
+  },
+  {
+   "id": "K17",
+   "flaw": "The study had only 74 participants at a single center, and the implications of this for the generalizability of the findings are not discussed.",
+   "type": "sample_size",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "The study was conducted with a sample size of only 74 participants at a single center."
+    }
+   ]
+  }
+ ],
+ "dropped": [
+  {
+   "flaw": "It is not stated whether all patients completed the protocol, dropped out or had treatment discontinued, and there is no CONSORT flow diagram showing participant numbers, attrition and exclusion at each stage.",
+   "why": "The paper states on page 4 that all 74 participants completed the study. Only the missing flow diagram holds, and a line cannot be split."
+  },
+  {
+   "flaw": "The description of the Group A intervention does not make clear that the 60-minute session contained only 30 minutes of active cryotherapy in alternating 5-minute intervals, so the actual intervention duration is confusing.",
+   "why": "The methods state the structure on pages 3 and 4: a 60 minute procedure with 30 minutes of intervention, 5 minutes on and 5 minutes rest."
+  }
+ ],
+ "paper_doi": "10.12688/f1000research.159833.1",
+ "source": "https://f1000research.com/articles/14-310/v1",
+ "frozen_at": "2026-12-12T17:08:46Z"
+}

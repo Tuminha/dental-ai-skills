@@ -1,0 +1,221 @@
+{
+ "paper": "R01",
+ "drafted_by": "claude-fable-5-2",
+ "checked_by": "claude-opus-5-5",
+ "candidates": 17,
+ "kept": 15,
+ "reports": [
+  {
+   "report": 1,
+   "doi": "10.5256/f1000research.186437.r435919"
+  },
+  {
+   "report": 2,
+   "doi": "10.5256/f1000research.186437.r435918"
+  }
+ ],
+ "key_flaws": [
+  {
+   "id": "K1",
+   "flaw": "It is not clarified whether the chitosan membrane is combined with collagen, as the tetracycline control is, nor what the composition of collagen fibers in the chitosan membrane is.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "it is not clarified whether the chitosan membrane is combined with collagen, and if so, what the composition of the collagen fibers in the chitosan membrane is."
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "flaw": "The composition and essential material properties of the chitosan membrane (molecular weight, degree of deacetylation, degradation time, drug release characteristics) are not reported.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The author needs to describe the composition of the resorbable chitosan membrane of 2 mg."
+    },
+    {
+     "report": 2,
+     "sentence": "The membrane is described (size and concentration), but essential material properties such as:"
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "flaw": "The inclusion criteria do not specify the minimum number of teeth in the oral cavity for the T2DM sample.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "In the inclusion criteria, the author should specify the minimum number of teeth in the oral cavity for the T2DM sample."
+    }
+   ]
+  },
+  {
+   "id": "K4",
+   "flaw": "The exclusion criteria state only Diabetes Mellitus rather than excluding systemic conditions other than T2DM, and do not exclude patients who chew on one side or have bruxism.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "a. Patients with other systemic conditions besides T2DM are excluded, so it should not just state Diabetes Mellitus (DM) since DM has two types: T1DM and T2DM."
+    },
+    {
+     "report": 1,
+     "sentence": "In the exclusion criteria, the author must emphasize that:"
+    }
+   ]
+  },
+  {
+   "id": "K5",
+   "flaw": "The examinations at weeks 4, 8 and 12 after SRP are not described, although the appropriate period to reassess pocket depth after initial SRP is 4-6 weeks.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "the author must describe the examinations conducted at weeks 4, 8, and 12 after the Scaling and Root Planing (SRP) treatment for T2DM patients, as the appropriate period to reassess periodontal pocket depth (re-evaluation stage) after initial SRP treatment is 4-6 weeks."
+    }
+   ]
+  },
+  {
+   "id": "K6",
+   "flaw": "The chitosan membrane or tetracycline fiber was applied only once, whereas more than one application would give better results and a single application may underestimate real-world performance.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The administration of the 2 mg resorbable chitosan membrane or the 2 mg tetracycline fiber suspended in 25 mg of collagen should ideally occur more than once, such as at weeks 4 and 8, to achieve better results."
+    },
+    {
+     "report": 2,
+     "sentence": "Using only a single-episode LDD application may underestimate real-world performance."
+    }
+   ]
+  },
+  {
+   "id": "K7",
+   "flaw": "It is not explained why pathogenic bacteria were not found in most patients (possibly polishing material, predisposing factors or inaccurate sampling), and it is unclear whether absence means non-growth or non-detection.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The author can provide an explanation as to why pathogenic bacteria were not found in most T2DM patients suffering from chronic periodontitis in both groups, even though chronic periodontitis is typically caused by pathogenic bacteria."
+    },
+    {
+     "report": 2,
+     "sentence": "Clarify whether absence means non-growth or non-detection, and discuss the biological significance of qualitative changes."
+    }
+   ]
+  },
+  {
+   "id": "K8",
+   "flaw": "The microbiological assessment is only qualitative (presence or absence of microorganisms) without evaluating their quantity, which is less accurate.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "In the discussion, the researcher only assesses the presence or absence of microorganisms in T2DM periodontitis patients without evaluating the quantity of microorganisms, which is less accurate."
+    },
+    {
+     "report": 2,
+     "sentence": "Detection was qualitative rather than quantitative."
+    }
+   ]
+  },
+  {
+   "id": "K9",
+   "flaw": "Randomization was done by coin toss without details on allocation concealment or whether it was performed by an independent individual.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Randomization is performed using a coin toss, but more detail is needed:"
+    }
+   ]
+  },
+  {
+   "id": "K10",
+   "flaw": "The study does not describe whether the examiner or microbiologist was blinded, and lack of blinding may influence the PPD and CAL measurements.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "The study does not describe whether the examiner or microbiologist was blinded."
+    }
+   ]
+  },
+  {
+   "id": "K11",
+   "flaw": "The calibration of the examiner is described without agreement statistics (intra-examiner reliability values).",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "The use of acrylic stents improves reproducibility; however, the calibration of the examiner is described but without agreement statistics."
+    }
+   ]
+  },
+  {
+   "id": "K12",
+   "flaw": "The conclusion is not sufficiently moderated given the limitations of the study; the findings should be stated as preliminary and short-term.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "However, the conclusion should be moderated, given:"
+    },
+    {
+     "report": 2,
+     "sentence": "State clearly that findings are preliminary and short-term, and that long-term multicenter trials are needed."
+    }
+   ]
+  },
+  {
+   "id": "K13",
+   "flaw": "The sample size is small.",
+   "type": "sample_size",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "However, the conclusion should be moderated, given:"
+    }
+   ]
+  },
+  {
+   "id": "K14",
+   "flaw": "The 3-month follow-up is short and does not reflect maintenance-phase stability.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Short follow-up duration does not reflect maintenance-phase stability."
+    }
+   ]
+  },
+  {
+   "id": "K15",
+   "flaw": "HbA1c was not assessed at follow-up, so glycemic control changes are absent and interpretation in diabetic patients is limited.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "No HbA1c assessment at follow-up, limiting interpretation in diabetic patients."
+    }
+   ]
+  }
+ ],
+ "dropped": [
+  {
+   "flaw": "It is not described whether the 2 mg tetracycline fiber suspended in 25 mg of collagen has been tested and is therefore suitable as a control.",
+   "why": "The paper names the control as the marketed product Periodontal Plus AB and its maker (page 6), which answers the reviewer's question."
+  },
+  {
+   "flaw": "Nitrate-reducing (denitrifying) bacteria were not evaluated, although healing of chronic periodontitis can be assessed by their increase together with the decrease in pathogenic bacteria.",
+   "why": "A wish for one more outcome, based on knowledge from outside the paper. It names no defect in what the study did."
+  }
+ ],
+ "paper_doi": "10.12688/f1000research.169150.1",
+ "source": "https://f1000research.com/articles/14-1298/v1",
+ "frozen_at": "2026-12-12T17:08:46Z"
+}

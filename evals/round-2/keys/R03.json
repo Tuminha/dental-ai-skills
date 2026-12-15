@@ -1,0 +1,155 @@
+{
+ "paper": "R03",
+ "drafted_by": "claude-fable-5-2",
+ "checked_by": "claude-opus-5-5",
+ "candidates": 12,
+ "kept": 9,
+ "reports": [
+  {
+   "report": 1,
+   "doi": "10.5256/f1000research.187857.r473403"
+  },
+  {
+   "report": 2,
+   "doi": "10.5256/f1000research.187857.r469783"
+  }
+ ],
+ "key_flaws": [
+  {
+   "id": "K1",
+   "flaw": "The background reasoning is insufficient: it considers only PPAD, although there are more relationships between plaque-induced periodontal disease and RA.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "There are more relationships other than PPAD between plaque induced periodontal disease and RA."
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "flaw": "The rationale for another systematic review is weak: it is not stated what remained unanswered or what is new compared with previous reviews, and the claimed scarcity of prior reviews ignores several already published.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "It also must be stated why is it important to perform another systemic review on the topic: what remained unanswered!"
+    },
+    {
+     "report": 2,
+     "sentence": "The manuscript claims a scarcity of prior systematic reviews, but several systematic reviews and meta-analyses on periodontal treatment and rheumatoid arthritis had already been published before this review."
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "flaw": "The aims/objective are not formulated using PICO questions.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "As a conclusion you may reason your aims by using PICO questions."
+    },
+    {
+     "report": 2,
+     "sentence": "- Reformulate the objective using a PICO framework."
+    }
+   ]
+  },
+  {
+   "id": "K4",
+   "flaw": "The search strategy does not sufficiently describe how duplicates were removed; this is only described in the Results.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "In Search Strategy it is not sufficiently described how duplicates were removed."
+    }
+   ]
+  },
+  {
+   "id": "K5",
+   "flaw": "Only three studies are included in the meta-analysis, which is probably too few to draw any conclusions.",
+   "type": "sample_size",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Probably 3 studies are too few to draw any conclusions."
+    },
+    {
+     "report": 2,
+     "sentence": "While the review reports improvements in bleeding on probing (BOP) and trends toward reductions in P. gingivalis counts and DAS-28 scores, the meta-analysis includes only three studies, and statistically significant effects were observed only for BOP."
+    }
+   ]
+  },
+  {
+   "id": "K6",
+   "flaw": "The meta-analysis was done only for the periodontal values (BOP, PPD, CAL); DAS-28 scores were not meta-analyzed but only discussed narratively.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Meta analysis: done for periodontal values (BOP, PPD, CAL), not for DAS scores."
+    },
+    {
+     "report": 2,
+     "sentence": "Additionally, DAS-28 outcomes were not meta-analyzed but discussed narratively, often in the presence of confounding factors such as concurrent DMARD or methotrexate therapy."
+    }
+   ]
+  },
+  {
+   "id": "K7",
+   "flaw": "Concurrent DMARD/methotrexate treatment adds variability and confounds the results of the mechanical periodontal treatment and the DAS-28 outcomes.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The treatment with DMARDs also provides some variability on the results of mechanical treatments."
+    },
+    {
+     "report": 2,
+     "sentence": "Additionally, DAS-28 outcomes were not meta-analyzed but discussed narratively, often in the presence of confounding factors such as concurrent DMARD or methotrexate therapy."
+    }
+   ]
+  },
+  {
+   "id": "K8",
+   "flaw": "The effectiveness of causative treatment relies on the starting condition of periodontal disease, which is not taken into account.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The effectivity of causative treatment relies on the starting condition of periodontal disease."
+    }
+   ]
+  },
+  {
+   "id": "K9",
+   "flaw": "The conclusion that NSPT provides systemic benefits in RA is overstated relative to the strength of the evidence: only BOP was significant, PPD and CAL showed no significant pooled effects, and causality cannot be established.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "The conclusions are directionally consistent with the findings but are overstated relative to the strength of the evidence."
+    }
+   ]
+  }
+ ],
+ "dropped": [
+  {
+   "flaw": "The time range of the search is not given.",
+   "why": "The reviewer's sentence (\"Time range is not given.\") has 19 letters. The program counts a word for word quote only from 25 letters, so this line has no sentence it can carry. The flaw itself is real: a review that names it is still counted as a correct finding outside the key."
+  },
+  {
+   "flaw": "The number of included studies is inconsistent: Table 1 lists 7 studies while the text says 3 studies.",
+   "why": "The paper says the same in the text and in Table 1: 7 studies in the review and 3 in the meta-analysis (page 4)."
+  },
+  {
+   "flaw": "Studies from before 2017 were left out, although staging is not important if only periodontal values were evaluated, so they could have been used.",
+   "why": "The paper states no cut at 2017, and a 2016 study is among the included ones (Table 1)."
+  }
+ ],
+ "paper_doi": "10.12688/f1000research.170405.1",
+ "source": "https://f1000research.com/articles/15-350/v1",
+ "frozen_at": "2026-12-12T17:08:46Z"
+}

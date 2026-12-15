@@ -1,0 +1,19 @@
+{
+  "note": "The 14 papers of round 2, in the order of the approved plan. All are first versions on F1000Research with two public reviewer reports on that version (licence CC BY). The design and topic words are the tester's own labels. Title, authors, date and DOI are read from each article page when the files are fetched; they are not kept here. The PDF files are not in this repository.",
+  "papers": [
+    {"id": "R01", "f1000": "14-1298", "role": "main", "design": "randomized trial", "topic": "chitosan against tetracycline in periodontal maintenance in diabetes"},
+    {"id": "R02", "f1000": "14-310", "role": "main", "design": "randomized trial", "topic": "oral cryotherapy against saline for chemotherapy mucositis"},
+    {"id": "R03", "f1000": "15-350", "role": "main", "design": "systematic review with meta-analysis", "topic": "periodontal therapy and rheumatoid arthritis activity"},
+    {"id": "R04", "f1000": "15-130", "role": "main", "design": "cross-sectional study", "topic": "dental caries in adolescents in Kabul"},
+    {"id": "R05", "f1000": "14-297", "role": "main", "design": "cross-sectional study", "topic": "salivary microbiome and periodontal disease in type 2 diabetes"},
+    {"id": "R06", "f1000": "14-615", "role": "main", "design": "case-control study", "topic": "salivary markers in periodontitis with or without rheumatoid arthritis"},
+    {"id": "R07", "f1000": "15-579", "role": "main", "design": "before-after study", "topic": "quality of life after indirect sinus augmentation"},
+    {"id": "R08", "f1000": "15-76", "role": "main", "design": "before-after study", "topic": "telescreening for urgent paediatric dental referral"},
+    {"id": "R09", "f1000": "15-873", "role": "main", "design": "systematic review", "topic": "paediatric dentist attire and dental anxiety"},
+    {"id": "R10", "f1000": "15-554", "role": "main", "design": "systematic review", "topic": "dentoalveolar trauma in athletes"},
+    {"id": "R11", "f1000": "14-929", "role": "spare", "design": "systematic review", "topic": "gut dysbiosis and implant failure"},
+    {"id": "R12", "f1000": "15-1726", "role": "spare", "design": "case series", "topic": ""},
+    {"id": "R13", "f1000": "15-1697", "role": "spare", "design": "scoping review", "topic": ""},
+    {"id": "R14", "f1000": "15-1028", "role": "spare", "design": "laboratory study", "topic": ""}
+  ]
+}

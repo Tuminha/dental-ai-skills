@@ -1,0 +1,191 @@
+{
+ "paper": "R08",
+ "drafted_by": "claude-fable-5-2",
+ "checked_by": "claude-opus-5-5",
+ "candidates": 16,
+ "kept": 13,
+ "reports": [
+  {
+   "report": 1,
+   "doi": "10.5256/f1000research.190311.r458386"
+  },
+  {
+   "report": 2,
+   "doi": "10.5256/f1000research.190311.r454487"
+  }
+ ],
+ "key_flaws": [
+  {
+   "id": "K1",
+   "flaw": "The statistical reporting is incomplete; the complete statistical results of the analyses are not provided.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Provide complete statistical results of analyses."
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "flaw": "Positive and negative results are not discussed equally.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Discuss both positive and negative results equally."
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "flaw": "Agreement between diagnoses is expressed only in percentages, without formal agreement or diagnostic accuracy statistics such as Cohen's kappa and sensitivity/specificity.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Limitations include insufficient presentation of agreement statistics for diagnostic comparisons like (e.g., Cohen's kappa and sensitivity/specificity)."
+    },
+    {
+     "report": 2,
+     "sentence": "Statistics: The agreement analysis only uses percentages and does not include formal agreement statistics (like Cohen's kappa, sensitivity/specificity), and sometimes the interpretation suggests a stronger diagnostic validity than the analysis actually support."
+    }
+   ]
+  },
+  {
+   "id": "K4",
+   "flaw": "Attrition (patients who missed the in-person evaluation and the pain follow-ups) is not addressed: its possible effect on the results, a comparison of lost-to-follow-up patients, and its mention as a major limitation are missing.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Describe how this attrition may affect the results."
+    }
+   ]
+  },
+  {
+   "id": "K5",
+   "flaw": "The regression analyses performed are not clearly explained.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "provide clarification of regression analyses performed,."
+    }
+   ]
+  },
+  {
+   "id": "K6",
+   "flaw": "Data management and the handling of missing data are not described in enough detail.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Give more detailed description of data management and missing data."
+    }
+   ]
+  },
+  {
+   "id": "K7",
+   "flaw": "The claims of high agreement and of effectiveness of telescreening are overstated compared to the actual data.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "claims are overstated compared to the actual data."
+    },
+    {
+     "report": 2,
+     "sentence": "Conclusion: Claims of “high agreement” and effectiveness in managing emergencies are stronger than warranted by the modest concordance rates and lack of formal agreement metrics."
+    }
+   ]
+  },
+  {
+   "id": "K8",
+   "flaw": "The pain reduction cannot be completely attributed to telescreening.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Pain reduction cannot be completely attributed to telescreening."
+    }
+   ]
+  },
+  {
+   "id": "K9",
+   "flaw": "The standardized telescreening questionnaire is not provided or described (domains, example questions, scoring/decision criteria, validation), which limits replication.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Materials and methods : Please elaborate on the \"standardized questionnaire\" (ie."
+    },
+    {
+     "report": 2,
+     "sentence": "The absence of the full telescreening questionnaire limits replication; please describe its elements and validation."
+    }
+   ]
+  },
+  {
+   "id": "K10",
+   "flaw": "The 4-hour calibration training course is not described in enough detail.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Please describe \"4 hours calibration training course in more detail."
+    }
+   ]
+  },
+  {
+   "id": "K11",
+   "flaw": "It is not reported whether inter-rater reliability among the tele-examiners was calculated.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "Also, was inter-rater reliability among tele-examiners calculated?"
+    }
+   ]
+  },
+  {
+   "id": "K12",
+   "flaw": "The before-and-after design nested within an RCT is not optimal for assessing diagnostic agreement (no kappa/accuracy framework).",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Materials and Methods: The before-and-after comparison nested within an RCT is acceptable for feasibility and agreement exploration, but the design is not optimal for diagnostic agreement assessment (no kappa/accuracy framework)."
+    }
+   ]
+  },
+  {
+   "id": "K13",
+   "flaw": "The data do not meet full reproducibility standards, particularly for the agreement analyses.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "Data: This does not meet full reproducibility standards, particularly for agreement analyses."
+    }
+   ]
+  }
+ ],
+ "dropped": [
+  {
+   "flaw": "The study design is not clearly defined.",
+   "why": "The reviewer's sentence (\"Clearly define study design.\") has 24 letters. The program counts a word for word quote only from 25 letters, so this line has no sentence it can carry. A review that names the unclear design is still counted as a correct finding outside the key."
+  },
+  {
+   "flaw": "The agreement values (49.2% for elective and 26.9% for urgent) are very low for any diagnostic or screening tool, which makes the claim that telescreening works hard to accept.",
+   "why": "The two figures are parts of one total, not two low agreement values: 64 and 35 of 130 children had the same result both times (page 5), which is about 76 of every 100. They are not kappa values."
+  },
+  {
+   "flaw": "The wording about agreement is inconsistent and imprecise, shifting between \"good agreement\" and \"high rate of agreement\".",
+   "why": "The line is about wording (\"good\" or \"high\"), which is language. The overstated claim itself is line D8."
+  }
+ ],
+ "paper_doi": "10.12688/f1000research.172573.1",
+ "source": "https://f1000research.com/articles/15-76/v1",
+ "frozen_at": "2026-12-12T17:08:46Z"
+}

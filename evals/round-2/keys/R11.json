@@ -1,0 +1,272 @@
+{
+ "paper": "R11",
+ "drafted_by": "claude-fable-5-2",
+ "checked_by": "claude-opus-5-5",
+ "candidates": 24,
+ "kept": 20,
+ "reports": [
+  {
+   "report": 1,
+   "doi": "10.5256/f1000research.187164.r422423"
+  },
+  {
+   "report": 2,
+   "doi": "10.5256/f1000research.187164.r425378"
+  }
+ ],
+ "key_flaws": [
+  {
+   "id": "K1",
+   "flaw": "The search terms did not include keywords for non-invasive interventions, so it is not indicated how information about these interventions was included.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The search terms used did not include keywords for non-invasive interventions."
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "flaw": "The inclusion and exclusion criteria do not clarify what type of human and animal research was eligible (studies of factors associated with dental implant failure or also bone biology) or which types of experiments were excluded.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The inclusion criteria need to clarify the type of research involving humans and animals."
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "flaw": "The variables extracted from the included studies (e.g., differences in diversity, predominant species, method of bacteria identification, evaluation of periodontitis and peri-implantitis) are not shown, so the characteristics of the included studies cannot be examined.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The authors report that 27 studies were included in the review, but it is not possible to examine their characteristics."
+    }
+   ]
+  },
+  {
+   "id": "K4",
+   "flaw": "There is no methodology to evaluate bias in the selected articles.",
+   "type": "bias",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The authors didn´t include a methodology to evaluate bias in the selected articles."
+    }
+   ]
+  },
+  {
+   "id": "K5",
+   "flaw": "The results give no description of the selected articles (e.g., how many were clinical trials, animal studies or reviews), and it is not clear that the included papers appear to be primarily reviews.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "In the results section, there is no description of the selected articles."
+    },
+    {
+     "report": 2,
+     "sentence": "A notable concern of this reviewer is that this \"systematic review\" included 25 papers - which appear to be primarily reviews, but this is not clear in the manuscript."
+    }
+   ]
+  },
+  {
+   "id": "K6",
+   "flaw": "Dysbiosis is not defined or characterised: the paper does not state which bacteria change in abundance or which metabolic changes are observed in the microbiome.",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "It is necessary to establish the characteristics of dysbiosis."
+    },
+    {
+     "report": 2,
+     "sentence": "The absence of a definition of \"dysbiosis\" and"
+    }
+   ]
+  },
+  {
+   "id": "K7",
+   "flaw": "The affirmations about the effects of dysbiosis on bone homeostasis are general, and it is not clear whether they apply to the alveolar bone.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "It is not clear if those affirmations are on the alveolar bone."
+    }
+   ]
+  },
+  {
+   "id": "K8",
+   "flaw": "The paper shows how the gut microbiome can affect bone homeostasis but does not show how dysbiosis alters these mechanisms, and the section on bone turnover markers and osseointegration does not give the mechanisms (immune response, hormones, etc.) behind each effect.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The authors show how the gut microbiome can affect bone homeostasis, but demonstrating how dysbiosis alters these mechanisms would help better understand its effects."
+    }
+   ]
+  },
+  {
+   "id": "K9",
+   "flaw": "The discussion contains no interpretation of the results and only addresses the study's limitations.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The discussion should include an interpretation of the results, but this section only addresses the study's limitations."
+    }
+   ]
+  },
+  {
+   "id": "K10",
+   "flaw": "The statement that the state of the gut microbiome may influence the success or failure of dental implants is not elaborated: the paper does not explain how the gut microbiome relates to dental implant failure beyond a link between gut health and bone homeostasis.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "The authors should elaborate further on how the gut microbiome relates to dental implant failure, given evidence suggesting a link between gut health and bone homeostasis."
+    }
+   ]
+  },
+  {
+   "id": "K11",
+   "flaw": "The paper says estrogens influence the composition of the gut microbiota \"as stated earlier\", but the changes in species composition of the microbiome have not been discussed.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "However, the authors have not discussed the changes in species composition that the digestive microbiome undergoes."
+    }
+   ]
+  },
+  {
+   "id": "K12",
+   "flaw": "The example given for the effect of testosterone on gut microbiota diversity comes from another issue and does not show an effect of testosterone on species abundance.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "In the final paragraph, the authors want to give an example of the effect of testosterone on gut microbiota diversity, but they use an example from another issue."
+    }
+   ]
+  },
+  {
+   "id": "K13",
+   "flaw": "In the section on the influence of gut dysbiosis on periodontal health, most of the cases shown are of the effect of the crevicular microbiome on the intestinal microbiome, not the other way around.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 1,
+     "sentence": "In the section “Influence of gut microbiota dysbiosis on periodontal health,” most of the cases shown are of the effect of the crevicular microbiome on the intestinal microbiome, rather than the other way around."
+    }
+   ]
+  },
+  {
+   "id": "K14",
+   "flaw": "No parameter is given for what constitutes a \"balanced gut microbiota\".",
+   "type": "measurement",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "2. No parameter for what constitutes a \"balanced gut microbiota\""
+    }
+   ]
+  },
+  {
+   "id": "K15",
+   "flaw": "No data on dental implant failures are presented, and no statistical connection between implant failures and dysbiosis is shown.",
+   "type": "statistics",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "3. No data on dental implant failures are presented, much less any statistical connection between them and \"dysbiosis\""
+    }
+   ]
+  },
+  {
+   "id": "K16",
+   "flaw": "The systematic review has no actual results and appears to be more a narrative review.",
+   "type": "design",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "There are no actual \"results\" of the systematic review, which appears to be more a narrative review."
+    }
+   ]
+  },
+  {
+   "id": "K17",
+   "flaw": "Review papers rather than primary research are used to support statements such as \"Gut dysbiosis alters bone turnover\" (Zemanova, ref 7).",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "A key example is the use of Zemanova N (ref 7) – a review used to support the statement \"Gut dysbiosis alters bone turnover\" - recommend citing primary research."
+    }
+   ]
+  },
+  {
+   "id": "K18",
+   "flaw": "The claimed \"growing body of evidence supporting the gut-implant connection\" is not shown.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "What/where is the \"growing body of evidence supporting the gut-implant connection\"?"
+    }
+   ]
+  },
+  {
+   "id": "K19",
+   "flaw": "Some wording is too strong: \"indicating\" that the gut microbiome may influence implant outcomes, and the statement that dysbiosis \"leads to\" increased intestinal permeability although this is not an automatic consequence.",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "- use of \"indicating' is a bit strong - recommend substituting with \"suggesting that the state of the gut microbiome may influence ...\""
+    },
+    {
+     "report": 2,
+     "sentence": "When the gut microbiota becomes dysbiotic, it can lead to increased intestinal permeability...(it is not an automatic consequence) ."
+    }
+   ]
+  },
+  {
+   "id": "K20",
+   "flaw": "Using osteoporosis in IBD as an example of the relationship between dysbiosis and bone metabolism is an overreach, because this population has other risk factors for bone loss (extended corticosteroid use, disease activity, malnutrition, vitamin D or calcium deficiency).",
+   "type": "conclusions",
+   "quotes": [
+    {
+     "report": 2,
+     "sentence": "The section about Osteoporosis in IBD is weak (ref 19), thus using IBD as an example of relationship between dysbiosis and bone metabolism is an overreach."
+    }
+   ]
+  }
+ ],
+ "dropped": [
+  {
+   "flaw": "Hernandez et al. (ref 12) is presented as a study although it was a review paper.",
+   "why": "The paper alone cannot show it: the reference list does not say whether reference 12 is a review or a primary study."
+  },
+  {
+   "flaw": "The statement that Bifidobacterium adolescentis is \"normally present in the gut\" implies it should be present, but it is not obligatory for good gut health.",
+   "why": "A point about phrasing (\"normally present\"), which is language. It names no defect in design, analysis or conclusions."
+  },
+  {
+   "flaw": "The statement that a gluten-free diet is used in IBS is wrong: it is not recommended for IBS and the cited references do not support it.",
+   "why": "over the limit of 20 flaws"
+  },
+  {
+   "flaw": "The claim that a low-FODMAP diet is one of the most effective strategies for addressing gut dysbiosis is incorrect, and it contradicts the authors' own later statement that this diet reduced beneficial gut bacteria.",
+   "why": "over the limit of 20 flaws"
+  }
+ ],
+ "paper_doi": "10.12688/f1000research.169788.1",
+ "source": "https://f1000research.com/articles/14-929/v1",
+ "frozen_at": "2026-12-12T17:08:46Z"
+}
