@@ -160,7 +160,7 @@ This section is an interpretation. The test was not built to prove it.
 - 10 papers, all first versions from one journal platform with public peer review (F1000Research).
 - The answer key holds what two human reviewers wrote about each paper. It is not the list of all flaws in a paper.
 - One review model (`claude-opus-5-5`, thinking setting medium). Other models may gain more or less from the skills.
-- One judge model (`claude-fable-5-2`), from the same company as the review model. No second judge yet.
+- One judge model (`claude-fable-5-2`), from the same company as the review model. A check with a second judge is not part of this page.
 - The judge could tell the sides apart (30 of 30 guesses right).
 - The skills were tested as they are in commit `f4f2b00`. A later version of the skills needs its own test.
 - The paper is the unit of the test. Three runs per paper make each paper's number steadier. They do not add papers.
