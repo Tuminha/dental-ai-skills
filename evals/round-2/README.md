@@ -1,6 +1,6 @@
 # Round 2: with and without the Dental AI Skills, against flaws that peer reviewers named
 
-**Status on 2026-12-12: the program is written and tested with stand-in models. No paper is on file, no model has seen a paper, and no paid call has been made. There is no result yet.**
+**Status on 2026-12-15: the full run is finished. Verdict by the rule below: Not shown. The numbers are in [`RESULT.md`](RESULT.md).** The plan below was public before the full run started.
 
 This folder holds one test with one question:
 
@@ -259,12 +259,13 @@ The program counts tokens at the published prices and stops at the cap. The bill
 
 - First cap, set by the owner on 2026-12-12: 45 USD. Used for the first try, the memory check, the 10 answer keys and the pilot round with its seven judge checks. The ledger stands at 32.84 USD: 20.00 USD for finished calls and 12.84 USD held for five tries that broke after they started (no answer for 5 to 10 minutes, on an unstable network).
 - Measured in the pilot round, for one pair: two reviews 0.75 and 0.38 USD, two plain lists 0.36 and 0.21 USD, the judge 1.52 USD, the guess 0.10 USD. That is about 3.3 USD for a pair and about 100 USD for the 30 pairs of the full run, before any broken try.
+- Second cap, set by the owner on 2026-12-12 before the full run: 170 USD over all starts. The full run cost 89.92 USD. The ledger ended at 122.76 USD.
 
 ## Data
 
 - The PDF files and the clean copies stay on the owner's computer and go to the API with each call.
 - In this repository before the full run: the frozen answer keys, with the reviewers' sentences and the DOI of each report.
-- To be published after the run: the reviews, the plain lists, the judge's answers, the guesses, the scores, which skills and scripts were used, the token counts and the cost. Before that, the files are checked for private words. The records also hold ids of requests, of machines and of the uploaded copies of the skills. Whether those are published is decided before that step.
+- To be published after the run: the reviews, the plain lists, the judge's answers, the guesses, the scores, which skills and scripts were used, the token counts and the cost. Before that, the files are checked for private words. The records also hold ids of requests, of machines and of the uploaded copies of the skills. Whether those are published is decided before that step. What is published and what is kept back on 2026-12-15 is listed in `RESULT.md`, section 12.
 
 ## Changes
 
@@ -274,6 +275,7 @@ The program counts tokens at the published prices and stops at the cap. The bill
 - 2026-12-12. The pilot round ended. All seven judge checks passed. Its two pairs are not counted in the result.
 - 2026-12-12. After the pilot round and before the full run, one more number got a test. The count of correct and important findings outside the key now gets the same exact paired test as the main number, as an extra number. Reason: in the two pilot pairs both sides found about the same reviewer flaws (17 and 16 of 23), and the side with the skills listed more findings outside the key. Without a test fixed before the full run, a gap in that count could not be read afterwards. The verdict rule did not change, and the pilot pairs are not part of the result.
 - 2026-12-12. Two more reviews of the rule for started scripts, before the full run. A comment starts nothing, a `#` inside quotes is not a comment, and code that executes the file of a script (exec, runpy) is a run. One case stays as it is: a start by import, exec or runpy counts as a run even when it only asks for the help text. No prompt, setting, answer key or paper changed.
+- 2026-12-15. The result is published: the scores, the judge's sorting, the guesses, the tokens, the costs, and the skills and scripts used. The full texts of the reviews, the plain lists, the steps and the judge's reasons are kept back for now, against the plan's line under "Data". The reason is in `RESULT.md`, section 12. The ids of requests, machines and uploaded copies are not published.
 
 ## How to run it
 
@@ -353,3 +355,5 @@ A review holds a fixed amount against the cap for each request (`--review-reserv
 | `fakes.py`, `test_*.py` | the tests, which use a stand-in for the models |
 | `requirements.txt` | the two packages a paid run needs |
 | `keys/` | the frozen answer keys, added before the first review |
+| `RESULT.md` | the result of the full run |
+| `results/` | the scores, the judge's sorting and the list of calls |
