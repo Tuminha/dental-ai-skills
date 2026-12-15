@@ -121,7 +121,7 @@ gh skill install Tuminha/dental-ai-skills --all --agent codex --scope project
 
 1. **Download:** click the green "Code" button above, then "Download ZIP". Unzip the folder anywhere on your computer.
 2. Open **Projects** and create a project, for example "Dental AI Skills".
-3. Add the `SKILL.md` files of the skills you want to the project knowledge. For `dental-statistical-forensics`, also add the files in its `references/` folder. Every skill file has the same name, so rename each copy after its skill first (for example `research-critic.md`): that keeps them apart in the list.
+3. Add the `SKILL.md` files of the skills you want to the project knowledge. For `dental-statistical-forensics` and `research-critic`, also add the files in their `references/` folders. Every skill file has the same name, so rename each copy after its skill first (for example `research-critic.md`): that keeps them apart in the list.
 4. Chat inside that project.
 
 > **Tip:** If Claude doesn't follow the protocol, start your prompt with: *"Following the Research Critic protocol, critique this study..."*
@@ -173,6 +173,7 @@ The script uses only the Python standard library (Python 3.10 or newer), so ther
 
 The peer reviewer you wish you had. Feed it a single paper and get:
 
+- **Ten points first**: the default is a short report: up to ten problems, ordered by what they do to the paper's main conclusion, each with its page, the paper's own words or numbers, a check you can repeat, and the effect on the conclusion. Ask for the full report to get the tables, the bias tool item by item and the score.
 - **Mandatory Phase 0 extraction first** — PICO, study classification (including randomization structure), unit of analysis, design essentials checklist — before any critique.
 - **Source text record**: Phase 0 table 0D states whether the full text, part of it or only the abstract was read, where it came from, its license, whether supplements were read, and the paper's retraction status with the source and date of the check. A retracted paper is named as such in the first line and is not treated as usable evidence.
 - **Correct bias tool, in its native format**: auto-selects RoB 2 (incl. cluster and crossover variants; split-mouth via crossover logic plus paired-design checks), ROBINS-I, QUADAS-3 (preferred; QUADAS-2 only for legacy), AMSTAR 2 (using its native High/Moderate/Low/Critically Low confidence, not a fake score), Newcastle-Ottawa (star system), JBI, ARRIVE 2.0 + SYRCLE for animal, CRIS for in-vitro dental.
@@ -181,7 +182,7 @@ The peer reviewer you wish you had. Feed it a single paper and get:
 - **Statistical Forensics Triage** — forces SD/range, CI, MCID, individual-predictability, multiplicity, missing-data, and model-appropriateness checks before the paper's numerical claims are accepted.
 - **Claim-to-evidence mapping** — checks every Discussion claim against the actual results.
 - **Study Credibility score** (renamed from "Overall Evidence Quality"): 0–3 for each of five domains (Design, Methods, Statistics, Bias, Citations), total /15. Funding and relationships are reported, not scored. High credibility ≠ "strong evidence for clinical use"; that's a body-of-evidence question and hands off to `clinical-evidence-reviewer`.
-- **Actionable output** — fatal flaws (up to 5, not forced), fixable issues, what would be needed to trust the study.
+- **Actionable output in the full report** — fatal flaws (up to 5, not forced), fixable issues, what would be needed to trust the study.
 
 ### Clinical Evidence Reviewer
 

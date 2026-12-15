@@ -34,9 +34,19 @@ Load references only as needed:
 
 Do not bulk-load all references unless the paper spans multiple statistical domains.
 
-## Optional Deterministic Helper
+## Calculator
 
-When arithmetic precision matters, use `scripts/stats_forensics_calculator.py` instead of recalculating by hand. It can produce JSON for continuous outcomes, binary outcomes, and diagnostic accuracy screening calculations. Treat its output as a transparent screening aid, not a substitute for full statistical modeling.
+Run `scripts/stats_forensics_calculator.py` for the main outcome in Step 3 when the groups are different patients and the paper gives one of these sets of numbers:
+
+| The paper gives, per group | Command |
+|---|---|
+| Mean, SD and n analyzed | `continuous` |
+| Events and n analyzed | `binary` |
+| True and false positives and negatives | `diagnostic` |
+
+Write the result in the "Calculator" line of the output. When the groups are the same patients (split-mouth, crossover), the units are clustered, the numbers are missing, or the runtime cannot run scripts, the line gives that reason, and any calculation is shown by hand.
+
+The script produces JSON for continuous outcomes, binary outcomes, and diagnostic accuracy screening calculations. Treat its output as a transparent screening aid, not a substitute for full statistical modeling.
 
 For a mean difference the helper uses Welch's t interval, which in small groups is wider than the mean difference +/- 1.96 standard errors. For one new patient it gives a 95% prediction interval. Both are approximate normal-theory calculations: with small groups and skewed data they are rough, and the prediction interval assumes approximate normality of the values. For a risk difference it uses Newcombe's hybrid score interval, which stays usable with zero events. It treats the two groups as independent: do not apply it unchanged to split-mouth, crossover or clustered data.
 
@@ -92,7 +102,7 @@ Then map the correct effect measure and common traps.
 
 ### Step 3: Core Numerical Audit
 
-Run the 12-point audit from `references/core-numerical-audit.md`:
+Run the calculator for the main outcome (see "Calculator"), then compare its interval with the one in the paper. Next, run the 12-point audit from `references/core-numerical-audit.md`:
 
 1. Outcome type.
 2. Unit of analysis.
@@ -188,6 +198,7 @@ Invoke this skill when any of these appear:
 # Statistical Forensics: [Paper / Question]
 
 Source text: full / partial / abstract only, via [source]
+Calculator: [command, the inputs with their page or table, and the result] / not run, because [reason]
 
 ## Statistical Forensics Verdict
 [2-4 sentences. State whether the numerical results support the authors' conclusion, overstate it, or fail to support it.]
@@ -262,6 +273,7 @@ Re-review this skill when any of the following changes materially:
 - Dental outcome thresholds, MCIDs, or measurement-error standards.
 
 **Dated changes:**
+- 2026-12-15 (calculator): The calculator is a step of the workflow when the paper gives the numbers it needs, and the output has a "Calculator" line. Basis: in round 2 of the with/without test, 12 of 30 reviews ran it with numbers from the paper. No statistical guidance was re-reviewed for this change.
 - 2026-12-10 (helper): `scripts/stats_forensics_calculator.py` now uses Welch's t interval for a mean difference instead of 1.96 standard errors, a 95% prediction interval for one new patient instead of mean +/- 1.96 SD, and Newcombe's hybrid score interval (Stat Med 1998, PMID 9595617, method 10) for a risk difference instead of the Wald interval. It refuses a negative SD, a group of one patient, negative event counts and numbers that are not finite. The section "Optional Deterministic Helper" names these methods and the independence assumption. Corrected on 2026-12-11: that section no longer says that Welch's interval "stays valid in small groups". It now says what the helper's own assumptions say: both intervals are approximate normal-theory calculations, rough with small groups and skewed data. The skill's own statistical guidance was not re-reviewed for this change.
 - 2026-09-30 (full text): New section "Full text first" names `dental-paper-fetch` as the way to get the PDF before auditing, mirroring `research-critic`. Step 1 and the output template open with the line "Source text: full / partial / abstract only, via [source]". No statistical guidance was re-reviewed for this change.
 

@@ -6,6 +6,22 @@ These are manual test prompts to verify each skill produces correct structured o
 
 ## Research Critic
 
+The default output is the short report (Test 0). Tests 1 to 6 check the full report: add "Give me the full report." to each prompt.
+
+### Test 0: Short Report, Ten Points First
+**Prompt:** "Critically appraise this paper for a journal club: [attach the PDF of any clinical dental paper]"
+
+**Check:**
+- [ ] The report has the headings Quick Verdict, The points that matter most, What holds, Before you apply it, Bottom line, in this order, and no extraction tables
+- [ ] Up to ten points, numbered, each with Where, The paper says, Check and Effect
+- [ ] Each point names one problem
+- [ ] Each "Where" has a page number. Open three of them: the quote or the numbers are on that page
+- [ ] The first points are about the main conclusion. Points about a missing detail come last
+- [ ] Each number in a "Check" has its own source (page or table, group, unit, time point)
+- [ ] A paper with fewer than ten confirmed problems gets fewer than ten points
+- [ ] The line under the verdict states what was read, the retraction status with source and date, and the bias tool with its native judgment
+- [ ] The bottom line offers the full report. "Give me the full report" then returns the tables and the score
+
 ### Test 1: Split-mouth RCT Critique
 **Prompt:** "Critique this study: A split-mouth RCT with 12 patients compared a new collagen membrane to a control for GBR around implants. After 6 months, the test group showed 2.1mm more bone gain (p=0.03). The authors conclude the membrane is 'significantly superior for clinical use.'"
 
@@ -108,6 +124,7 @@ Fixture version: [`fixtures/iasella2003-ridge-preservation.md`](fixtures/iasella
 
 **Check:**
 - [ ] Output opens with the line "Source text: full / partial / abstract only, via [source]"; here it is not "full", because the prompt supplies numbers only
+- [ ] The second line is "Calculator: ..."; here it says "not run", because the prompt gives no n per group
 - [ ] Output acknowledges the favorable average effect
 - [ ] Output flags SD/range as limiting individual-patient/site predictability
 - [ ] Output explicitly weakens or rejects "predictable maintenance" as an overclaim
