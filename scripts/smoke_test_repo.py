@@ -1211,6 +1211,33 @@ def test_iasella_example_interval() -> None:
         fail("the note still describes the old z-based screen")
 
 
+def test_stats_calculator_documented_arguments() -> None:
+    """The calculator table in the skill names each command with the arguments the script takes."""
+    skill = (ROOT / "dental-statistical-forensics/SKILL.md").read_text(encoding="utf-8")
+    section = skill.split("## Calculator", 1)[1].split("\n## ", 1)[0]
+    for command in ("continuous", "binary", "diagnostic"):
+        rows = [line for line in section.splitlines() if line.startswith("|") and f"`{command}`" in line]
+        if len(rows) != 1:
+            fail(f"expected one table row for {command}, found {len(rows)}")
+        usage = run([sys.executable, "dental-statistical-forensics/scripts/stats_forensics_calculator.py", command, "--help"])
+        accepted = set(re.findall(r"--[a-z][a-z-]*", usage.stdout)) - {"--help"}
+        documented = set(re.findall(r"--[a-z][a-z-]*", rows[0]))
+        if documented != accepted:
+            fail(f"{command}: the skill names {sorted(documented)}, the script takes {sorted(accepted)}")
+
+
+def test_readme_names_reference_folders() -> None:
+    """Where a user adds files by hand, the README names each skill that has a references/ folder."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    skills = sorted(path.parent.name for path in ROOT.glob("*/references") if path.is_dir())
+    for heading in ("### Claude desktop app or claude.ai", "### ChatGPT"):
+        section = readme.split(heading, 1)[1].split("\n### ", 1)[0]
+        steps = [line for line in section.splitlines() if "`references/`" in line]
+        for skill in skills:
+            if not any(f"`{skill}`" in line for line in steps):
+                fail(f"{heading}: the step about references/ does not name {skill}")
+
+
 def test_fixtures() -> None:
     fixtures = sorted((ROOT / "fixtures").glob("*.md"))
     if len(fixtures) < 7:
@@ -2701,6 +2728,8 @@ TESTS = [
     test_paper_fetch_download_guards,
     test_paper_fetch_cut_download,
     test_paper_fetch_redirect_stays_on_the_web,
+    test_stats_calculator_documented_arguments,
+    test_readme_names_reference_folders,
     test_fixtures,
     test_iasella_golden_concepts,
     test_iasella_example_interval,

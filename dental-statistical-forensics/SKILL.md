@@ -36,13 +36,13 @@ Do not bulk-load all references unless the paper spans multiple statistical doma
 
 ## Calculator
 
-Run `scripts/stats_forensics_calculator.py` for the main outcome in Step 3 when the groups are different patients and the paper gives one of these sets of numbers:
+Run `scripts/stats_forensics_calculator.py` for the main outcome in Step 3 when the paper gives one of these sets of numbers. For the first two, the groups must be different patients.
 
-| The paper gives, per group | Command |
-|---|---|
-| Mean, SD and n analyzed | `continuous` |
-| Events and n analyzed | `binary` |
-| True and false positives and negatives | `diagnostic` |
+| The paper gives | Command | Arguments |
+|---|---|---|
+| Mean, SD and n analyzed, per group | `continuous` | `--mean-a --sd-a --n-a --mean-b --sd-b --n-b`, and `--clinical-threshold` when there is one |
+| Events and n analyzed, per group | `binary` | `--events-a --n-a --events-b --n-b` |
+| Sensitivity and specificity, from 0 to 1 | `diagnostic` | `--sensitivity --specificity`. It gives likelihood ratios and no interval |
 
 Write the result in the "Calculator" line of the output. When the groups are the same patients (split-mouth, crossover), the units are clustered, the numbers are missing, or the runtime cannot run scripts, the line gives that reason, and any calculation is shown by hand.
 
@@ -102,7 +102,7 @@ Then map the correct effect measure and common traps.
 
 ### Step 3: Core Numerical Audit
 
-Run the calculator for the main outcome (see "Calculator"), then compare its interval with the one in the paper. Next, run the 12-point audit from `references/core-numerical-audit.md`:
+Run the calculator for the main outcome (see "Calculator"), then compare its interval, when it gives one, with the one in the paper. Next, run the 12-point audit from `references/core-numerical-audit.md`:
 
 1. Outcome type.
 2. Unit of analysis.
@@ -273,8 +273,9 @@ Re-review this skill when any of the following changes materially:
 - Dental outcome thresholds, MCIDs, or measurement-error standards.
 
 **Dated changes:**
+- 2026-12-16 (calculator): The table names the arguments of each command. The `diagnostic` row asked for the four counts; the script takes sensitivity and specificity and gives no interval. No statistical guidance was re-reviewed for this change.
 - 2026-12-15 (calculator): The calculator is a step of the workflow when the paper gives the numbers it needs, and the output has a "Calculator" line. Basis: in round 2 of the with/without test, 12 of 30 reviews ran it with numbers from the paper. No statistical guidance was re-reviewed for this change.
-- 2026-12-10 (helper): `scripts/stats_forensics_calculator.py` now uses Welch's t interval for a mean difference instead of 1.96 standard errors, a 95% prediction interval for one new patient instead of mean +/- 1.96 SD, and Newcombe's hybrid score interval (Stat Med 1998, PMID 9595617, method 10) for a risk difference instead of the Wald interval. It refuses a negative SD, a group of one patient, negative event counts and numbers that are not finite. The section "Optional Deterministic Helper" names these methods and the independence assumption. Corrected on 2026-12-11: that section no longer says that Welch's interval "stays valid in small groups". It now says what the helper's own assumptions say: both intervals are approximate normal-theory calculations, rough with small groups and skewed data. The skill's own statistical guidance was not re-reviewed for this change.
+- 2026-12-10 (helper): `scripts/stats_forensics_calculator.py` now uses Welch's t interval for a mean difference instead of 1.96 standard errors, a 95% prediction interval for one new patient instead of mean +/- 1.96 SD, and Newcombe's hybrid score interval (Stat Med 1998, PMID 9595617, method 10) for a risk difference instead of the Wald interval. It refuses a negative SD, a group of one patient, negative event counts and numbers that are not finite. The section "Optional Deterministic Helper" ("Calculator" since 2026-12-15) names these methods and the independence assumption. Corrected on 2026-12-11: that section no longer says that Welch's interval "stays valid in small groups". It now says what the helper's own assumptions say: both intervals are approximate normal-theory calculations, rough with small groups and skewed data. The skill's own statistical guidance was not re-reviewed for this change.
 - 2026-09-30 (full text): New section "Full text first" names `dental-paper-fetch` as the way to get the PDF before auditing, mirroring `research-critic`. Step 1 and the output template open with the line "Source text: full / partial / abstract only, via [source]". No statistical guidance was re-reviewed for this change.
 
 ---

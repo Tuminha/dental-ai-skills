@@ -64,13 +64,16 @@ Work through Phases 0 to 9 for every paper. The report then opens with the point
 | Request | Report |
 |---|---|
 | Any request to appraise a paper | **Short report**: Quick Verdict, the ten points, what holds, before you apply it, bottom line |
-| The user asks for the full report, the tables, the score, author relationships or a named phase | Short report, then the **full report** below it, or only the phase that was named |
+| An appraisal plus extra parts, for example a PICO, author relationships, discussion questions or a one-page summary | Short report, then each extra part below it, under its own heading |
+| One part only, for example "just the claim-to-evidence map" | The "Read" lines, then only that part |
+| The full report, the tables or the score | Short report, then the **full report** below it. If the short report was already given, only the full report |
+| Any of these, and the paper is retracted | First line: "RETRACTED", with the retraction notice. The verdict says "not usable evidence". The points explain what went wrong. "What holds" and "Before you apply it" are left out, and the bottom line says that the paper must not be used as evidence |
 
-The short report is the only output format while this skill is in use: results of a hand-off go into the Check of a point. The register of `dental-author-disclosures` belongs to the full report.
+Use the headings and labels of "Output Format" as they are written, also when the request sets its own number of points. A result of a hand-off goes into the Check of a point. The register of `dental-author-disclosures` is an extra part.
 
 ### Choosing the points
 
-1. List every problem found in Phases 0 to 9.
+1. List every problem found in Phases 0 to 9. A detail that may stand in a part you did not read (a supplement, or the full text behind an abstract) is not a problem of the paper: name the unread part in the "Read" line.
 2. Join two entries when they describe the same problem in the same place. Two different problems stay two entries.
 3. Put each problem in the first group that fits:
    - **A.** It can reverse the main conclusion, or it leaves the main conclusion without support.
@@ -82,6 +85,8 @@ The short report is the only output format while this skill is in use: results o
 6. Report up to ten. The list ends where the confirmed problems end.
 
 ### Parts of each point
+
+One or two sentences for each part.
 
 | Part | Content |
 |---|---|
@@ -397,7 +402,8 @@ Pass this payload:
 
 ## Quick Verdict
 [2 sentences: how far the main conclusion can be trusted, and the most important reason.]
-[One line: Read: full text / partial / abstract only, via [source]. Retraction status: [status, source, date]. Bias tool: [tool and overall judgment in its native category].]
+[Read: full text / partial / abstract only, via [source]. Not read: [supplement or other part, or "nothing"]. Retraction status: [status, source, date].]
+[Bias tool: [tool, and its result in the tool's own terms, see below]. Funding: [as stated / not reported / not in the supplied text].]
 
 ## The points that matter most
 ### 1. [Problem in one sentence] [🔴 / 🟡 / 🟢]
@@ -416,12 +422,23 @@ Pass this payload:
 
 ## Bottom line
 [2 sentences for a clinician: what this paper can be used for, and what it cannot.]
+[One line: One paper does not justify a change of practice. `clinical-evidence-reviewer` answers that question from the whole evidence.]
 [One line: The full report has the extraction tables, the bias tool item by item, the numbers audit, funding and relationships, the claim map and the Study Credibility score. Ask for it by name.]
 ```
 
+The bias tool line gives the result that the tool itself gives, and nothing more:
+
+| Tool | Result in the line |
+|---|---|
+| RoB 2, ROBINS-I, AMSTAR 2 | The overall judgment |
+| Newcastle-Ottawa | The stars, with the maximum of the form used |
+| JBI, CRIS, ARRIVE | The number of items met, of all items |
+| SYRCLE, QUADAS-2 | The judgment of each domain |
+| QUADAS-3 | Risk of bias and applicability, for each accuracy estimate |
+
 ### Full report (on request, below the short report)
 
-Use the template in `references/full-report-template.md`.
+Use the template in `references/full-report-template.md`. If that file is not available, say so and give these parts in this order: extraction tables of Phase 0, bias tool item by item, design, methodology, statistics, statistical forensics triage, unit-of-analysis audit, dental red flags, funding and relationships, citations, claim-to-evidence map, fatal flaws, fixable issues, what would be needed to trust the study, Study Credibility score, bottom line.
 
 ---
 
@@ -461,6 +478,7 @@ This skill must be re-reviewed when any of the following changes materially:
 
 **Dated changes:**
 - 2026-12-15 (report shape): New section "The report: ten points first". The default is a short report: Quick Verdict, up to ten ranked points with page and check, what holds, before you apply it, bottom line. The earlier long format is the full report, given on request. Phases 2, 4 and 9 gained five questions that human reviewers raised and the earlier version missed. Basis: round 2 of the with/without test (30 reviews of 10 papers with the skills). The median review had about 3,300 words, its ranked list started after about 2,600 words, and its first ten findings held no more reviewer flaws than a review without the skills (21.0 and 20.1 of 100). No appraisal tool was re-reviewed for this change.
+- 2026-12-16 (review of the report shape): One rule for each kind of request, also for extra parts, a single part and a retracted paper. A detail in an unread part is no longer a flaw of the paper. The bias tool line uses the tool's own result: in a test of 14 papers, 9 of 14 Gemini 4 Neon reports had added a label such as "high risk of bias" to a Newcastle-Ottawa or JBI result. The "Read" lines name the unread parts and the funding, the bottom line names `clinical-evidence-reviewer`, and each part of a point has one or two sentences. Round 3 of the with/without test used the text before these changes. No appraisal tool was re-reviewed for this change.
 - 2026-12-10 (radiographic standardization): The red-flag row no longer lists CBCT as an equal third option for bone-level measurement. It now names standardized intraoral radiography as the method for mesial and distal bone level and gives the limits of CBCT near implants (metal artefacts, blooming, dose range), each with its PubMed record. Sources were read as PubMed abstracts on 2026-12-10; the full texts were not read.
 - 2026-12-10 (thresholds): Each numeric threshold now carries its source or the words "rule of thumb". The Newcastle-Ottawa row no longer gives a 10-star cross-sectional form: the official scale covers cohort and case-control studies, and NOS-xs is named as one peer-reviewed adaptation with 9 stars (PMID 40293188). Kappa and ICC benchmarks cite Landis and Koch 1977 (PMID 843571) and Koo and Li 2016 (PMID 27330520). The success criteria no longer list Misch 2008 and the ICOI Pisa consensus as two sources (PMID 18332753). The follow-up bands in the red-flag table no longer overlap; since 2026-12-11 the Time horizon row of table 0A gives the same bands (medium-term is 3 to under 5 years, so a follow-up of exactly 5 years is long-term). PubMed records read on 2026-12-10. For Landis and Koch the benchmark labels are in the body of the paper, not in its abstract, and the body was not re-read for this change.
 - 2026-12-10 (retractions): Table 0D has a new row, "Retraction status", with the source and date of the check. A retracted paper is named as such in the first line and in the Quick Verdict and is not usable evidence, whatever its score; an expression of concern is stated in the Quick Verdict. Phase 8 asks whether the paper cites retracted publications (Theis-Mahon and Bakker 2020, PMID 32843870, PubMed record read on 2026-12-10). The appraisal tools were not re-reviewed for this change.

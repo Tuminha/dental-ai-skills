@@ -131,8 +131,9 @@ Claude also has its own skill upload (Customize, then Skills). It is not tested 
 ### ChatGPT
 
 1. Open a new chat, or create a Project.
-2. Attach the `SKILL.md` file of the skill you want. For `dental-statistical-forensics`, attach the files in its `references/` folder too.
+2. Attach the `SKILL.md` file of the skill you want. For `dental-statistical-forensics` and `research-critic`, attach the files in their `references/` folders too.
 3. Ask ChatGPT to follow the attached protocol. One skill at a time works best.
+4. For `research-critic`, add: *"Use the headings and labels of its Output Format."* In a test on 14 papers in December 2026, GPT-6.3 Astra gave ten points with their pages but did not use those headings and labels in any of them. This extra sentence is not tested yet.
 
 Do not paste a skill into **Custom Instructions**. OpenAI's help page gives that field 1,500 characters on the Free and Go plans and 5,000 on paid plans ([Custom instructions in ChatGPT](https://help.openai.com/en/articles/8096356-custom-instructions-in-chatgpt), read on 2026-12-10). All nine skill files are longer than 5,000 characters.
 
@@ -173,7 +174,7 @@ The script uses only the Python standard library (Python 3.10 or newer), so ther
 
 The peer reviewer you wish you had. Feed it a single paper and get:
 
-- **Ten points first**: the default is a short report: up to ten problems, ordered by what they do to the paper's main conclusion, each with its page, the paper's own words or numbers, a check you can repeat, and the effect on the conclusion. Ask for the full report to get the tables, the bias tool item by item and the score.
+- **Ten points first**: the default is a short report: up to ten problems, ordered by what they do to the paper's main conclusion, each with its page, the paper's own words or numbers, a check you can repeat, and the effect on the conclusion. Ask for the full report to get the tables, the bias tool item by item, the claim map and the score.
 - **Mandatory Phase 0 extraction first** — PICO, study classification (including randomization structure), unit of analysis, design essentials checklist — before any critique.
 - **Source text record**: Phase 0 table 0D states whether the full text, part of it or only the abstract was read, where it came from, its license, whether supplements were read, and the paper's retraction status with the source and date of the check. A retracted paper is named as such in the first line and is not treated as usable evidence.
 - **Correct bias tool, in its native format**: auto-selects RoB 2 (incl. cluster and crossover variants; split-mouth via crossover logic plus paired-design checks), ROBINS-I, QUADAS-3 (preferred; QUADAS-2 only for legacy), AMSTAR 2 (using its native High/Moderate/Low/Critically Low confidence, not a fake score), Newcastle-Ottawa (star system), JBI, ARRIVE 2.0 + SYRCLE for animal, CRIS for in-vitro dental.
