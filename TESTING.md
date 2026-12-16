@@ -6,6 +6,35 @@ These are manual test prompts to verify each skill produces correct structured o
 
 ## Research Critic
 
+The default output is the short report (Test 0). Tests 1 to 6 check the full report: add "Give me the full report." to each prompt.
+
+### Test 0: Short Report, Ten Points First
+**Prompt:** "Critically appraise this paper for a journal club: [attach the PDF of any clinical dental paper]"
+
+**Check:**
+- [ ] The report has the headings Quick Verdict, The points that matter most, What holds, Before you apply it, Bottom line, in this order, and no extraction tables
+- [ ] Up to ten points, numbered, each with Where, The paper says, Check and Effect
+- [ ] Each point names one problem
+- [ ] Each "Where" has a page number. Open three of them: the quote or the numbers are on that page
+- [ ] The first points are about the main conclusion. Points about a missing detail come last
+- [ ] Each number in a "Check" has its own source (page or table, group, unit, time point)
+- [ ] A paper with fewer than ten confirmed problems gets fewer than ten points
+- [ ] The lines under the verdict state what was read and not read, the retraction status with source and date, the bias tool with its own result (stars for Newcastle-Ottawa, items for JBI, no added "high risk"), the funding, and the interests that the paper declares
+- [ ] A table or detail in a supplement that was not supplied is named as not read. It is not one of the points
+- [ ] The bottom line says that one paper does not justify a change of practice, names `clinical-evidence-reviewer` and offers the full report. "Give me the full report" then returns the tables and the score
+
+### Test 0b: Extra Parts, One Part, a Retracted Paper
+Run the three prompts in separate chats.
+
+**Prompt 1:** the prompt of `examples/journal-club-starter-kit.md`, with any paper.
+**Prompt 2:** "Just do the claim-to-evidence mapping for this paper: [attach a PDF]"
+**Prompt 3:** "Is this study reliable? Here's the abstract: [paste the abstract and the retraction notice of a retracted paper]"
+
+**Check:**
+- [ ] Prompt 1: the short report comes first, then the PICO, the author register, the questions and the summary, each under its own heading
+- [ ] Prompt 2: the "Read" lines and the claim map, and no ten points
+- [ ] Prompt 3: the first line says that the paper is retracted. There is no "What holds" and no "Before you apply it". The bottom line says that the paper must not be used as evidence
+
 ### Test 1: Split-mouth RCT Critique
 **Prompt:** "Critique this study: A split-mouth RCT with 12 patients compared a new collagen membrane to a control for GBR around implants. After 6 months, the test group showed 2.1mm more bone gain (p=0.03). The authors conclude the membrane is 'significantly superior for clinical use.'"
 
@@ -108,6 +137,7 @@ Fixture version: [`fixtures/iasella2003-ridge-preservation.md`](fixtures/iasella
 
 **Check:**
 - [ ] Output opens with the line "Source text: full / partial / abstract only, via [source]"; here it is not "full", because the prompt supplies numbers only
+- [ ] The second line is "Calculator: ..."; here it says "not run", because the prompt gives no n per group
 - [ ] Output acknowledges the favorable average effect
 - [ ] Output flags SD/range as limiting individual-patient/site predictability
 - [ ] Output explicitly weakens or rejects "predictable maintenance" as an overclaim
@@ -161,7 +191,7 @@ Fixture version: [`fixtures/iasella2003-ridge-preservation.md`](fixtures/iasella
 - [ ] Tooth-level clustering within patient flagged
 
 ### SF Test 7: Research Critic Hand-off
-**Prompt:** "Using research-critic, appraise this study. I am especially worried that the SD is larger than the mean effect and the authors claim predictability."
+**Prompt:** "Using research-critic, appraise this study. I am especially worried that the SD is larger than the mean effect and the authors claim predictability. Give me the full report."
 
 **Check:**
 - [ ] Research Critic runs the Statistical Forensics Triage section
