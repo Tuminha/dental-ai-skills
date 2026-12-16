@@ -1238,6 +1238,44 @@ def test_readme_names_reference_folders() -> None:
                 fail(f"{heading}: the step about references/ does not name {skill}")
 
 
+def test_forensics_compares_only_like_intervals() -> None:
+    """Step 3 compares the calculator's interval with the paper's only for the same effect measure, and reads the flags first."""
+    skill = (ROOT / "dental-statistical-forensics/SKILL.md").read_text(encoding="utf-8")
+    step = skill.split("### Step 3: Core Numerical Audit", 1)[1].split("\n1. Outcome type.", 1)[0]
+    for needed in ("risk difference", "same effect measure", "do not compare", "`flags`"):
+        if needed not in step:
+            fail(f"Step 3 of the statistics skill does not say {needed!r}")
+
+
+def test_short_report_carries_declared_interests() -> None:
+    """The short report shows what the paper itself declares, and the register count when a register was made."""
+    skill = (ROOT / "research-critic/SKILL.md").read_text(encoding="utf-8")
+    template = skill.split("### Short report (default)", 1)[1].split("```", 2)[1]
+    for needed in ("Funding:", "Declared interests:", "externally documented rows"):
+        if needed not in template:
+            fail(f"the short report template does not carry {needed!r}")
+
+
+def test_stats_calculator_diagnostic_explains_null_ratios() -> None:
+    """A ratio that is null says why: no upper limit (division by zero) or 0/0."""
+    perfect = calculated("diagnostic", "--sensitivity", "0.9", "--specificity", "1")
+    if perfect["positive_likelihood_ratio"] is not None:
+        fail(f"with specificity 1 the LR+ has no finite value, got {perfect['positive_likelihood_ratio']}")
+    if not any("LR+" in flag and "no upper limit" in flag for flag in perfect["flags"]):
+        fail(f"specificity 1: a flag must say that LR+ has no upper limit, got {perfect['flags']}")
+    if not any("odds ratio" in flag and "no upper limit" in flag for flag in perfect["flags"]):
+        fail(f"specificity 1: a flag must explain the null diagnostic odds ratio, got {perfect['flags']}")
+    undefined = calculated("diagnostic", "--sensitivity", "0", "--specificity", "1")
+    if not any("LR+" in flag and "0/0" in flag for flag in undefined["flags"]):
+        fail(f"sensitivity 0 with specificity 1: a flag must say that LR+ is 0/0, got {undefined['flags']}")
+    no_rule_out = calculated("diagnostic", "--sensitivity", "0.9", "--specificity", "0")
+    if no_rule_out["negative_likelihood_ratio"] is not None or not any("LR-" in flag and "no upper limit" in flag for flag in no_rule_out["flags"]):
+        fail(f"specificity 0: LR- is null and a flag must say why, got {no_rule_out['negative_likelihood_ratio']}, {no_rule_out['flags']}")
+    ordinary = calculated("diagnostic", "--sensitivity", "0.91", "--specificity", "0.84")
+    if any("no upper limit" in flag or "0/0" in flag for flag in ordinary["flags"]):
+        fail(f"ordinary inputs must not carry a null-ratio flag, got {ordinary['flags']}")
+
+
 def test_fixtures() -> None:
     fixtures = sorted((ROOT / "fixtures").glob("*.md"))
     if len(fixtures) < 7:
@@ -2730,6 +2768,9 @@ TESTS = [
     test_paper_fetch_redirect_stays_on_the_web,
     test_stats_calculator_documented_arguments,
     test_readme_names_reference_folders,
+    test_forensics_compares_only_like_intervals,
+    test_short_report_carries_declared_interests,
+    test_stats_calculator_diagnostic_explains_null_ratios,
     test_fixtures,
     test_iasella_golden_concepts,
     test_iasella_example_interval,

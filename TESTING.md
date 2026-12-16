@@ -19,7 +19,7 @@ The default output is the short report (Test 0). Tests 1 to 6 check the full rep
 - [ ] The first points are about the main conclusion. Points about a missing detail come last
 - [ ] Each number in a "Check" has its own source (page or table, group, unit, time point)
 - [ ] A paper with fewer than ten confirmed problems gets fewer than ten points
-- [ ] The lines under the verdict state what was read and not read, the retraction status with source and date, the bias tool with its own result (stars for Newcastle-Ottawa, items for JBI, no added "high risk"), and the funding
+- [ ] The lines under the verdict state what was read and not read, the retraction status with source and date, the bias tool with its own result (stars for Newcastle-Ottawa, items for JBI, no added "high risk"), the funding, and the interests that the paper declares
 - [ ] A table or detail in a supplement that was not supplied is named as not read. It is not one of the points
 - [ ] The bottom line says that one paper does not justify a change of practice, names `clinical-evidence-reviewer` and offers the full report. "Give me the full report" then returns the tables and the score
 

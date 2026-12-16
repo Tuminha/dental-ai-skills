@@ -102,7 +102,7 @@ Then map the correct effect measure and common traps.
 
 ### Step 3: Core Numerical Audit
 
-Run the calculator for the main outcome (see "Calculator"), then compare its interval, when it gives one, with the one in the paper. Next, run the 12-point audit from `references/core-numerical-audit.md`:
+Run the calculator for the main outcome (see "Calculator") and read its `flags` first: when a flag says that a value could not be computed, or a value is `null`, report that and do not compare it. Compare the calculator's interval with the paper's only when both describe the same effect measure, with the groups in the same order and no adjustment in the paper's model. The `binary` command gives an interval for the risk difference: it does not match an interval for a risk ratio or an odds ratio. When the two differ in any of these, name the measure behind each interval and do not compare them. Next, run the 12-point audit from `references/core-numerical-audit.md`:
 
 1. Outcome type.
 2. Unit of analysis.
@@ -273,7 +273,7 @@ Re-review this skill when any of the following changes materially:
 - Dental outcome thresholds, MCIDs, or measurement-error standards.
 
 **Dated changes:**
-- 2026-12-16 (calculator): The table names the arguments of each command. The `diagnostic` row asked for the four counts; the script takes sensitivity and specificity and gives no interval. No statistical guidance was re-reviewed for this change.
+- 2026-12-16 (calculator): The table names the arguments of each command. The `diagnostic` row asked for the four counts; the script takes sensitivity and specificity and gives no interval. Step 3 compares the calculator's interval with the paper's only for the same effect measure, group order and adjustment, and reads the flags first; the `diagnostic` command now says why a ratio is null. No statistical guidance was re-reviewed for this change.
 - 2026-12-15 (calculator): The calculator is a step of the workflow when the paper gives the numbers it needs, and the output has a "Calculator" line. Basis: in round 2 of the with/without test, 12 of 30 reviews ran it with numbers from the paper. No statistical guidance was re-reviewed for this change.
 - 2026-12-10 (helper): `scripts/stats_forensics_calculator.py` now uses Welch's t interval for a mean difference instead of 1.96 standard errors, a 95% prediction interval for one new patient instead of mean +/- 1.96 SD, and Newcombe's hybrid score interval (Stat Med 1998, PMID 9595617, method 10) for a risk difference instead of the Wald interval. It refuses a negative SD, a group of one patient, negative event counts and numbers that are not finite. The section "Optional Deterministic Helper" ("Calculator" since 2026-12-15) names these methods and the independence assumption. Corrected on 2026-12-11: that section no longer says that Welch's interval "stays valid in small groups". It now says what the helper's own assumptions say: both intervals are approximate normal-theory calculations, rough with small groups and skewed data. The skill's own statistical guidance was not re-reviewed for this change.
 - 2026-09-30 (full text): New section "Full text first" names `dental-paper-fetch` as the way to get the PDF before auditing, mirroring `research-critic`. Step 1 and the output template open with the line "Source text: full / partial / abstract only, via [source]". No statistical guidance was re-reviewed for this change.
