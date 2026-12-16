@@ -106,7 +106,8 @@ mkdir -p ~/.agents/skills
 cp -R dental-ai-skills/research-critic ~/.agents/skills/
 ```
 
-Start a new Codex session and invoke `$research-critic`. Use the same folder-copy
+Start a new Codex session and invoke `$research-critic`. Add *"Use the headings and labels of its Output Format"*
+to the request (the ChatGPT steps below say why). Use the same folder-copy
 pattern for `dental-author-disclosures` and the other skills. No API key is needed
 for the instructions or offline number checks; browsing and image generation depend
 on your host's tools. [Official Codex installation guidance](https://learn.chatgpt.com/docs/build-skills).
@@ -133,7 +134,7 @@ Claude also has its own skill upload (Customize, then Skills). It is not tested 
 1. Open a new chat, or create a Project.
 2. Attach the `SKILL.md` file of the skill you want. For `dental-statistical-forensics` and `research-critic`, attach the files in their `references/` folders too.
 3. Ask ChatGPT to follow the attached protocol. One skill at a time works best.
-4. For `research-critic`, add: *"Use the headings and labels of its Output Format."* In a test on 14 papers in December 2026, GPT-6.3 Astra gave ten points with their pages but did not use those headings and labels in any of them. This extra sentence is not tested yet.
+4. For `research-critic`, add: *"Use the headings and labels of its Output Format."* In our tests of December 2026 (through the API), GPT-6.3 Astra did not use those headings and labels in any of 16 reviews without this sentence. In the one review with it, it used all of them.
 
 Do not paste a skill into **Custom Instructions**. OpenAI's help page gives that field 1,500 characters on the Free and Go plans and 5,000 on paid plans ([Custom instructions in ChatGPT](https://help.openai.com/en/articles/8096356-custom-instructions-in-chatgpt), read on 2026-12-10). All nine skill files are longer than 5,000 characters.
 
