@@ -57,7 +57,7 @@ Important flaws found, of every 100 (mean of the 14 papers):
 
 More papers alone would not change the word. If the gap stayed at 3, it would still be under the 5 that the rule asks for.
 
-**By model.** The word is "Not shown" for each model alone as well. With GPT, the skills found 12 of 100 more than request B (p = 0.009). But request B made GPT worse than the plain request, and against the plain request the skills are only 3 ahead (p = 0.342). Do not use this table to rank the three models. Section 4 says why.
+**By model.** The word is "Not shown" for each model alone as well. With GPT, the skills found 12 of 100 more than request B (p = 0.009). But with GPT, request B also found 9 of 100 fewer than the plain request (p = 0.066), and against the plain request the skills are only 3 ahead (p = 0.342). Do not use this table to rank the three models. Section 4 says why.
 
 ## 3. Other numbers (no verdict from these)
 
