@@ -2274,7 +2274,13 @@ def test_stats_calculator_datafile() -> None:
                                         [{"row": 4, "same_as": 2}]),
             "a numeric patient number is not a measurement": ("patient_id,a,b\n1,4.2,3.1\n2,4.2,3.1\n3,5.0,1.0\n",
                                                               [{"row": 3, "same_as": 2}]),
+            "a first column of ages is a measurement": ("age,pd,cal\n24,4.2,3.1\n41,4.2,3.1\n58,5.0,4.0\n", []),
+            "a censored value keeps its column": ("weight,pd,cal\n70.1,4.2,3.1\n82.3,4.2,3.1\n<60,5.0,4.0\n", []),
         }
+        exponent = pathlib.Path(tmp) / "exponent.csv"
+        exponent.write_text("a,b\n" + "".join(f"{i * 1.1:.1e},{i * 2.2:.1e}\n" for i in range(1, 11)), encoding="utf-8")
+        if calculated("datafile", "--csv", str(exponent))["constant_ratios"]:
+            fail("values with two significant digits, written as 1.1e+00, are too short for the ratio check")
         for name, (text, wanted) in cases.items():
             path = pathlib.Path(tmp) / "case.csv"
             path.write_text(text, encoding="utf-8")

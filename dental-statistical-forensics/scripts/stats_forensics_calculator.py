@@ -751,7 +751,8 @@ def baseline(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def significant_digits(text: str) -> int:
-    digits = "".join(ch for ch in text if ch.isdigit()).lstrip("0")
+    significand = text.lower().split("e", 1)[0]  # the exponent of 1.2e-04 is not a digit of precision
+    digits = "".join(ch for ch in significand if ch.isdigit()).lstrip("0")
     return len(digits)
 
 
@@ -772,26 +773,31 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         text = row[col].strip() if col < len(row) else ""
         return "" if text.lower() in MISSING_MARKERS else text
 
+    def number(text: str) -> float | None:
+        try:
+            value = float(text)
+        except ValueError:
+            return None
+        return value if math.isfinite(value) else None
+
+    # A column counts when at least half of its filled cells are numbers. Its other cells, such as "<60",
+    # stay in the comparison as text, so a censored value still tells two rows apart.
     numeric: list[int] = []
     for col in range(width):
         cells = [cell(row, col) for row in body if cell(row, col)]
-        try:
-            values = [float(text) for text in cells]
-        except ValueError:
-            continue
-        if values and all(math.isfinite(v) for v in values):
+        if cells and 2 * sum(number(text) is not None for text in cells) >= len(cells):
             numeric.append(col)
     identifiers = [col for col in numeric if IDENTIFIER_NAME.match(header[col].strip())]
-    if numeric and numeric[0] == 0 and 0 not in identifiers and len(body) >= 3:
-        firsts = [cell(row, 0) for row in body]
-        if all(text and float(text).is_integer() for text in firsts) and len(set(firsts)) == len(firsts):
-            identifiers.append(0)  # a first column of distinct whole numbers is a row number
     measures = [col for col in numeric if col not in identifiers]
+
+    def compared(text: str) -> str:
+        value = number(text)
+        return repr(value) if value is not None else text
 
     seen: dict[tuple[str, ...], int] = {}
     duplicates: list[dict[str, int]] = []
     for index, row in enumerate(body, start=2):  # line 1 is the header
-        key = tuple(repr(float(cell(row, col))) if cell(row, col) else "" for col in measures)
+        key = tuple(compared(cell(row, col)) for col in measures)
         if sum(1 for part in key if part) < 2:
             continue
         if key in seen:
@@ -806,7 +812,8 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             usable = 0
             for row in body:
                 a, b = cell(row, first), cell(row, second)
-                if not a or not b or significant_digits(a) < 4 or significant_digits(b) < 4 or float(a) == 0:
+                if number(a) is None or number(b) is None or significant_digits(a) < 4 or significant_digits(b) < 4 \
+                        or float(a) == 0:
                     continue
                 usable += 1
                 key = float(f"{float(b) / float(a):.9g}")
@@ -836,7 +843,7 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         "flags": flags,
         "assumptions": [
             "The first line holds the column names. Text columns (group names) and identifier columns (named like "
-            "patient_id, or a first column of distinct whole numbers) are left out of the comparison.",
+            "id, patient or patient_id) are left out of the comparison; other numeric columns stay in it.",
             "Numbers are compared by value, so 4.2 and 4.20 are the same. Empty cells and NA count as missing; two "
             "rows match only if they are missing in the same places.",
             "A ratio counts only when both values have at least 4 significant digits, so short rounded numbers do not "
