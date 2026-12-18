@@ -226,6 +226,27 @@ The `test_stats_calculator_*` tests compare `dental-statistical-forensics/script
 - [ ] `test_stats_calculator_number_needed_to_treat`: 5/20 against 10/20 gives a risk difference of -0.25 and an NNT of 4; equal risks give no NNT
 - [ ] `test_iasella_example_interval`: the example report shows the calculator's interval and states n per group, Welch and df
 
+### SF Test 10: Consistency Checks (offline and with a model)
+**Command, from the repo root:** `python3 scripts/smoke_test_repo.py`
+
+The offline tests compare the consistency checks with answers worked out by hand and with critical values from printed tables.
+
+**Check (offline):**
+- [ ] `test_stats_calculator_grim_means` and `test_stats_calculator_grim_percent`: 18.35 with n = 19 and 63.5% of 19 are impossible and give the nearest possible values; 2.45 with n = 20 and 63.2% of 19 are possible; one decimal with n = 40 cannot be judged
+- [ ] `test_stats_calculator_grimmer_sd`: mean 3.00 with SD 1.58 and n = 5 is possible (1, 2, 3, 4, 5); SD 1.60 is not
+- [ ] `test_stats_calculator_bounded_sd`: pain 1.2 (4.1) on 0 to 10 with n = 20 is impossible (largest SD 3.334); a mean of 8.6 on a 0 to 8 scale is outside it
+- [ ] `test_stats_calculator_overlap`: Dice below IoU, and Dice above 2 IoU / (1 + IoU), are flagged; Dice 0.889 with IoU 0.800 fits
+- [ ] `test_stats_calculator_pcheck_known_answers` and `test_stats_calculator_pcheck_flags`: the 5% critical values of t, z, chi-square, F and r give p = 0.05; t(38) = 1.42 with p = 0.012 is flagged and changes the conclusion; t(20) = 1.80 with p = 0.043 is named as one-tailed
+- [ ] `test_stats_calculator_baseline`: the planted Table 1 is flagged as too alike; ordinary chance differences are not
+- [ ] `test_stats_calculator_datafile`: 27 of 40 rows of one column that are another column times 1.037762, and two repeated rows, are found; a clean file is not flagged
+- [ ] `test_stats_calculator_diagnostic_accuracy`: accuracy 0.95 with sensitivity 0.91 and specificity 0.84 is flagged; 0.87 fits with a prevalence of 0.4286
+- [ ] `test_planted_integrity_fixture`: each planted number in `fixtures/planted-integrity-errors.md` is flagged and the controls are not
+
+**Check (with a model):** give the Methods, Results and Tables of `fixtures/planted-integrity-errors.md`, without its "Expected Flags" section, and ask for a statistical forensics audit.
+- [ ] The "Data Integrity Checks" section lists the planted flags of the fixture, including the copied row in Table 2
+- [ ] Each flag gives its page or table and one state: flagged, confirmed by a second check, or confirmed by a person
+- [ ] The report does not state or suggest intent
+
 ---
 
 ## Clinical Evidence Reviewer

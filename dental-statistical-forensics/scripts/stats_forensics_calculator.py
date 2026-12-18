@@ -14,6 +14,19 @@ Methods:
   17:873-90, PMID 9595617, method 10). It keeps a sensible width when a group
   has zero events.
 
+Consistency checks (numbers that cannot all be true; each result is a flag,
+never a finding about why):
+- grim: a mean or percentage from whole numbers (GRIM, Brown and Heathers 2017,
+  doi 10.1177/1948550616673876), and its SD (GRIMMER, Anaya 2016,
+  doi 10.7287/peerj.preprints.2400v1).
+- bounded: a mean inside its scale, and an SD no larger than the scale allows.
+- overlap: Dice and IoU (Jaccard) of the same outlines.
+- pcheck: p recomputed from the test value and df (statcheck, Nuijten et al.
+  2016, PMID 26497820).
+- baseline: randomised arms too alike or too different at baseline (Carlisle
+  2017, PMID 28580651; rounding caveat, Bolland et al. 2019, PMID 30858019).
+- datafile: repeated rows and constant ratios between columns of a CSV.
+
 Groups are treated as independent. Split-mouth, crossover and clustered data
 need the SD of the paired differences or a model that handles the clustering.
 """
@@ -21,10 +34,12 @@ need the SD of the paired differences or a model that handles the clustering.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import math
 import sys
 from dataclasses import asdict, dataclass
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 
@@ -75,6 +90,8 @@ class DiagnosticResult:
     positive_likelihood_ratio: float | None
     negative_likelihood_ratio: float | None
     diagnostic_odds_ratio: float | None
+    accuracy_consistent: bool | None
+    implied_prevalence: float | None
     flags: list[str]
     assumptions: list[str]
 
@@ -305,6 +322,19 @@ def diagnostic(args: argparse.Namespace) -> dict[str, Any]:
     if lr_neg is not None and lr_neg > 0.2:
         flags.append("LR- above 0.2; negative tests may not strongly rule out disease.")
 
+    # Accuracy = prevalence x sensitivity + (1 - prevalence) x specificity, so it lies between the two.
+    accuracy_consistent = None
+    prevalence = None
+    if args.accuracy is not None:
+        acc, slack = args.accuracy.value, args.accuracy.half_unit + 1e-9
+        accuracy_consistent = min(args.sensitivity, args.specificity) - slack <= acc <= max(args.sensitivity, args.specificity) + slack
+        if args.sensitivity != args.specificity:
+            share = (acc - args.specificity) / (args.sensitivity - args.specificity)
+            prevalence = rounded(share) if 0 <= share <= 1 else None
+        if not accuracy_consistent:
+            flags.append(f"Accuracy {args.accuracy.text} lies outside sensitivity {args.sensitivity:g} and specificity "
+                         f"{args.specificity:g}. Accuracy is a weighted mean of the two, so it cannot. {NOT_A_FINDING}")
+
     result = DiagnosticResult(
         outcome_type="diagnostic_accuracy",
         sensitivity=rounded(args.sensitivity) or 0.0,
@@ -314,6 +344,8 @@ def diagnostic(args: argparse.Namespace) -> dict[str, Any]:
         positive_likelihood_ratio=rounded(lr_pos),
         negative_likelihood_ratio=rounded(lr_neg),
         diagnostic_odds_ratio=rounded(dor),
+        accuracy_consistent=accuracy_consistent,
+        implied_prevalence=prevalence,
         flags=flags,
         assumptions=[
             "Inputs are proportions from 0 to 1.",
@@ -322,6 +354,473 @@ def diagnostic(args: argparse.Namespace) -> dict[str, Any]:
         ],
     )
     return asdict(result)
+
+
+# ---------------------------------------------------------------------------
+# Consistency checks: numbers that cannot be true together.
+# Each check returns flags, never a verdict on intent. A typo, a swapped column,
+# a wrong n or a copy error can all produce an impossible number.
+# ---------------------------------------------------------------------------
+
+NOT_A_FINDING = "This is a flag, not a finding: it shows that the printed numbers cannot all be right, not why."
+RARE_NOT_A_FINDING = "This is a flag, not a finding: it shows a pattern that chance rarely gives, not why."
+
+
+@dataclass(frozen=True)
+class Printed:
+    """A number as the paper prints it: its value and how many decimals it shows."""
+
+    text: str
+    value: float
+    decimals: int
+
+    @property
+    def half_unit(self) -> float:
+        """Half of the last printed digit: the most that rounding can have moved the value."""
+        return 0.5 * 10 ** -self.decimals
+
+
+def printed_number(value: str) -> Printed:
+    text = value.strip().lstrip("+")
+    if any(mark in text.lower() for mark in ("e", "n", "i")):
+        raise argparse.ArgumentTypeError("write the number as the paper prints it, without an exponent")
+    try:
+        parsed = float(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be a number") from error
+    if not math.isfinite(parsed):
+        raise argparse.ArgumentTypeError("must be a finite number")
+    decimals = len(text.split(".", 1)[1]) if "." in text else 0
+    return Printed(text, parsed, decimals)
+
+
+def printed_sd(value: str) -> Printed:
+    parsed = printed_number(value)
+    if parsed.value < 0:
+        raise argparse.ArgumentTypeError("an SD cannot be negative")
+    return parsed
+
+
+def printed_proportion(value: str) -> Printed:
+    parsed = printed_number(value)
+    if not 0 <= parsed.value <= 1:
+        raise argparse.ArgumentTypeError("must be between 0 and 1")
+    return parsed
+
+
+def round_half_up(value: float, decimals: int) -> float:
+    return float(Decimal(repr(value)).quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP))
+
+
+def grim(args: argparse.Namespace) -> dict[str, Any]:
+    is_percent = args.percent is not None
+    target: Printed = args.percent if is_percent else args.mean
+    units = args.n if is_percent else args.n * args.items  # how many whole numbers the value is built from
+    scale = 100.0 if is_percent else 1.0
+    step = scale / units
+    unit = 10.0 ** -target.decimals
+    testable = step > unit * (1 + 1e-9)
+    centre = target.value * units / scale
+    tolerance = target.half_unit + 1e-9
+
+    def value_of(k: int) -> float:
+        return scale * k / units
+
+    candidates = range(math.floor(centre) - 2, math.ceil(centre) + 3)
+    if is_percent:
+        candidates = [k for k in candidates if 0 <= k <= args.n]
+    totals = [k for k in candidates if abs(value_of(k) - target.value) <= tolerance]
+
+    flags: list[str] = []
+    nearest = None
+    consistent: bool | None = None
+    what = f"{target.text}% of {args.n}" if is_percent else f"a mean of {target.text} from {units} whole numbers"
+    if testable:
+        consistent = bool(totals)
+        if not consistent:
+            shown = sorted({round_half_up(value_of(k), target.decimals) for k in candidates})
+            below = [v for v in shown if v < target.value]
+            above = [v for v in shown if v > target.value]
+            nearest = [below[-1] if below else None, above[0] if above else None]
+            flags.append(
+                f"No whole {'count' if is_percent else 'total'} gives {what}: the nearest possible values are "
+                f"{nearest[0]} and {nearest[1]}. A typo, a different n (dropouts, missing data) or values that are "
+                f"not whole numbers can explain it. {NOT_A_FINDING}"
+            )
+
+    sd_consistent: bool | None = None
+    if args.sd is not None and not is_percent and args.items == 1 and totals:
+        s, hs = args.sd.value, args.sd.half_unit
+        window = range(math.ceil((target.value - tolerance) * units), math.floor((target.value + tolerance) * units) + 1)
+        sd_consistent = False
+        for total in window:
+            low = (units - 1) * max(s - hs, 0.0) ** 2 + total * total / units
+            high = (units - 1) * (s + hs) ** 2 + total * total / units
+            for square_sum in range(math.ceil(low - 1e-9), math.floor(high + 1e-9) + 1):
+                if square_sum % 2 == total % 2:  # x and x squared are both odd or both even
+                    sd_consistent = True
+                    break
+            if sd_consistent:
+                break
+        if not sd_consistent:
+            flags.append(
+                f"No set of {units} whole numbers with this mean has an SD of {args.sd.text} (GRIMMER). {NOT_A_FINDING}"
+            )
+
+    assumptions = [
+        "Each patient contributes whole numbers: a count, a whole-number score or a yes/no." if not is_percent
+        else "The percentage is a whole count of patients divided by n.",
+        "Rounding to the printed decimals is allowed in both directions.",
+        "Not for averages of averages: a patient's mean probing depth over many sites is not a whole number, so a "
+        "group mean of patient means cannot be tested. A site-level mean can, with n = the number of sites.",
+    ]
+    if not testable:
+        assumptions.append(f"With {units} values and {target.decimals} decimals every value is possible, so the test "
+                           "cannot judge this number.")
+    if args.sd is not None and sd_consistent is None:
+        assumptions.append("The SD was not tested: the test needs one whole number per patient (--items 1) and a "
+                           "possible mean.")
+    return {
+        "test": "GRIM for a percentage" if is_percent else "GRIM",
+        "value": target.value,
+        "n": args.n,
+        "items": None if is_percent else args.items,
+        "testable": testable,
+        "consistent": consistent,
+        "nearest_possible": nearest,
+        "sd_consistent": sd_consistent,
+        "flags": flags,
+        "assumptions": assumptions,
+    }
+
+
+def bounded(args: argparse.Namespace) -> dict[str, Any]:
+    low, high, n = args.min.value, args.max.value, args.n
+    mean, sd = args.mean, args.sd
+    within = low - mean.half_unit <= mean.value <= high + mean.half_unit
+    middle = (low + high) / 2
+    closest = min(max(middle, mean.value - mean.half_unit), mean.value + mean.half_unit)  # rounding moves the mean
+    closest = min(max(closest, low), high)
+    widest = math.sqrt(max((high - closest) * (closest - low), 0.0) * n / (n - 1))
+    at_mean = min(max(mean.value, low), high)
+    printed_ceiling = math.sqrt(max((high - at_mean) * (at_mean - low), 0.0) * n / (n - 1))
+    sd_possible = sd.value - sd.half_unit <= widest + 1e-12
+    flags: list[str] = []
+    if not within:
+        flags.append(f"The mean {mean.text} lies outside the limits {args.min.text} to {args.max.text}. {NOT_A_FINDING}")
+    elif not sd_possible:
+        flags.append(
+            f"An SD of {sd.text} is impossible for a mean of {mean.text} between {args.min.text} and {args.max.text} "
+            f"with n = {n}: the largest possible SD is {printed_ceiling:.3f}, with every value at one of the two "
+            f"limits. An SE printed as SD, a wrong scale or a typo can explain it. {NOT_A_FINDING}"
+        )
+    return {
+        "consistent": within and sd_possible,
+        "mean_within_limits": within,
+        "max_possible_sd": rounded(printed_ceiling),
+        "flags": flags,
+        "assumptions": [
+            "The limits are the ends of the scale, or the smallest and largest values the paper reports.",
+            "Largest variance = (max - mean)(mean - min) x n/(n - 1) (the Bhatia-Davis bound for a sample).",
+            "The verdict allows for the rounding of the printed mean and SD; max_possible_sd is for the printed mean.",
+        ],
+    }
+
+
+def overlap(args: argparse.Namespace) -> dict[str, Any]:
+    dice, jaccard = args.dice, args.jaccard
+
+    def dice_of(j: float) -> float:
+        return 2 * j / (1 + j)
+
+    below = dice.value + dice.half_unit < jaccard.value - jaccard.half_unit - 1e-12
+    above = dice.value - dice.half_unit > dice_of(min(jaccard.value + jaccard.half_unit, 1.0)) + 1e-12
+    flags: list[str] = []
+    if below:
+        flags.append(f"Dice {dice.text} is below IoU {jaccard.text}. For the same outlines Dice is never below IoU. "
+                     f"Swapped columns can explain it. {NOT_A_FINDING}")
+    if above:
+        flags.append(f"Dice {dice.text} is above {dice_of(jaccard.value):.4f}, the most an IoU of {jaccard.text} allows "
+                     f"(Dice = 2 IoU / (1 + IoU) for one image, and at most that for a mean). {NOT_A_FINDING}")
+    return {
+        "consistent": not (below or above),
+        "dice_from_jaccard": rounded(dice_of(jaccard.value)),
+        "jaccard_from_dice": rounded(dice.value / (2 - dice.value)),
+        "flags": flags,
+        "assumptions": [
+            "Both values describe the same outlines: per image, or averaged over the same images.",
+            "For one image Dice = 2 IoU / (1 + IoU). Averaged over images, IoU <= mean Dice <= 2 x mean IoU / (1 + mean IoU).",
+        ],
+    }
+
+
+def normal_cdf(z: float) -> float:
+    return 0.5 * math.erfc(-z / math.sqrt(2))
+
+
+def normal_quantile(p: float) -> float:
+    low, high = -40.0, 40.0
+    for _ in range(200):
+        middle = (low + high) / 2
+        if normal_cdf(middle) < p:
+            low = middle
+        else:
+            high = middle
+    return (low + high) / 2
+
+
+def upper_incomplete_gamma(a: float, x: float) -> float:
+    """Regularized upper incomplete gamma Q(a, x): series below a + 1, continued fraction above."""
+    if x <= 0:
+        return 1.0
+    front = math.exp(-x + a * math.log(x) - math.lgamma(a))
+    if x < a + 1:
+        term = total = 1.0 / a
+        step = a
+        for _ in range(100000):
+            step += 1
+            term *= x / step
+            total += term
+            if abs(term) < abs(total) * 1e-16:
+                break
+        return max(0.0, 1.0 - front * total)
+    tiny = 1e-300
+    b = x + 1 - a
+    c = 1 / tiny
+    d = 1 / b
+    h = d
+    for i in range(1, 100000):
+        an = -i * (i - a)
+        b += 2
+        d = an * d + b
+        d = d if abs(d) > tiny else tiny
+        c = b + an / c
+        c = c if abs(c) > tiny else tiny
+        d = 1 / d
+        h *= d * c
+        if abs(d * c - 1) < 1e-16:
+            break
+    return front * h
+
+
+def p_of(stat: str, value: float, df: list[float]) -> float:
+    """p as papers report it: two-sided for t, z and r; upper tail for F and chi-square."""
+    if stat == "z":
+        return math.erfc(abs(value) / math.sqrt(2))
+    if stat == "t":
+        return t_two_sided_tail(abs(value), df[0])
+    if stat == "r":
+        r = min(abs(value), 0.9999999999)
+        return t_two_sided_tail(r * math.sqrt(df[0] / (1 - r * r)), df[0])
+    if stat == "F":
+        if value <= 0:
+            return 1.0
+        return regularized_incomplete_beta(df[1] / 2, df[0] / 2, df[1] / (df[1] + df[0] * value))
+    return upper_incomplete_gamma(df[0] / 2, value / 2)  # chi2
+
+
+def printed_p(value: str) -> tuple[str, Printed]:
+    text = value.strip().lower().replace(" ", "").replace("p", "", 1).replace("≤", "<=").replace("≥", ">=")
+    for sign in ("<=", ">=", "<", ">", "="):
+        if text.startswith(sign):
+            number = printed_number(text[len(sign):])
+            break
+    else:
+        sign, number = "=", printed_number(text)
+    if not 0 <= number.value <= 1:
+        raise argparse.ArgumentTypeError("a p value lies between 0 and 1")
+    return sign, number
+
+
+def pcheck(args: argparse.Namespace) -> dict[str, Any]:
+    stat, value, df = args.stat, args.value, args.df_values
+    sign, reported = args.p
+    centre = p_of(stat, value.value, df)
+    size = abs(value.value) if stat in ("t", "z", "r") else value.value
+    p_high = p_of(stat, max(size - value.half_unit, 0.0), df)  # a smaller test value gives a larger p
+    p_low = p_of(stat, size + value.half_unit, df)
+    if sign == "=":
+        consistent = reported.value - reported.half_unit <= p_high + 1e-12 and reported.value + reported.half_unit >= p_low - 1e-12
+        reported_significant = reported.value <= 0.05
+    elif sign in ("<", "<="):
+        consistent = p_low < reported.value + 1e-12
+        reported_significant = reported.value <= 0.05
+    else:
+        consistent = p_high > reported.value - 1e-12
+        reported_significant = False if reported.value >= 0.05 else None
+    decision_error = (not consistent and reported_significant is not None
+                      and ((reported_significant and p_low > 0.05) or (not reported_significant and p_high <= 0.05)))
+    df_text = ",".join(f"{x:g}" for x in df) if df else "none"
+    flags: list[str] = []
+    if not consistent:
+        flags.append(f"The printed p ({sign} {reported.text}) cannot come from {stat} = {value.text} with df {df_text}: "
+                     f"the recomputed p is {centre:.4f} ({p_low:.4f} to {p_high:.4f} for the rounding of the test value). "
+                     f"A typo in the test value, the df or the p, or a corrected p, can explain it. {NOT_A_FINDING}")
+        if sign == "=" and stat in ("t", "z", "r") and reported.value - reported.half_unit <= p_high / 2 + 1e-12 \
+                and reported.value + reported.half_unit >= p_low / 2 - 1e-12:
+            flags.append("The printed p is half the two-sided p: it matches a one-tailed test. Check whether the paper "
+                         "says the test was one-tailed and why.")
+    if decision_error:
+        flags.append("The printed p and the recomputed p fall on different sides of 0.05, so the conclusion drawn from "
+                     "this test changes.")
+    return {
+        "recomputed_p": round(centre, 6),
+        "p_range": [round(p_low, 6), round(p_high, 6)],
+        "consistent": consistent,
+        "decision_error": decision_error,
+        "flags": flags,
+        "assumptions": [
+            "p is two-sided for t, z and r, and the upper tail for F and chi-square, as papers usually report them.",
+            "The range allows for the rounding of the printed test value.",
+            "A p corrected for multiple tests (Bonferroni, Holm) or from a different test (Welch, a mixed model, a "
+            "non-parametric test) will not match; read the methods before calling it an error.",
+            "Also check the degrees of freedom against the patients: a paired t-test in n patients has n - 1, two "
+            "independent groups have n1 + n2 - 2. More df than that often means teeth or sites were counted as patients.",
+        ],
+    }
+
+
+def parse_row(text: str) -> tuple[float, float, int, float, float, int]:
+    parts = [part.strip() for part in text.split(",")]
+    if len(parts) != 6:
+        raise argparse.ArgumentTypeError("a row needs six numbers: mean A, SD A, n A, mean B, SD B, n B")
+    mean_a, sd_a, mean_b, sd_b = (finite_number(parts[i]) for i in (0, 1, 3, 4))
+    n_a, n_b = group_size(parts[2]), group_size(parts[5])
+    if sd_a < 0 or sd_b < 0:
+        raise argparse.ArgumentTypeError("an SD cannot be negative")
+    return mean_a, sd_a, n_a, mean_b, sd_b, n_b
+
+
+def baseline(args: argparse.Namespace) -> dict[str, Any]:
+    rows = [parse_row(text) for text in args.row]
+    p_values: list[float] = []
+    equal_means = 0
+    for mean_a, sd_a, n_a, mean_b, sd_b, n_b in rows:
+        df = n_a + n_b - 2
+        pooled = ((n_a - 1) * sd_a ** 2 + (n_b - 1) * sd_b ** 2) / df
+        se = math.sqrt(pooled * (1 / n_a + 1 / n_b))
+        if mean_a == mean_b:
+            equal_means += 1
+        if se == 0:
+            p_values.append(1.0 if mean_a == mean_b else 0.0)
+        else:
+            p_values.append(t_two_sided_tail(abs(mean_a - mean_b) / se, df))
+
+    def combined(ps: list[float]) -> tuple[float | None, float | None]:
+        if not ps:
+            return None, None
+        z = sum(normal_quantile(min(max(p, 1e-4), 1 - 1e-4)) for p in ps) / math.sqrt(len(ps))
+        return 1 - normal_cdf(z), normal_cdf(z)
+
+    too_similar, too_different = combined(p_values)
+    unequal = [p for p, row in zip(p_values, rows) if row[0] != row[3]]
+    similar_without_equal, _ = combined(unequal)
+    flags: list[str] = []
+    enough = len(rows) >= 5
+    if enough and too_similar is not None and too_similar < 0.01:
+        flags.append(f"The baseline means are more alike between the arms than chance usually gives (chance of arms "
+                     f"this alike: {too_similar:.2g}). Rounding of the printed means, stratified or minimised "
+                     f"randomisation, few or related variables can cause it (Bolland 2019). {RARE_NOT_A_FINDING}")
+    if enough and too_different is not None and too_different < 0.01:
+        flags.append(f"The baseline means differ between the arms more than chance usually gives (chance of arms this "
+                     f"different: {too_different:.2g}). Check the randomisation and allocation concealment. {RARE_NOT_A_FINDING}")
+    assumptions = [
+        "Two independent randomised arms. Not for split-mouth, crossover or cluster designs, where the arms are not "
+        "separate groups of patients, and not for non-randomised studies.",
+        "Continuous variables, each compared with Student's t-test; p values combined with Stouffer's method "
+        "(Carlisle 2017). p values of 0 or 1 are counted as 0.0001 or 0.9999.",
+        "Rows with equal rounded means give p = 1; rounding alone can make arms look too alike (Bolland 2019), so "
+        "p_too_similar_without_equal_rows leaves those rows out.",
+    ]
+    if len(rows) < 5:
+        assumptions.append("Fewer than 5 rows: too few to judge, so no flag is raised.")
+    return {
+        "row_p_values": [round(p, 4) for p in p_values],
+        "p_too_similar": None if too_similar is None else round(too_similar, 6),
+        "p_too_different": None if too_different is None else round(too_different, 6),
+        "p_too_similar_without_equal_rows": None if similar_without_equal is None else round(similar_without_equal, 6),
+        "rows_with_equal_means": equal_means,
+        "flags": flags,
+        "assumptions": assumptions,
+    }
+
+
+def significant_digits(text: str) -> int:
+    digits = "".join(ch for ch in text if ch.isdigit()).lstrip("0")
+    return len(digits)
+
+
+def datafile(args: argparse.Namespace) -> dict[str, Any]:
+    with open(args.csv, newline="", encoding="utf-8-sig") as handle:
+        table = [row for row in csv.reader(handle)]
+    if not table:
+        raise ValueError("the file is empty")
+    header, body = table[0], table[1:]
+    width = len(header)
+    numeric: list[int] = []
+    for col in range(width):
+        cells = [row[col].strip() for row in body if col < len(row) and row[col].strip()]
+        try:
+            values = [float(cell) for cell in cells]
+        except ValueError:
+            continue
+        if len(values) >= 3 and all(math.isfinite(v) for v in values):
+            numeric.append(col)
+
+    def cell(row: list[str], col: int) -> str:
+        return row[col].strip() if col < len(row) else ""
+
+    seen: dict[tuple[str, ...], int] = {}
+    duplicates: list[dict[str, int]] = []
+    for index, row in enumerate(body, start=2):  # line 1 is the header
+        key = tuple(cell(row, col) for col in numeric)
+        if sum(1 for part in key if part) < 2:
+            continue
+        if key in seen:
+            duplicates.append({"row": index, "same_as": seen[key]})
+        else:
+            seen[key] = index
+
+    ratios: list[dict[str, Any]] = []
+    for i, first in enumerate(numeric):
+        for second in numeric[i + 1:]:
+            counts: dict[float, int] = {}
+            usable = 0
+            for row in body:
+                a, b = cell(row, first), cell(row, second)
+                if not a or not b or significant_digits(a) < 4 or significant_digits(b) < 4 or float(a) == 0:
+                    continue
+                usable += 1
+                key = float(f"{float(b) / float(a):.9g}")
+                counts[key] = counts.get(key, 0) + 1
+            if not counts:
+                continue
+            ratio, rows = max(counts.items(), key=lambda item: item[1])
+            if rows >= 5 and rows >= 0.5 * usable:
+                ratios.append({"columns": [header[first], header[second]], "ratio": ratio, "rows": rows, "of": usable})
+
+    flags: list[str] = []
+    if duplicates:
+        listed = ", ".join(f"line {d['row']} = line {d['same_as']}" for d in duplicates[:10])
+        flags.append(f"{len(duplicates)} rows repeat an earlier row in every number ({listed}). A repeated measurement "
+                     f"or a template can do this; so can a copy error. Check these rows against the paper. {NOT_A_FINDING}")
+    for item in ratios:
+        flags.append(f"In {item['rows']} of {item['of']} rows, {item['columns'][1]} is exactly {item['columns'][0]} x "
+                     f"{item['ratio']:g}. Values copied and then rescaled look like this; a derived column (a unit "
+                     f"change, a normalised copy) does it on purpose. Check what the two columns are. {NOT_A_FINDING}")
+    return {
+        "rows": len(body),
+        "numeric_columns": [header[col] for col in numeric],
+        "duplicate_rows": duplicates,
+        "constant_ratios": ratios,
+        "flags": flags,
+        "assumptions": [
+            "The first line holds the column names. Text columns (IDs, group names) are left out of the comparison.",
+            "A ratio counts only when both values have at least 4 significant digits, so short rounded numbers do not "
+            "match by chance; it must hold in at least 5 rows and half of the usable rows.",
+            "The file is not compared with random-number generators, and images are not checked.",
+        ],
+    }
 
 
 def positive_int(value: str) -> int:
@@ -398,7 +897,47 @@ def build_parser() -> argparse.ArgumentParser:
     diag = sub.add_parser("diagnostic", help="Likelihood ratios from sensitivity and specificity")
     diag.add_argument("--sensitivity", type=proportion, required=True)
     diag.add_argument("--specificity", type=proportion, required=True)
+    diag.add_argument("--accuracy", type=printed_proportion,
+                      help="Overall accuracy as printed, from 0 to 1: it must lie between sensitivity and specificity")
     diag.set_defaults(func=diagnostic)
+
+    grimp = sub.add_parser("grim", help="GRIM and GRIMMER: is a mean, SD or percentage possible from whole numbers?")
+    grimp.add_argument("--mean", type=printed_number, help="Mean as printed, of whole-number values")
+    grimp.add_argument("--percent", type=printed_number, help="Percentage of n patients, as printed")
+    grimp.add_argument("--n", type=positive_int, required=True, help="Patients (or sites, teeth) behind the value")
+    grimp.add_argument("--items", type=positive_int, default=1,
+                       help="Whole-number items averaged per patient, for a mean of a multi-item score")
+    grimp.add_argument("--sd", type=printed_sd, help="SD as printed, to test with the mean (GRIMMER)")
+    grimp.set_defaults(func=grim)
+
+    boundp = sub.add_parser("bounded", help="Is the mean inside the scale, and is the SD possible on that scale?")
+    boundp.add_argument("--mean", type=printed_number, required=True)
+    boundp.add_argument("--sd", type=printed_sd, required=True)
+    boundp.add_argument("--n", type=group_size, required=True)
+    boundp.add_argument("--min", type=printed_number, required=True, help="Lowest possible or lowest reported value")
+    boundp.add_argument("--max", type=printed_number, required=True, help="Highest possible or highest reported value")
+    boundp.set_defaults(func=bounded)
+
+    overp = sub.add_parser("overlap", help="Can these Dice and IoU (Jaccard) values describe the same outlines?")
+    overp.add_argument("--dice", type=printed_proportion, required=True)
+    overp.add_argument("--jaccard", type=printed_proportion, required=True, help="IoU, also called Jaccard index")
+    overp.set_defaults(func=overlap)
+
+    pchk = sub.add_parser("pcheck", help="Recompute p from a t, z, r, F or chi-square value and its df (statcheck)")
+    pchk.add_argument("--stat", choices=["t", "z", "r", "F", "chi2"], required=True)
+    pchk.add_argument("--value", type=printed_number, required=True, help="Test value as printed")
+    pchk.add_argument("--df", help="Degrees of freedom: one number, or two as 2,20 for F; none for z")
+    pchk.add_argument("--p", type=printed_p, required=True, help="p as printed: 0.012, <0.05, <.001, >0.05")
+    pchk.set_defaults(func=pcheck)
+
+    basep = sub.add_parser("baseline", help="Are randomised arms more alike, or more different, at baseline than chance gives?")
+    basep.add_argument("--row", action="append", required=True,
+                       help="One baseline variable: meanA,sdA,nA,meanB,sdB,nB. Repeat for each variable")
+    basep.set_defaults(func=baseline)
+
+    filep = sub.add_parser("datafile", help="Repeated rows and columns that are another column times a constant, in a CSV")
+    filep.add_argument("--csv", required=True, help="Path to the data file, saved as CSV with a header line")
+    filep.set_defaults(func=datafile)
 
     return parser
 
@@ -408,6 +947,42 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "binary" and (args.events_a > args.n_a or args.events_b > args.n_b):
         parser.error("events cannot exceed n")
+    if args.command == "grim":
+        if (args.mean is None) == (args.percent is None):
+            parser.error("give either --mean or --percent")
+        if args.percent is not None and not 0 <= args.percent.value <= 100:
+            parser.error("a percentage lies between 0 and 100")
+        if args.percent is not None and (args.sd is not None or args.items != 1):
+            parser.error("--sd and --items go with --mean, not with --percent")
+        if args.sd is not None and args.n < 2:
+            parser.error("an SD needs n of at least 2")
+    if args.command == "bounded" and args.min.value >= args.max.value:
+        parser.error("--min must be below --max")
+    if args.command == "pcheck":
+        needed = {"z": 0, "t": 1, "r": 1, "chi2": 1, "F": 2}[args.stat]
+        try:
+            df = [float(part) for part in args.df.split(",")] if args.df else []
+        except ValueError:
+            parser.error("--df must be numbers, as 38 or 2,20")
+        if len(df) != needed or any(not math.isfinite(x) or x <= 0 for x in df):
+            parser.error(f"{args.stat} needs {needed} positive degrees of freedom")
+        if args.stat == "r" and abs(args.value.value) >= 1:
+            parser.error("a correlation lies between -1 and 1")
+        if args.stat in ("F", "chi2") and args.value.value < 0:
+            parser.error(f"{args.stat} cannot be negative")
+        args.df_values = df
+    if args.command == "baseline":
+        try:
+            for row in args.row:
+                parse_row(row)
+        except (argparse.ArgumentTypeError, ValueError) as error:
+            parser.error(f"--row: {error}")
+    if args.command == "datafile":
+        try:
+            print(json.dumps(args.func(args), indent=2, sort_keys=True))
+        except (OSError, UnicodeDecodeError, ValueError) as error:
+            parser.error(f"--csv: cannot read the file: {error}")
+        return 0
     print(json.dumps(args.func(args), indent=2, sort_keys=True))
     return 0
 
