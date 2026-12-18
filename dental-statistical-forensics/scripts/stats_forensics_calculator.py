@@ -815,7 +815,7 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         value = number(text)
         if value is not None:
             return repr(value)
-        return re.sub(token, lambda found: repr(float(found.group())), " ".join(text.split()))
+        return re.sub(token, lambda found: repr(float(found.group())), "".join(text.split()))  # spacing ignored
 
     # How likely two rows are to match by chance, from each column's spread and printed precision: a value with
     # unit u in a range r matches another about u / (r + u) of the time. A column with few different values
@@ -839,12 +839,15 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
 
     seen: dict[tuple[str, ...], int] = {}
     duplicates: list[dict[str, int]] = []
+    patterns: dict[tuple[int, ...], int] = {}  # which columns a row filled: rows match only within one pattern
     comparable = 0  # rows with at least two numbers to compare
     for index, row in enumerate(body, start=2):  # line 1 is the header
         key = tuple(compared(cell(row, col)) for col in measures)
         if sum(1 for part in key if part) < 2:
             continue
         comparable += 1
+        filled = tuple(col for col, part in zip(measures, key) if part)
+        patterns[filled] = patterns.get(filled, 0) + 1
         if key in seen:
             duplicates.append({"row": index, "same_as": seen[key]})
         else:
@@ -899,8 +902,10 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             groups.append([col])
         else:
             home.append(col)
-    pairs = len(body) * (len(body) - 1) / 2
-    expected = pairs * math.prod(min(match_chance(col) for col in group) for group in groups) if groups else float("inf")
+    # Rows can only match when they filled the same columns, and they match by chance only in those columns.
+    expected = sum(count * (count - 1) / 2 * math.prod(min(match_chance(col) for col in group if col in filled)
+                                                        for group in groups if any(col in filled for col in group))
+                   for filled, count in patterns.items()) if groups else float("inf")
     # Only when every column is a short scale can few different rows be part of the data. Precise rows that
     # repeat are still judged by spread and precision above, however many of them repeat.
     if comparable and len(seen) * 2 <= comparable and \

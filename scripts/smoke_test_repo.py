@@ -16,6 +16,7 @@ import io
 import json
 import os
 import pathlib
+import random
 import re
 import socket
 import ssl
@@ -2328,6 +2329,22 @@ def test_stats_calculator_datafile() -> None:
         doubled.write_text("a,b,c,d\n" + "\n".join(rows + rows) + "\n", encoding="utf-8")
         if not calculated("datafile", "--csv", str(doubled))["flags"]:
             fail("50 precise rows each copied once are 50 repeats that chance does not give: they must be flagged")
+        cohorts = pathlib.Path(tmp) / "cohorts.csv"
+        for seed in range(100):  # two cohorts, each answering a different 10 of 20 yes/no questions
+            pick = random.Random(seed)
+            answers = [[str(pick.randint(0, 1)) if (i < 50) == (k < 10) else "" for k in range(20)] for i in range(100)]
+            if len({tuple(row) for row in answers}) < 100:
+                break
+        cohorts.write_text("patient_id," + ",".join(f"q{k}" for k in range(20)) + "\n"
+                           + "".join(f"{i}," + ",".join(row) + "\n" for i, row in enumerate(answers)), encoding="utf-8")
+        split = calculated("datafile", "--csv", str(cohorts))
+        if not split["duplicate_rows"] or split["flags"]:
+            fail(f"two cohorts with 10 yes/no answers each repeat by chance: list the repeats, flag nothing, got {split['flags']}")
+        spacing = pathlib.Path(tmp) / "spacing.csv"
+        spacing.write_text("group,pd,cal\nA,4.20 (1.10),3.10 (0.90)\nB,5.00 (1.20),4.00 (1.00)\nC,4.2(1.1),3.1(0.9)\n",
+                           encoding="utf-8")
+        if calculated("datafile", "--csv", str(spacing))["duplicate_rows"] != [{"row": 4, "same_as": 2}]:
+            fail("4.20 (1.10) and 4.2(1.1) are the same numbers whatever the spacing: the row repeats")
         sparse = pathlib.Path(tmp) / "sparse.csv"
         sparse.write_text("id,a,b\nx,1,\ny,,2\n", encoding="utf-8")
         if calculated("datafile", "--csv", str(sparse))["checked"] is not False:
