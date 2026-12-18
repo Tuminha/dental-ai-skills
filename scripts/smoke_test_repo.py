@@ -2362,6 +2362,17 @@ def test_stats_calculator_datafile() -> None:
         calculated("datafile", "--csv", str(large))
         if time.monotonic() - started > 5:
             fail("1,000 rows with 30% blank cells must be checked in seconds, not minutes")
+        pain = pathlib.Path(tmp) / "pain.csv"
+        pick = random.Random(11)
+        pain.write_text("patient_id,pain_day1,pain_day7\n" + "".join(
+            f"{i},{pick.randint(0, 10):.2f},{pick.randint(0, 10):.2f}\n" for i in range(1000)), encoding="utf-8")
+        if calculated("datafile", "--csv", str(pain))["flags"]:
+            fail("0-10 pain scores written as 3.00 are whole numbers: 1,000 patients repeat rows by chance")
+        bulk = pathlib.Path(tmp) / "bulk.csv"
+        base = [f"{i * 2.53 % 25:.1f},{i * 1.91 % 25:.1f}" for i in range(100)]  # chance alone gives about 800 repeats
+        bulk.write_text("a,b\n" + "\n".join(base * 100) + "\n", encoding="utf-8")
+        if not calculated("datafile", "--csv", str(bulk))["flags"]:
+            fail("100 rows copied 100 times each (9,900 repeats) is far beyond chance in a large file and must be flagged")
         sparse = pathlib.Path(tmp) / "sparse.csv"
         sparse.write_text("id,a,b\nx,1,\ny,,2\n", encoding="utf-8")
         if calculated("datafile", "--csv", str(sparse))["checked"] is not False:

@@ -809,6 +809,22 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
 
     token = r"\d*\.?\d+(?:[eE][-+]?\d+)?"
 
+    def step_of(values: list[str]) -> float:
+        """The real step of a column: the coarsest printed step, or a coarser one that every value is a multiple
+        of. A 0-10 score written as 3.00 moves in whole points, not hundredths."""
+        printed = max(10.0 ** Decimal(text).as_tuple().exponent for text in values)
+        numbers = [Decimal(text) for text in values]
+        largest = max(abs(x) for x in numbers)
+        if largest == 0:
+            return printed
+        for power in range(math.floor(math.log10(largest)), -13, -1):
+            for step in (Decimal(10) ** power, 5 * Decimal(10) ** (power - 1)):
+                if float(step) < printed * (1 - 1e-9):
+                    return printed
+                if all(x % step == 0 for x in numbers):
+                    return float(step)
+        return printed
+
     def short_scale(values: list[Any]) -> bool:  # yes/no, a 0-3 index, a 1-7 scale: 10 values at most, each repeated
         different = len(set(values))
         return different <= 10 and 2 * different <= len(values)
@@ -828,7 +844,7 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         tokens = [re.findall(token, cell(row, col)) for row in body]
         for place in range(max((len(found) for found in tokens), default=0)):
             values = [found[place] for found in tokens if len(found) > place]
-            unit = max(10.0 ** Decimal(text).as_tuple().exponent for text in values)  # the coarsest printed step
+            unit = step_of(values)
             spread = max(float(text) for text in values) - min(float(text) for text in values)
             by_precision = unit / (spread + unit)
             counts: dict[float, int] = {}
@@ -906,8 +922,18 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             home.append(col)
     # Rows can only match when they filled the same columns, and they match by chance only in those columns.
     chance_of = {col: match_chance(col) for col in measures}  # once per column, not once per pattern
-    expected = sum(count * (count - 1) / 2 * math.prod(min(chance_of[col] for col in group if col in filled)
-                                                        for group in groups if any(col in filled for col in group))
+
+    def chance_repeats(count: int, chance: float) -> float:
+        """Rows expected to repeat an earlier row by chance alone, among `count` rows that match with `chance`:
+        count minus the expected number of different rows, with 1 / chance possible rows."""
+        if chance <= 0:
+            return 0.0
+        if chance >= 1:
+            return float(count - 1)
+        return count + math.expm1(count * math.log1p(-chance)) / chance
+
+    expected = sum(chance_repeats(count, math.prod(min(chance_of[col] for col in group if col in filled)
+                                                   for group in groups if any(col in filled for col in group)))
                    for filled, count in patterns.items() if count >= 2) if groups else float("inf")
     # Only when every column is a short scale can few different rows be part of the data. Precise rows that
     # repeat are still judged by spread and precision above, however many of them repeat.
@@ -921,12 +947,12 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         repeats = len(duplicates)
         if math.isinf(expected):
             tail = 1.0
-        else:
-            term, below = math.exp(-expected), 0.0
-            for k in range(repeats):
-                below += term
-                term *= expected / (k + 1)
-            tail = max(0.0, 1.0 - below)
+        elif expected <= 0:
+            tail = 0.0
+        else:  # in logs, so a large expected count does not round to zero
+            logs = [k * math.log(expected) - expected - math.lgamma(k + 1) for k in range(repeats)]
+            top = max(logs)
+            tail = max(0.0, 1.0 - math.exp(top) * sum(math.exp(value - top) for value in logs))
         if tail < 0.05:
             flags.append(f"{count} an earlier row in every number ({listed}). A repeated measurement or a template can "
                          f"do this; so can a copy error. Check these rows against the paper. {RARE_NOT_A_FINDING}")
