@@ -802,12 +802,13 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
     flags: list[str] = []
     if duplicates:
         listed = ", ".join(f"line {d['row']} = line {d['same_as']}" for d in duplicates[:10])
-        flags.append(f"{len(duplicates)} rows repeat an earlier row in every number ({listed}). A repeated measurement "
-                     f"or a template can do this; so can a copy error. Check these rows against the paper. {NOT_A_FINDING}")
+        count = "1 row repeats" if len(duplicates) == 1 else f"{len(duplicates)} rows repeat"
+        flags.append(f"{count} an earlier row in every number ({listed}). A repeated measurement or a template can do "
+                     f"this; so can a copy error. Check these rows against the paper. {RARE_NOT_A_FINDING}")
     for item in ratios:
         flags.append(f"In {item['rows']} of {item['of']} rows, {item['columns'][1]} is exactly {item['columns'][0]} x "
                      f"{item['ratio']:g}. Values copied and then rescaled look like this; a derived column (a unit "
-                     f"change, a normalised copy) does it on purpose. Check what the two columns are. {NOT_A_FINDING}")
+                     f"change, a normalised copy) does it on purpose. Check what the two columns are. {RARE_NOT_A_FINDING}")
     return {
         "rows": len(body),
         "numeric_columns": [header[col] for col in numeric],

@@ -2254,6 +2254,14 @@ def test_stats_calculator_datafile() -> None:
             fail(f"two rows repeat earlier rows in every number, got {result['duplicate_rows']}")
         if not result["flags"]:
             fail("a constant ratio and repeated rows must be flagged")
+        if any("cannot all be right" in flag for flag in result["flags"]):
+            fail("repeated rows and constant ratios are possible, only rare: their flags must not call the numbers impossible")
+        table = pathlib.Path(tmp) / "table.csv"
+        table.write_text("row,m1,m3,m12\ncontrol physical,4.2,3.1,2.4\ntest physical,5.1,3.4,2.2\n"
+                         "test psychological,4.2,3.1,2.4\n", encoding="utf-8")
+        copied_row = calculated("datafile", "--csv", str(table))
+        if copied_row["duplicate_rows"] != [{"row": 4, "same_as": 2}] or "1 row repeats" not in copied_row["flags"][0]:
+            fail(f"a results table with one copied row must name it in the singular, got {copied_row['flags']}")
         clean = pathlib.Path(tmp) / "clean.csv"
         clean.write_text("id,a,b\n" + "".join(f"p{i},{1 + i * 0.37 % 2.1!r},{3 + i * 0.53 % 1.7!r}\n" for i in range(30)),
                          encoding="utf-8")
