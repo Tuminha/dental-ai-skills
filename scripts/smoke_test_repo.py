@@ -17,6 +17,7 @@ import json
 import os
 import pathlib
 import random
+import time
 import re
 import socket
 import ssl
@@ -2226,6 +2227,8 @@ def test_stats_calculator_pcheck_flags() -> None:
     welch_f = calculated("pcheck", "--stat", "F", "--value", "1.7450", "--df", "1.1,80.5", "--p", "0.191")
     if welch_f["consistent"] is not True:
         fail(f"F = 1.7450 with df 1.1 and 80.5 can give p = 0.1905, printed 0.191: it must fit, got {welch_f['p_range']}")
+    if calculated("pcheck", "--stat", "r", "--value", "1.00", "--df", "1", "--p", "<0.000001")["consistent"] is not True:
+        fail("a perfect correlation has p = 0, so p < 0.000001 fits even with 3 pairs")
     if calculated("pcheck", "--stat", "r", "--value", "1.00", "--df", "18", "--p", "<.001")["consistent"] is not True:
         fail("a correlation printed as 1.00 is a valid input and gives p < 0.001")
     if not refused("pcheck", "--stat", "r", "--value", "1.2", "--df", "18", "--p", "0.05").strip():
@@ -2345,6 +2348,20 @@ def test_stats_calculator_datafile() -> None:
                            encoding="utf-8")
         if calculated("datafile", "--csv", str(spacing))["duplicate_rows"] != [{"row": 4, "same_as": 2}]:
             fail("4.20 (1.10) and 4.2(1.1) are the same numbers whatever the spacing: the row repeats")
+        pairs = pathlib.Path(tmp) / "pairs.csv"
+        distinct = [f"{1 + (i * 37 % 50) / 25:.2f},{2 + (i * 23 % 50) / 25:.2f}" for i in range(50)]
+        pairs.write_text("a,b\n" + "\n".join(distinct + distinct) + "\n", encoding="utf-8")
+        if not calculated("datafile", "--csv", str(pairs))["flags"]:
+            fail("50 of 100 rows repeating is far more than chance gives for two-decimal values: it must be flagged")
+        large = pathlib.Path(tmp) / "large.csv"
+        pick = random.Random(3)
+        large.write_text(",".join(f"v{k}" for k in range(20)) + "\n" + "".join(
+            ",".join("" if pick.random() < 0.3 else f"{pick.uniform(0, 9):.2f}" for _ in range(20)) + "\n"
+            for _ in range(1000)), encoding="utf-8")
+        started = time.monotonic()
+        calculated("datafile", "--csv", str(large))
+        if time.monotonic() - started > 5:
+            fail("1,000 rows with 30% blank cells must be checked in seconds, not minutes")
         sparse = pathlib.Path(tmp) / "sparse.csv"
         sparse.write_text("id,a,b\nx,1,\ny,,2\n", encoding="utf-8")
         if calculated("datafile", "--csv", str(sparse))["checked"] is not False:

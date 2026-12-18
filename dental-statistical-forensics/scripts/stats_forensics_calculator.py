@@ -618,7 +618,9 @@ def p_of(stat: str, value: float, df: list[float]) -> float:
     if stat == "t":
         return t_two_sided_tail(abs(value), df[0])
     if stat == "r":
-        r = min(abs(value), 0.9999999999)
+        r = abs(value)
+        if r >= 1:
+            return 0.0  # a perfect correlation: p is 0
         return t_two_sided_tail(r * math.sqrt(df[0] / (1 - r * r)), df[0])
     if stat == "F":
         if value <= 0:
@@ -903,9 +905,10 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         else:
             home.append(col)
     # Rows can only match when they filled the same columns, and they match by chance only in those columns.
-    expected = sum(count * (count - 1) / 2 * math.prod(min(match_chance(col) for col in group if col in filled)
+    chance_of = {col: match_chance(col) for col in measures}  # once per column, not once per pattern
+    expected = sum(count * (count - 1) / 2 * math.prod(min(chance_of[col] for col in group if col in filled)
                                                         for group in groups if any(col in filled for col in group))
-                   for filled, count in patterns.items()) if groups else float("inf")
+                   for filled, count in patterns.items() if count >= 2) if groups else float("inf")
     # Only when every column is a short scale can few different rows be part of the data. Precise rows that
     # repeat are still judged by spread and precision above, however many of them repeat.
     if comparable and len(seen) * 2 <= comparable and \
@@ -914,7 +917,17 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
     if duplicates:
         listed = ", ".join(f"line {d['row']} = line {d['same_as']}" for d in duplicates[:10])
         count = "1 row repeats" if len(duplicates) == 1 else f"{len(duplicates)} rows repeat"
-        if expected < 0.05:
+        # How likely chance gives this many repeats or more (Poisson with the expected number of matches)
+        repeats = len(duplicates)
+        if math.isinf(expected):
+            tail = 1.0
+        else:
+            term, below = math.exp(-expected), 0.0
+            for k in range(repeats):
+                below += term
+                term *= expected / (k + 1)
+            tail = max(0.0, 1.0 - below)
+        if tail < 0.05:
             flags.append(f"{count} an earlier row in every number ({listed}). A repeated measurement or a template can "
                          f"do this; so can a copy error. Check these rows against the paper. {RARE_NOT_A_FINDING}")
         else:
@@ -939,7 +952,7 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             "id, patient or patient_id) are left out of the comparison; other numeric columns stay in it.",
             "Numbers are compared by value, so 4.2 and 4.20 are the same. Empty cells and NA count as missing; two "
             "rows match only if they are missing in the same places.",
-            "Repeated rows are flagged only when chance would give a repeat less than 1 time in 20, judged from each "
+            "Repeated rows are flagged only when chance would give that many repeats less than 1 time in 20, judged from each "
             "column's spread and printed precision; yes/no and other short-scale columns (10 values at most) repeat often. Columns that "
             "move almost exactly together count as one. Columns that move together more loosely (one outcome at "
             "several times) still make repeats more common than this estimate, so a flag is a reason to check.",
