@@ -2222,6 +2222,9 @@ def test_stats_calculator_pcheck_flags() -> None:
     welch = calculated("pcheck", "--stat", "t", "--value", "2.42", "--df", "2.78", "--p", "0.100")
     if welch["consistent"] is not True:
         fail(f"t = 2.424 with df 2.784 gives p = 0.1005: printed as t(2.78) = 2.42, p = 0.100 it must fit, got {welch}")
+    welch_f = calculated("pcheck", "--stat", "F", "--value", "1.7450", "--df", "1.1,80.5", "--p", "0.191")
+    if welch_f["consistent"] is not True:
+        fail(f"F = 1.7450 with df 1.1 and 80.5 can give p = 0.1905, printed 0.191: it must fit, got {welch_f['p_range']}")
     if calculated("pcheck", "--stat", "r", "--value", "1.00", "--df", "18", "--p", "<.001")["consistent"] is not True:
         fail("a correlation printed as 1.00 is a valid input and gives p < 0.001")
     if not refused("pcheck", "--stat", "r", "--value", "1.2", "--df", "18", "--p", "0.05").strip():
@@ -2283,6 +2286,7 @@ def test_stats_calculator_datafile() -> None:
                                                               [{"row": 3, "same_as": 2}]),
             "a first column of ages is a measurement": ("age,pd,cal\n24,4.2,3.1\n41,4.2,3.1\n58,5.0,4.0\n", []),
             "a censored value keeps its column": ("weight,pd,cal\n70.1,4.2,3.1\n82.3,4.2,3.1\n<60,5.0,4.0\n", []),
+            "a mostly censored column is kept": ("biomarker,pd,cal\n<0.1,4.2,3.1\n<0.2,4.2,3.1\n0.9,5.0,4.0\n", []),
         }
         exponent = pathlib.Path(tmp) / "exponent.csv"
         exponent.write_text("a,b\n" + "".join(f"{i * 1.1:.1e},{i * 2.2:.1e}\n" for i in range(1, 11)), encoding="utf-8")

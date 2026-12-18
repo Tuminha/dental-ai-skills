@@ -644,10 +644,12 @@ def pcheck(args: argparse.Namespace) -> dict[str, Any]:
     sign, reported = args.p
     centre = p_of(stat, value.value, df)
     size = abs(value.value) if stat in ("t", "z", "r") else value.value
-    # A df printed with decimals (Welch) is rounded too: try both ends of its rounding range.
+    # A df printed with decimals (Welch) is rounded too. p need not change in one direction across that range,
+    # so try 11 points across it, not only its two ends.
     corners = [[]]
     for d, half in zip(df, args.df_halves):
-        corners = [c + [x] for c in corners for x in ((d - half, d + half) if half else (d,)) if x > 0]
+        points = [d + half * k / 5 for k in range(-5, 6)] if half else [d]
+        corners = [c + [x] for c in corners for x in points if x > 0]
     p_high = max(p_of(stat, max(size - value.half_unit, 0.0), c) for c in corners)  # a smaller test value gives a larger p
     p_low = min(p_of(stat, size + value.half_unit, c) for c in corners)
     if sign == "=":
@@ -786,12 +788,15 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             return None
         return value if math.isfinite(value) else None
 
-    # A column counts when at least half of its filled cells are numbers. Its other cells, such as "<60",
-    # stay in the comparison as text, so a censored value still tells two rows apart.
+    def censored(text: str) -> bool:  # a value below or above a limit, such as <0.1 or >= 60
+        return re.match(r"^(<=|>=|<|>|≤|≥)\s*[-+]?(\d|\.\d)", text) is not None
+
+    # A column counts when at least half of its filled cells are numbers or censored values. Censored cells stay
+    # in the comparison as text, so "<0.1" and "<0.2" still tell two rows apart.
     numeric: list[int] = []
     for col in range(width):
         cells = [cell(row, col) for row in body if cell(row, col)]
-        if cells and 2 * sum(number(text) is not None for text in cells) >= len(cells):
+        if cells and 2 * sum(number(text) is not None or censored(text) for text in cells) >= len(cells):
             numeric.append(col)
     identifiers = [col for col in numeric if IDENTIFIER_NAME.match(header[col].strip())]
     measures = [col for col in numeric if col not in identifiers]
