@@ -2322,6 +2322,12 @@ def test_stats_calculator_datafile() -> None:
                           encoding="utf-8")
         if calculated("datafile", "--csv", str(linked))["flags"]:
             fail("14 yes/no answers that all follow one underlying answer give only 2 possible rows: repeats are expected")
+        doubled = pathlib.Path(tmp) / "doubled.csv"
+        rows = [f"{1 + i * 0.3719 % 2.1:.4f},{3 + i * 0.5303 % 1.7:.4f},{10 + i * 1.913 % 7.3:.4f},{0.5 + i * 0.0719 % 0.9:.4f}"
+                for i in range(50)]
+        doubled.write_text("a,b,c,d\n" + "\n".join(rows + rows) + "\n", encoding="utf-8")
+        if not calculated("datafile", "--csv", str(doubled))["flags"]:
+            fail("50 precise rows each copied once are 50 repeats that chance does not give: they must be flagged")
         sparse = pathlib.Path(tmp) / "sparse.csv"
         sparse.write_text("id,a,b\nx,1,\ny,,2\n", encoding="utf-8")
         if calculated("datafile", "--csv", str(sparse))["checked"] is not False:

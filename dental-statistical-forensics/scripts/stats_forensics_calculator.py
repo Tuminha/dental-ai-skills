@@ -807,6 +807,10 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
 
     token = r"\d*\.?\d+(?:[eE][-+]?\d+)?"
 
+    def short_scale(values: list[Any]) -> bool:  # yes/no, a 0-3 index, a 1-7 scale: 10 values at most, each repeated
+        different = len(set(values))
+        return different <= 10 and 2 * different <= len(values)
+
     def compared(text: str) -> str:  # numbers by value, inside table cells too: 4.20 (1.10) = 4.2 (1.1)
         value = number(text)
         if value is not None:
@@ -828,8 +832,8 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             counts: dict[float, int] = {}
             for text in values:
                 counts[float(text)] = counts.get(float(text), 0) + 1
-            few_values = 2 * len(counts) <= len(values)
-            by_frequency = sum((count / len(values)) ** 2 for count in counts.values()) if few_values else 0.0
+            few = short_scale([float(text) for text in values])
+            by_frequency = sum((count / len(values)) ** 2 for count in counts.values()) if few else 0.0
             chance *= max(by_precision, by_frequency)
         return chance
 
@@ -897,7 +901,10 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             home.append(col)
     pairs = len(body) * (len(body) - 1) / 2
     expected = pairs * math.prod(min(match_chance(col) for col in group) for group in groups) if groups else float("inf")
-    if comparable and len(seen) * 2 <= comparable:  # few different rows in all: repeats are part of the data
+    # Only when every column is a short scale can few different rows be part of the data. Precise rows that
+    # repeat are still judged by spread and precision above, however many of them repeat.
+    if comparable and len(seen) * 2 <= comparable and \
+            all(short_scale([compared(cell(row, col)) for row in body if cell(row, col)]) for col in measures):
         expected = float("inf")
     if duplicates:
         listed = ", ".join(f"line {d['row']} = line {d['same_as']}" for d in duplicates[:10])
@@ -928,7 +935,7 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             "Numbers are compared by value, so 4.2 and 4.20 are the same. Empty cells and NA count as missing; two "
             "rows match only if they are missing in the same places.",
             "Repeated rows are flagged only when chance would give a repeat less than 1 time in 20, judged from each "
-            "column's spread and printed precision; yes/no and other short-scale columns repeat often. Columns that "
+            "column's spread and printed precision; yes/no and other short-scale columns (10 values at most) repeat often. Columns that "
             "move almost exactly together count as one. Columns that move together more loosely (one outcome at "
             "several times) still make repeats more common than this estimate, so a flag is a reason to check.",
             "A ratio counts only when both values have at least 4 significant digits, so short rounded numbers do not "
