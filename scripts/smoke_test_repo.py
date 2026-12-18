@@ -2311,6 +2311,17 @@ def test_stats_calculator_datafile() -> None:
             f"{i},{i % 2:.2f},{i // 2 % 2:.2f},{i // 4 % 2:.2f}\n" for i in range(40)), encoding="utf-8")
         if calculated("datafile", "--csv", str(decimals))["flags"]:
             fail("yes/no columns written as 0.00 and 1.00 still have only 8 possible rows: repeats are expected")
+        padded = pathlib.Path(tmp) / "padded.csv"
+        padded.write_text("patient_id,bop,pus\n" + "".join(f"{i},{i % 2:.4f},{i // 2 % 2:.4f}\n" for i in range(40)),
+                          encoding="utf-8")
+        if calculated("datafile", "--csv", str(padded))["flags"]:
+            fail("yes/no columns written as 1.0000: ten rows of 1 and 1 are not one column rescaled from the other")
+        linked = pathlib.Path(tmp) / "linked.csv"
+        linked.write_text("patient_id," + ",".join(f"q{k}" for k in range(14)) + "\n"
+                          + "".join(f"{i}," + ",".join(str(i % 2) for _ in range(14)) + "\n" for i in range(40)),
+                          encoding="utf-8")
+        if calculated("datafile", "--csv", str(linked))["flags"]:
+            fail("14 yes/no answers that all follow one underlying answer give only 2 possible rows: repeats are expected")
         sparse = pathlib.Path(tmp) / "sparse.csv"
         sparse.write_text("id,a,b\nx,1,\ny,,2\n", encoding="utf-8")
         if calculated("datafile", "--csv", str(sparse))["checked"] is not False:

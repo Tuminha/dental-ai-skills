@@ -849,7 +849,7 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
     ratios: list[dict[str, Any]] = []
     for i, first in enumerate(measures):
         for second in measures[i + 1:]:
-            counts: dict[float, int] = {}
+            matches: dict[float, list[float]] = {}
             usable = 0
             for row in body:
                 a, b = cell(row, first), cell(row, second)
@@ -858,11 +858,13 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
                     continue
                 usable += 1
                 key = float(f"{float(b) / float(a):.9g}")
-                counts[key] = counts.get(key, 0) + 1
-            if not counts:
+                matches.setdefault(key, []).append(float(a))
+            if not matches:
                 continue
-            ratio, rows = max(counts.items(), key=lambda item: item[1])
-            if rows >= 5 and rows >= 0.5 * usable:
+            ratio, values = max(matches.items(), key=lambda item: len(item[1]))
+            rows = len(values)
+            # The rows must hold many different values: ten rows of 1.0000 and 1.0000 are not a rescaled copy.
+            if rows >= 5 and rows >= 0.5 * usable and 2 * len(set(values)) >= rows:
                 ratios.append({"columns": [header[first], header[second]], "ratio": ratio, "rows": rows, "of": usable})
 
     flags: list[str] = []
@@ -871,8 +873,32 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
     if not checked:
         notes.append("Fewer than two rows hold two or more numbers this check can compare, so it could not check this "
                      "file for repeated rows or rescaled columns. Report it as not checked.")
+    # Columns that move almost exactly together (|r| of 0.9 or more over 10 or more rows) count as one column,
+    # since a match in one brings a match in the other.
+    def correlation(first: int, second: int) -> float:
+        paired = [(number(cell(row, first)), number(cell(row, second))) for row in body]
+        paired = [(a, b) for a, b in paired if a is not None and b is not None]
+        if len(paired) < 10:
+            return 0.0
+        mean_a = sum(a for a, _ in paired) / len(paired)
+        mean_b = sum(b for _, b in paired) / len(paired)
+        spread_a = sum((a - mean_a) ** 2 for a, _ in paired)
+        spread_b = sum((b - mean_b) ** 2 for _, b in paired)
+        if spread_a == 0 or spread_b == 0:
+            return 0.0
+        return sum((a - mean_a) * (b - mean_b) for a, b in paired) / math.sqrt(spread_a * spread_b)
+
+    groups: list[list[int]] = []
+    for col in measures:
+        home = next((group for group in groups if any(abs(correlation(col, other)) >= 0.9 for other in group)), None)
+        if home is None:
+            groups.append([col])
+        else:
+            home.append(col)
     pairs = len(body) * (len(body) - 1) / 2
-    expected = pairs * math.prod(match_chance(col) for col in measures) if measures else float("inf")
+    expected = pairs * math.prod(min(match_chance(col) for col in group) for group in groups) if groups else float("inf")
+    if comparable and len(seen) * 2 <= comparable:  # few different rows in all: repeats are part of the data
+        expected = float("inf")
     if duplicates:
         listed = ", ".join(f"line {d['row']} = line {d['same_as']}" for d in duplicates[:10])
         count = "1 row repeats" if len(duplicates) == 1 else f"{len(duplicates)} rows repeat"
@@ -902,7 +928,9 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             "Numbers are compared by value, so 4.2 and 4.20 are the same. Empty cells and NA count as missing; two "
             "rows match only if they are missing in the same places.",
             "Repeated rows are flagged only when chance would give a repeat less than 1 time in 20, judged from each "
-            "column's spread and printed precision; yes/no and other short-scale columns repeat often.",
+            "column's spread and printed precision; yes/no and other short-scale columns repeat often. Columns that "
+            "move almost exactly together count as one. Columns that move together more loosely (one outcome at "
+            "several times) still make repeats more common than this estimate, so a flag is a reason to check.",
             "A ratio counts only when both values have at least 4 significant digits, so short rounded numbers do not "
             "match by chance; it must hold in at least 5 rows and half of the usable rows.",
             "The file is not compared with random-number generators, and images are not checked.",
