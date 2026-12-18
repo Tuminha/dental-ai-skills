@@ -805,29 +805,42 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
     identifiers = [col for col in numeric if IDENTIFIER_NAME.match(header[col].strip())]
     measures = [col for col in numeric if col not in identifiers]
 
-    def compared(text: str) -> str:
+    token = r"\d*\.?\d+(?:[eE][-+]?\d+)?"
+
+    def compared(text: str) -> str:  # numbers by value, inside table cells too: 4.20 (1.10) = 4.2 (1.1)
         value = number(text)
-        return repr(value) if value is not None else " ".join(text.split())
+        if value is not None:
+            return repr(value)
+        return re.sub(token, lambda found: repr(float(found.group())), " ".join(text.split()))
 
     # How likely two rows are to match by chance, from each column's spread and printed precision: a value with
-    # unit u in a range r matches another about u / (r + u) of the time. Yes/no columns match half the time, so
-    # with many patients repeated rows are expected; means to two decimals rarely match.
+    # unit u in a range r matches another about u / (r + u) of the time. A column with few different values
+    # (yes/no, a short scale, even when written 0.00 and 1.00) matches as often as its values repeat, so with many
+    # patients repeated rows are expected; means to two decimals rarely match.
     def match_chance(col: int) -> float:
         chance = 1.0
-        tokens = [re.findall(r"\d*\.?\d+(?:[eE][-+]?\d+)?", cell(row, col)) for row in body]
+        tokens = [re.findall(token, cell(row, col)) for row in body]
         for place in range(max((len(found) for found in tokens), default=0)):
             values = [found[place] for found in tokens if len(found) > place]
             unit = max(10.0 ** Decimal(text).as_tuple().exponent for text in values)  # the coarsest printed step
             spread = max(float(text) for text in values) - min(float(text) for text in values)
-            chance *= unit / (spread + unit)
+            by_precision = unit / (spread + unit)
+            counts: dict[float, int] = {}
+            for text in values:
+                counts[float(text)] = counts.get(float(text), 0) + 1
+            few_values = 2 * len(counts) <= len(values)
+            by_frequency = sum((count / len(values)) ** 2 for count in counts.values()) if few_values else 0.0
+            chance *= max(by_precision, by_frequency)
         return chance
 
     seen: dict[tuple[str, ...], int] = {}
     duplicates: list[dict[str, int]] = []
+    comparable = 0  # rows with at least two numbers to compare
     for index, row in enumerate(body, start=2):  # line 1 is the header
         key = tuple(compared(cell(row, col)) for col in measures)
         if sum(1 for part in key if part) < 2:
             continue
+        comparable += 1
         if key in seen:
             duplicates.append({"row": index, "same_as": seen[key]})
         else:
@@ -854,10 +867,10 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
 
     flags: list[str] = []
     notes: list[str] = []
-    checked = len(measures) >= 2
+    checked = len(measures) >= 2 and comparable >= 2
     if not checked:
-        notes.append("Fewer than two columns hold numbers this check can compare, so it could not check this file "
-                     "for repeated rows or rescaled columns. Report it as not checked.")
+        notes.append("Fewer than two rows hold two or more numbers this check can compare, so it could not check this "
+                     "file for repeated rows or rescaled columns. Report it as not checked.")
     pairs = len(body) * (len(body) - 1) / 2
     expected = pairs * math.prod(match_chance(col) for col in measures) if measures else float("inf")
     if duplicates:

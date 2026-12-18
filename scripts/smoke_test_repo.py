@@ -2306,6 +2306,20 @@ def test_stats_calculator_datafile() -> None:
             fail(f"40 patients with two yes/no columns must repeat rows by chance: list them, flag nothing, got {yes_no['flags']}")
         if not any("too few different values" in note for note in yes_no["notes"]):
             fail(f"repeats that chance explains need a note that says so, got {yes_no['notes']}")
+        decimals = pathlib.Path(tmp) / "decimals.csv"
+        decimals.write_text("patient_id,bop,pus,mobility\n" + "".join(
+            f"{i},{i % 2:.2f},{i // 2 % 2:.2f},{i // 4 % 2:.2f}\n" for i in range(40)), encoding="utf-8")
+        if calculated("datafile", "--csv", str(decimals))["flags"]:
+            fail("yes/no columns written as 0.00 and 1.00 still have only 8 possible rows: repeats are expected")
+        sparse = pathlib.Path(tmp) / "sparse.csv"
+        sparse.write_text("id,a,b\nx,1,\ny,,2\n", encoding="utf-8")
+        if calculated("datafile", "--csv", str(sparse))["checked"] is not False:
+            fail("a file where no row has two numbers to compare was not checked and must say so")
+        written = pathlib.Path(tmp) / "written.csv"
+        written.write_text("group,pd,cal\nA,4.20 (1.10),3.10 (0.90)\nB,5.00 (1.20),4.00 (1.00)\n"
+                           "C,4.2 (1.1),3.1 (0.9)\n", encoding="utf-8")
+        if calculated("datafile", "--csv", str(written))["duplicate_rows"] != [{"row": 4, "same_as": 2}]:
+            fail("4.20 (1.10) and 4.2 (1.1) are the same numbers: the row repeats")
         summary = pathlib.Path(tmp) / "summary.csv"
         summary.write_text("group,pd,cal\nA,4.20 (1.10),3.10 (0.90)\nB,5.00 (1.20),4.00 (1.00)\n"
                            "C,4.20 (1.10),3.10 (0.90)\n", encoding="utf-8")
