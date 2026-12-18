@@ -37,6 +37,7 @@ import argparse
 import csv
 import json
 import math
+import re
 import sys
 from dataclasses import asdict, dataclass
 from decimal import ROUND_HALF_UP, Decimal
@@ -326,8 +327,11 @@ def diagnostic(args: argparse.Namespace) -> dict[str, Any]:
     accuracy_consistent = None
     prevalence = None
     if args.accuracy is not None:
-        acc, slack = args.accuracy.value, args.accuracy.half_unit + 1e-9
-        accuracy_consistent = min(args.sensitivity, args.specificity) - slack <= acc <= max(args.sensitivity, args.specificity) + slack
+        acc, sens_p, spec_p = args.accuracy, args.sensitivity_printed, args.specificity_printed
+        lowest = min(sens_p.value - sens_p.half_unit, spec_p.value - spec_p.half_unit)
+        highest = max(sens_p.value + sens_p.half_unit, spec_p.value + spec_p.half_unit)
+        accuracy_consistent = lowest - 1e-9 <= acc.value + acc.half_unit and acc.value - acc.half_unit <= highest + 1e-9
+        acc = acc.value
         if args.sensitivity != args.specificity:
             share = (acc - args.specificity) / (args.sensitivity - args.specificity)
             prevalence = rounded(share) if 0 <= share <= 1 else None
@@ -520,7 +524,8 @@ def bounded(args: argparse.Namespace) -> dict[str, Any]:
         "max_possible_sd": rounded(printed_ceiling),
         "flags": flags,
         "assumptions": [
-            "The limits are the ends of the scale, or the smallest and largest values the paper reports.",
+            "The limits are the ends of the scale, taken as exact. For the smallest and largest values a paper reports, "
+            "widen them by half of their last digit first (a range of 1.0 to 4.0 becomes 0.95 to 4.05).",
             "Largest variance = (max - mean)(mean - min) x n/(n - 1) (the Bhatia-Davis bound for a sample).",
             "The verdict allows for the rounding of the printed mean and SD; max_possible_sd is for the printed mean.",
         ],
@@ -750,6 +755,11 @@ def significant_digits(text: str) -> int:
     return len(digits)
 
 
+MISSING_MARKERS = {"", "na", "n/a", "nan", ".", "-", "nd", "missing"}
+IDENTIFIER_NAME = re.compile(r"^(id|#|no\.?|nr|number|code|(patient|subject|animal|case|record|sample|specimen)"
+                             r"([ _-]?(id|no\.?|nr|number|code))?|.*[ _-]id)$", re.IGNORECASE)
+
+
 def datafile(args: argparse.Namespace) -> dict[str, Any]:
     with open(args.csv, newline="", encoding="utf-8-sig") as handle:
         table = [row for row in csv.reader(handle)]
@@ -757,23 +767,31 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("the file is empty")
     header, body = table[0], table[1:]
     width = len(header)
-    numeric: list[int] = []
-    for col in range(width):
-        cells = [row[col].strip() for row in body if col < len(row) and row[col].strip()]
-        try:
-            values = [float(cell) for cell in cells]
-        except ValueError:
-            continue
-        if len(values) >= 3 and all(math.isfinite(v) for v in values):
-            numeric.append(col)
 
     def cell(row: list[str], col: int) -> str:
-        return row[col].strip() if col < len(row) else ""
+        text = row[col].strip() if col < len(row) else ""
+        return "" if text.lower() in MISSING_MARKERS else text
+
+    numeric: list[int] = []
+    for col in range(width):
+        cells = [cell(row, col) for row in body if cell(row, col)]
+        try:
+            values = [float(text) for text in cells]
+        except ValueError:
+            continue
+        if values and all(math.isfinite(v) for v in values):
+            numeric.append(col)
+    identifiers = [col for col in numeric if IDENTIFIER_NAME.match(header[col].strip())]
+    if numeric and numeric[0] == 0 and 0 not in identifiers and len(body) >= 3:
+        firsts = [cell(row, 0) for row in body]
+        if all(text and float(text).is_integer() for text in firsts) and len(set(firsts)) == len(firsts):
+            identifiers.append(0)  # a first column of distinct whole numbers is a row number
+    measures = [col for col in numeric if col not in identifiers]
 
     seen: dict[tuple[str, ...], int] = {}
     duplicates: list[dict[str, int]] = []
     for index, row in enumerate(body, start=2):  # line 1 is the header
-        key = tuple(cell(row, col) for col in numeric)
+        key = tuple(repr(float(cell(row, col))) if cell(row, col) else "" for col in measures)
         if sum(1 for part in key if part) < 2:
             continue
         if key in seen:
@@ -782,8 +800,8 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             seen[key] = index
 
     ratios: list[dict[str, Any]] = []
-    for i, first in enumerate(numeric):
-        for second in numeric[i + 1:]:
+    for i, first in enumerate(measures):
+        for second in measures[i + 1:]:
             counts: dict[float, int] = {}
             usable = 0
             for row in body:
@@ -811,12 +829,16 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
                      f"change, a normalised copy) does it on purpose. Check what the two columns are. {RARE_NOT_A_FINDING}")
     return {
         "rows": len(body),
-        "numeric_columns": [header[col] for col in numeric],
+        "numeric_columns": [header[col] for col in measures],
+        "identifier_columns": [header[col] for col in sorted(identifiers)],
         "duplicate_rows": duplicates,
         "constant_ratios": ratios,
         "flags": flags,
         "assumptions": [
-            "The first line holds the column names. Text columns (IDs, group names) are left out of the comparison.",
+            "The first line holds the column names. Text columns (group names) and identifier columns (named like "
+            "patient_id, or a first column of distinct whole numbers) are left out of the comparison.",
+            "Numbers are compared by value, so 4.2 and 4.20 are the same. Empty cells and NA count as missing; two "
+            "rows match only if they are missing in the same places.",
             "A ratio counts only when both values have at least 4 significant digits, so short rounded numbers do not "
             "match by chance; it must hold in at least 5 rows and half of the usable rows.",
             "The file is not compared with random-number generators, and images are not checked.",
@@ -896,8 +918,8 @@ def build_parser() -> argparse.ArgumentParser:
     binp.set_defaults(func=binary)
 
     diag = sub.add_parser("diagnostic", help="Likelihood ratios from sensitivity and specificity")
-    diag.add_argument("--sensitivity", type=proportion, required=True)
-    diag.add_argument("--specificity", type=proportion, required=True)
+    diag.add_argument("--sensitivity", type=printed_proportion, required=True)
+    diag.add_argument("--specificity", type=printed_proportion, required=True)
     diag.add_argument("--accuracy", type=printed_proportion,
                       help="Overall accuracy as printed, from 0 to 1: it must lie between sensitivity and specificity")
     diag.set_defaults(func=diagnostic)
@@ -915,8 +937,10 @@ def build_parser() -> argparse.ArgumentParser:
     boundp.add_argument("--mean", type=printed_number, required=True)
     boundp.add_argument("--sd", type=printed_sd, required=True)
     boundp.add_argument("--n", type=group_size, required=True)
-    boundp.add_argument("--min", type=printed_number, required=True, help="Lowest possible or lowest reported value")
-    boundp.add_argument("--max", type=printed_number, required=True, help="Highest possible or highest reported value")
+    boundp.add_argument("--min", type=printed_number, required=True,
+                        help="Lowest value of the scale; for a reported smallest value, subtract half of its last digit")
+    boundp.add_argument("--max", type=printed_number, required=True,
+                        help="Highest value of the scale; for a reported largest value, add half of its last digit")
     boundp.set_defaults(func=bounded)
 
     overp = sub.add_parser("overlap", help="Can these Dice and IoU (Jaccard) values describe the same outlines?")
@@ -948,6 +972,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "binary" and (args.events_a > args.n_a or args.events_b > args.n_b):
         parser.error("events cannot exceed n")
+    if args.command == "diagnostic":
+        args.sensitivity_printed, args.specificity_printed = args.sensitivity, args.specificity
+        args.sensitivity, args.specificity = args.sensitivity.value, args.specificity.value
     if args.command == "grim":
         if (args.mean is None) == (args.percent is None):
             parser.error("give either --mean or --percent")

@@ -2163,6 +2163,11 @@ def test_stats_calculator_bounded_sd() -> None:
         fail(f"pain 1.2 (4.1) on 0 to 10 with n = 20: the largest possible SD is 3.334, got {pain}")
     if calculated("bounded", "--mean", "5", "--sd", "3.0", "--n", "20", "--min", "0", "--max", "10")["consistent"] is not True:
         fail("5 (3.0) on 0 to 10 with n = 20 is possible")
+    reported_range = calculated("bounded", "--mean", "2.50", "--sd", "1.58", "--n", "20", "--min", "0.95", "--max", "4.05")
+    if reported_range["consistent"] is not True:
+        fail("ten values of 0.96 and ten of 4.04 print as 2.50 (1.58), range 1.0 to 4.0: widened by half a digit, it fits")
+    if not any("smallest and largest values" in line and "half" in line for line in reported_range["assumptions"]):
+        fail("bounded must say that a reported smallest and largest value are widened by half of the last digit")
     above = calculated("bounded", "--mean", "8.6", "--sd", "1", "--n", "20", "--min", "0", "--max", "8")
     if above["consistent"] is not False or above["mean_within_limits"] is not False:
         fail(f"a mean of 8.6 on a 0 to 8 scale is above the limit, got {above}")
@@ -2262,6 +2267,20 @@ def test_stats_calculator_datafile() -> None:
         copied_row = calculated("datafile", "--csv", str(table))
         if copied_row["duplicate_rows"] != [{"row": 4, "same_as": 2}] or "1 row repeats" not in copied_row["flags"][0]:
             fail(f"a results table with one copied row must name it in the singular, got {copied_row['flags']}")
+        cases = {
+            "two groups only": ("row,m1,m3\ncontrol,4.2,3.1\ntest,4.2,3.1\n", [{"row": 3, "same_as": 2}]),
+            "a missing value keeps its column": ("a,b,c\n1,2,3\n1,2,4\n2,3,NA\n", []),
+            "numbers written two ways": ("row,m1,m3,m12\nx,4.2,3.1,2.4\ny,5.0,1.0,1.1\nz,4.20,3.10,2.40\n",
+                                        [{"row": 4, "same_as": 2}]),
+            "a numeric patient number is not a measurement": ("patient_id,a,b\n1,4.2,3.1\n2,4.2,3.1\n3,5.0,1.0\n",
+                                                              [{"row": 3, "same_as": 2}]),
+        }
+        for name, (text, wanted) in cases.items():
+            path = pathlib.Path(tmp) / "case.csv"
+            path.write_text(text, encoding="utf-8")
+            got = calculated("datafile", "--csv", str(path))["duplicate_rows"]
+            if got != wanted:
+                fail(f"{name}: wanted {wanted}, got {got}")
         clean = pathlib.Path(tmp) / "clean.csv"
         clean.write_text("id,a,b\n" + "".join(f"p{i},{1 + i * 0.37 % 2.1!r},{3 + i * 0.53 % 1.7!r}\n" for i in range(30)),
                          encoding="utf-8")
@@ -2278,6 +2297,9 @@ def test_stats_calculator_diagnostic_accuracy() -> None:
     fits = calculated("diagnostic", "--sensitivity", "0.91", "--specificity", "0.84", "--accuracy", "0.87")
     if fits["accuracy_consistent"] is not True or abs(fits["implied_prevalence"] - 0.4286) > 0.0001:
         fail(f"accuracy 0.87 fits with a prevalence of 0.4286, got {fits}")
+    rounded_inputs = calculated("diagnostic", "--sensitivity", "0.80", "--specificity", "0.80", "--accuracy", "0.804")
+    if rounded_inputs["accuracy_consistent"] is not True:
+        fail("201/250 prints as sensitivity 0.80, specificity 0.80 and accuracy 0.804: the rounding of all three counts")
     if calculated("diagnostic", "--sensitivity", "0.91", "--specificity", "0.84")["accuracy_consistent"] is not None:
         fail("with no accuracy given, accuracy_consistent must be null")
 
@@ -2314,7 +2336,7 @@ def test_planted_integrity_fixture() -> None:
 def test_integrity_checks_documented() -> None:
     """The skills say how the checks run, and that a flag is not a finding of misconduct."""
     forensics = (ROOT / "dental-statistical-forensics/SKILL.md").read_text(encoding="utf-8")
-    for phrase in ("Step 3B: Consistency Checks", "a flag, not a finding", "never state", "whole number per patient",
+    for phrase in ("Step 3B: Consistency Checks", "a flag, not a finding", "chance rarely gives", "never state", "whole number per patient",
                    "split-mouth", "Bolland"):
         if phrase not in forensics:
             fail(f"dental-statistical-forensics/SKILL.md does not say {phrase!r}")

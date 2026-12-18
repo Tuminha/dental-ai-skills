@@ -128,13 +128,13 @@ Run the calculator for the main outcome (see "Calculator") and read its `flags` 
 Some printed numbers cannot all be true. Check every table with the calculator commands above:
 
 1. Means and percentages of whole numbers with `grim`: counts, questionnaire totals, whole-number scores, yes/no outcomes. It needs one whole number per patient, or `--items` for a score that averages items. A mean of patient means (mean probing depth per patient) is not testable. A site-level percentage (sites that bleed / all sites) is, with n = the number of sites.
-2. Means and SDs on a scale with fixed ends with `bounded`, for example pain 0 to 10, OHIP-14 0 to 56 and each of its domains 0 to 8.
+2. Means and SDs on a scale with fixed ends with `bounded`, for example pain 0 to 10, OHIP-14 0 to 56 and each of its domains 0 to 8. For the smallest and largest values a paper reports, widen them by half of their last digit first.
 3. Dice with IoU for the same outlines with `overlap`.
 4. Each test with its df and p with `pcheck`. Check the df against the patients too: a paired test in n patients has n - 1.
 5. The baseline table of a parallel-group RCT with `baseline`, with 5 rows or more. Not for split-mouth, crossover or cluster designs. Rounding alone can make arms look too alike (Bolland et al. 2019, PMID 30858019): give `p_too_similar_without_equal_rows` next to the main result.
 6. Repeated numbers with `datafile`: on the authors' data file, and on each results table copied into a CSV file, one row per group or time point. A row that repeats another row, in the same table or in another one, is a flag.
 
-Each result is a flag, not a finding: it shows that the printed numbers cannot all be right, not why. A typo, a wrong n, dropouts, a different test or a copy error give the same flag. Give each flag one state: flagged; confirmed by a second check (another number, the supplement or the raw data shows the same problem); or confirmed by a person (the authors, a correction, the journal). The report must never state or suggest intent. When a flag changes a conclusion, say what changes.
+Each result is a flag, not a finding. A flag from `grim`, `bounded`, `overlap` or `pcheck` shows that the printed numbers cannot all be right, not why: a typo, a wrong n, dropouts, a different test or a copy error give the same flag. A flag from `baseline` or `datafile` shows a pattern that chance rarely gives, and honest data can show it too. Give each flag one state: flagged; confirmed by a second check (another number, the supplement or the raw data shows the same problem); or confirmed by a person (the authors, a correction, the journal). The report must never state or suggest intent. When a flag changes a conclusion, say what changes.
 
 When the runtime cannot run scripts, do these checks by hand for the main outcome and the baseline table, and say "by hand" in the Calculator line.
 
