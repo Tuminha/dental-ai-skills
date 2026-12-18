@@ -42,7 +42,7 @@ Run `scripts/stats_forensics_calculator.py` for the main outcome in Step 3 when 
 |---|---|---|
 | Mean, SD and n analyzed, per group | `continuous` | `--mean-a --sd-a --n-a --mean-b --sd-b --n-b`, and `--clinical-threshold` when there is one |
 | Events and n analyzed, per group | `binary` | `--events-a --n-a --events-b --n-b` |
-| Sensitivity and specificity, from 0 to 1 | `diagnostic` | `--sensitivity --specificity`, and `--accuracy` when the paper gives it. It gives likelihood ratios and no interval |
+| Sensitivity and specificity, from 0 to 1 | `diagnostic` | `--sensitivity --specificity`, and `--accuracy` when the paper gives it and all three come from one 2x2 table (not averages over folds, readers or subgroups). It gives likelihood ratios and no interval |
 | A mean or a percentage of whole numbers (counts, whole-number scores, yes/no), and its n | `grim` | `--mean` or `--percent`, `--n`; `--items` for a mean of a multi-item score; `--sd` with a mean |
 | A mean and SD on a scale with fixed ends | `bounded` | `--mean --sd --n --min --max` |
 | Dice and IoU (Jaccard) for the same outlines | `overlap` | `--dice --jaccard` |
@@ -132,7 +132,7 @@ Some printed numbers cannot all be true. Check every table with the calculator c
 3. Dice with IoU for the same outlines with `overlap`.
 4. Each test with its df and p with `pcheck`. Check the df against the patients too: a paired test in n patients has n - 1.
 5. The baseline table of a parallel-group RCT with `baseline`, with 5 rows or more. Not for split-mouth, crossover or cluster designs. Rounding alone can make arms look too alike (Bolland et al. 2019, PMID 30858019): give `p_too_similar_without_equal_rows` next to the main result.
-6. Repeated numbers with `datafile`: on the authors' data file, and on each results table copied into a CSV file, one row per group or time point. A row that repeats another row, in the same table or in another one, is a flag.
+6. Repeated numbers with `datafile`: on the authors' data file, and on each results table copied into a CSV file, one row per group or time point. A row that repeats another row, in the same table or in another one, is a flag. Yes/no columns repeat by chance, so the script lists those repeats in its notes without a flag. When it says it could not check, write "not checked".
 
 Each result is a flag, not a finding. A flag from `grim`, `bounded`, `overlap` or `pcheck` shows that the printed numbers cannot all be right, not why: a typo, a wrong n, dropouts, a different test or a copy error give the same flag. A flag from `baseline` or `datafile` shows a pattern that chance rarely gives, and honest data can show it too. Give each flag one state: flagged; confirmed by a second check (another number, the supplement or the raw data shows the same problem); or confirmed by a person (the authors, a correction, the journal). The report must never state or suggest intent. When a flag changes a conclusion, say what changes.
 

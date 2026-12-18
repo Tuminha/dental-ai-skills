@@ -337,7 +337,8 @@ def diagnostic(args: argparse.Namespace) -> dict[str, Any]:
             prevalence = rounded(share) if 0 <= share <= 1 else None
         if not accuracy_consistent:
             flags.append(f"Accuracy {args.accuracy.text} lies outside sensitivity {args.sensitivity:g} and specificity "
-                         f"{args.specificity:g}. Accuracy is a weighted mean of the two, so it cannot. {NOT_A_FINDING}")
+                         f"{args.specificity:g}. If all three come from one 2x2 table, accuracy is a weighted mean of "
+                         f"the two, so it cannot. Averages over folds, readers or subgroups need not fit. {NOT_A_FINDING}")
 
     result = DiagnosticResult(
         outcome_type="diagnostic_accuracy",
@@ -791,19 +792,35 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
     def censored(text: str) -> bool:  # a value below or above a limit, such as <0.1 or >= 60
         return re.match(r"^(<=|>=|<|>|≤|≥)\s*[-+]?(\d|\.\d)", text) is not None
 
-    # A column counts when at least half of its filled cells are numbers or censored values. Censored cells stay
-    # in the comparison as text, so "<0.1" and "<0.2" still tell two rows apart.
+    def summary(text: str) -> bool:  # a results-table cell such as 4.20 (1.10), 4.20 [3.1-5.0] or 4.20 ± 1.10
+        return re.match(r"^[-+]?(\d|\.\d)[\d.]*\s*(\(|\[|±|\+/-)", text) is not None
+
+    # A column counts when at least half of its filled cells are numbers, censored values or table cells such as
+    # 4.20 (1.10). Those other cells stay in the comparison as text, so "<0.1" and "<0.2" still tell rows apart.
     numeric: list[int] = []
     for col in range(width):
         cells = [cell(row, col) for row in body if cell(row, col)]
-        if cells and 2 * sum(number(text) is not None or censored(text) for text in cells) >= len(cells):
+        if cells and 2 * sum(number(text) is not None or censored(text) or summary(text) for text in cells) >= len(cells):
             numeric.append(col)
     identifiers = [col for col in numeric if IDENTIFIER_NAME.match(header[col].strip())]
     measures = [col for col in numeric if col not in identifiers]
 
     def compared(text: str) -> str:
         value = number(text)
-        return repr(value) if value is not None else text
+        return repr(value) if value is not None else " ".join(text.split())
+
+    # How likely two rows are to match by chance, from each column's spread and printed precision: a value with
+    # unit u in a range r matches another about u / (r + u) of the time. Yes/no columns match half the time, so
+    # with many patients repeated rows are expected; means to two decimals rarely match.
+    def match_chance(col: int) -> float:
+        chance = 1.0
+        tokens = [re.findall(r"\d*\.?\d+(?:[eE][-+]?\d+)?", cell(row, col)) for row in body]
+        for place in range(max((len(found) for found in tokens), default=0)):
+            values = [found[place] for found in tokens if len(found) > place]
+            unit = max(10.0 ** Decimal(text).as_tuple().exponent for text in values)  # the coarsest printed step
+            spread = max(float(text) for text in values) - min(float(text) for text in values)
+            chance *= unit / (spread + unit)
+        return chance
 
     seen: dict[tuple[str, ...], int] = {}
     duplicates: list[dict[str, int]] = []
@@ -836,11 +853,23 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
                 ratios.append({"columns": [header[first], header[second]], "ratio": ratio, "rows": rows, "of": usable})
 
     flags: list[str] = []
+    notes: list[str] = []
+    checked = len(measures) >= 2
+    if not checked:
+        notes.append("Fewer than two columns hold numbers this check can compare, so it could not check this file "
+                     "for repeated rows or rescaled columns. Report it as not checked.")
+    pairs = len(body) * (len(body) - 1) / 2
+    expected = pairs * math.prod(match_chance(col) for col in measures) if measures else float("inf")
     if duplicates:
         listed = ", ".join(f"line {d['row']} = line {d['same_as']}" for d in duplicates[:10])
         count = "1 row repeats" if len(duplicates) == 1 else f"{len(duplicates)} rows repeat"
-        flags.append(f"{count} an earlier row in every number ({listed}). A repeated measurement or a template can do "
-                     f"this; so can a copy error. Check these rows against the paper. {RARE_NOT_A_FINDING}")
+        if expected < 0.05:
+            flags.append(f"{count} an earlier row in every number ({listed}). A repeated measurement or a template can "
+                         f"do this; so can a copy error. Check these rows against the paper. {RARE_NOT_A_FINDING}")
+        else:
+            notes.append(f"{count} an earlier row in every number ({listed}). The file has too few different values "
+                         f"to say whether chance explains this, so it is not flagged. Check these rows against the "
+                         f"paper if they should differ.")
     for item in ratios:
         flags.append(f"In {item['rows']} of {item['of']} rows, {item['columns'][1]} is exactly {item['columns'][0]} x "
                      f"{item['ratio']:g}. Values copied and then rescaled look like this; a derived column (a unit "
@@ -849,14 +878,18 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         "rows": len(body),
         "numeric_columns": [header[col] for col in measures],
         "identifier_columns": [header[col] for col in sorted(identifiers)],
+        "checked": checked,
         "duplicate_rows": duplicates,
         "constant_ratios": ratios,
         "flags": flags,
+        "notes": notes,
         "assumptions": [
             "The first line holds the column names. Text columns (group names) and identifier columns (named like "
             "id, patient or patient_id) are left out of the comparison; other numeric columns stay in it.",
             "Numbers are compared by value, so 4.2 and 4.20 are the same. Empty cells and NA count as missing; two "
             "rows match only if they are missing in the same places.",
+            "Repeated rows are flagged only when chance would give a repeat less than 1 time in 20, judged from each "
+            "column's spread and printed precision; yes/no and other short-scale columns repeat often.",
             "A ratio counts only when both values have at least 4 significant digits, so short rounded numbers do not "
             "match by chance; it must hold in at least 5 rows and half of the usable rows.",
             "The file is not compared with random-number generators, and images are not checked.",

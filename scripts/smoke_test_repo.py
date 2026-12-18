@@ -2298,6 +2298,27 @@ def test_stats_calculator_datafile() -> None:
             got = calculated("datafile", "--csv", str(path))["duplicate_rows"]
             if got != wanted:
                 fail(f"{name}: wanted {wanted}, got {got}")
+        binary = pathlib.Path(tmp) / "binary.csv"
+        binary.write_text("patient_id,bleeding,suppuration\n" + "".join(f"{i},{i % 2},{i // 2 % 2}\n" for i in range(40)),
+                          encoding="utf-8")
+        yes_no = calculated("datafile", "--csv", str(binary))
+        if not yes_no["duplicate_rows"] or yes_no["flags"]:
+            fail(f"40 patients with two yes/no columns must repeat rows by chance: list them, flag nothing, got {yes_no['flags']}")
+        if not any("too few different values" in note for note in yes_no["notes"]):
+            fail(f"repeats that chance explains need a note that says so, got {yes_no['notes']}")
+        summary = pathlib.Path(tmp) / "summary.csv"
+        summary.write_text("group,pd,cal\nA,4.20 (1.10),3.10 (0.90)\nB,5.00 (1.20),4.00 (1.00)\n"
+                           "C,4.20 (1.10),3.10 (0.90)\n", encoding="utf-8")
+        mean_sd = calculated("datafile", "--csv", str(summary))
+        if mean_sd["duplicate_rows"] != [{"row": 4, "same_as": 2}] or not mean_sd["flags"]:
+            fail(f"a results table with cells like 4.20 (1.10) and one copied row must flag it, got {mean_sd}")
+        words = pathlib.Path(tmp) / "words.csv"
+        words.write_text("group,result\nA,improved\nB,improved\n", encoding="utf-8")
+        nothing = calculated("datafile", "--csv", str(words))
+        if nothing["checked"] is not False or not any("could not check" in note for note in nothing["notes"]):
+            fail(f"a file with no comparable numbers must say it could not check, got {nothing}")
+        if calculated("datafile", "--csv", str(summary))["checked"] is not True:
+            fail("a table with two measurement columns is checked")
         clean = pathlib.Path(tmp) / "clean.csv"
         clean.write_text("id,a,b\n" + "".join(f"p{i},{1 + i * 0.37 % 2.1!r},{3 + i * 0.53 % 1.7!r}\n" for i in range(30)),
                          encoding="utf-8")
@@ -2311,6 +2332,8 @@ def test_stats_calculator_diagnostic_accuracy() -> None:
     wrong = calculated("diagnostic", "--sensitivity", "0.91", "--specificity", "0.84", "--accuracy", "0.95")
     if wrong["accuracy_consistent"] is not False or not any("accuracy" in flag.lower() for flag in wrong["flags"]):
         fail(f"accuracy 0.95 cannot lie outside sensitivity 0.91 and specificity 0.84, got {wrong}")
+    if not any("one 2x2 table" in flag for flag in wrong["flags"]):
+        fail("averages over folds or subgroups need not fit: the accuracy flag must say it holds for one 2x2 table")
     fits = calculated("diagnostic", "--sensitivity", "0.91", "--specificity", "0.84", "--accuracy", "0.87")
     if fits["accuracy_consistent"] is not True or abs(fits["implied_prevalence"] - 0.4286) > 0.0001:
         fail(f"accuracy 0.87 fits with a prevalence of 0.4286, got {fits}")
@@ -2354,7 +2377,7 @@ def test_integrity_checks_documented() -> None:
     """The skills say how the checks run, and that a flag is not a finding of misconduct."""
     forensics = (ROOT / "dental-statistical-forensics/SKILL.md").read_text(encoding="utf-8")
     for phrase in ("Step 3B: Consistency Checks", "a flag, not a finding", "chance rarely gives", "never state", "whole number per patient",
-                   "split-mouth", "Bolland"):
+                   "split-mouth", "Bolland", "one 2x2 table", "could not check"):
         if phrase not in forensics:
             fail(f"dental-statistical-forensics/SKILL.md does not say {phrase!r}")
     critic = (ROOT / "research-critic/SKILL.md").read_text(encoding="utf-8")

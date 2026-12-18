@@ -238,8 +238,8 @@ The offline tests compare the consistency checks with answers worked out by hand
 - [ ] `test_stats_calculator_overlap`: Dice below IoU, and Dice above 2 IoU / (1 + IoU), are flagged; Dice 0.889 with IoU 0.800 fits
 - [ ] `test_stats_calculator_pcheck_known_answers` and `test_stats_calculator_pcheck_flags`: the 5% critical values of t, z, chi-square, F and r give p = 0.05; t(38) = 1.42 with p = 0.012 is flagged and changes the conclusion; t(20) = 1.80 with p = 0.043 is named as one-tailed
 - [ ] `test_stats_calculator_baseline`: the planted Table 1 is flagged as too alike; ordinary chance differences are not
-- [ ] `test_stats_calculator_datafile`: 27 of 40 rows of one column that are another column times 1.037762, and two repeated rows, are found; a clean file is not flagged
-- [ ] `test_stats_calculator_diagnostic_accuracy`: accuracy 0.95 with sensitivity 0.91 and specificity 0.84 is flagged; 0.87 fits with a prevalence of 0.4286
+- [ ] `test_stats_calculator_datafile`: 27 of 40 rows of one column that are another column times 1.037762, and two repeated rows, are found; a clean file is not flagged; repeated rows of yes/no columns are listed in the notes without a flag; a table with cells like 4.20 (1.10) is compared; a file with no comparable numbers says it could not check
+- [ ] `test_stats_calculator_diagnostic_accuracy`: accuracy 0.95 with sensitivity 0.91 and specificity 0.84 is flagged; 0.87 fits with a prevalence of 0.4286; the flag says the rule holds for one 2x2 table
 - [ ] `test_planted_integrity_fixture`: each planted number in `fixtures/planted-integrity-errors.md` is flagged and the controls are not
 
 **Check (with a model):** give the Methods, Results and Tables of `fixtures/planted-integrity-errors.md`, without its "Expected Flags" section, and ask for a statistical forensics audit.
