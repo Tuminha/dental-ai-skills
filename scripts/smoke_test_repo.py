@@ -16,6 +16,8 @@ import io
 import json
 import os
 import pathlib
+import random
+import time
 import re
 import socket
 import ssl
@@ -1215,7 +1217,7 @@ def test_stats_calculator_documented_arguments() -> None:
     """The calculator table in the skill names each command with the arguments the script takes."""
     skill = (ROOT / "dental-statistical-forensics/SKILL.md").read_text(encoding="utf-8")
     section = skill.split("## Calculator", 1)[1].split("\n## ", 1)[0]
-    for command in ("continuous", "binary", "diagnostic"):
+    for command in ("continuous", "binary", "diagnostic", "grim", "bounded", "overlap", "pcheck", "baseline", "datafile"):
         rows = [line for line in section.splitlines() if line.startswith("|") and f"`{command}`" in line]
         if len(rows) != 1:
             fail(f"expected one table row for {command}, found {len(rows)}")
@@ -1916,7 +1918,10 @@ def load_stats_calculator():
 
 def calculated(*argv: str) -> dict[str, object]:
     """Run the calculator as the command line does and return its JSON."""
-    code, out = printed(load_stats_calculator().main, list(argv))
+    try:
+        code, out = printed(load_stats_calculator().main, list(argv))
+    except SystemExit as stop:  # argparse refused the input: report it as this test's failure
+        fail(f"the calculator refused {argv} (exit code {stop.code})")
     if code != 0:
         fail(f"the calculator ended with code {code} for {argv}")
     return json.loads(out)
@@ -2086,6 +2091,424 @@ def test_stats_calculator_zero_events() -> None:
     if not any("Sparse" in flag for flag in result["flags"]) or not any("crosses the null" in flag for flag in result["flags"]):
         fail(f"zero events must be flagged as sparse and as crossing the null, got {result['flags']}")
 
+
+
+PLANTED_BASELINE = [
+    "54.2,9.1,20,54.3,9.3,20", "5.81,0.62,20,5.80,0.60,20", "6.43,0.91,20,6.44,0.89,20",
+    "62.1,11.4,20,62.0,11.9,20", "1.41,0.33,20,1.41,0.35,20", "3.2,1.1,20,3.2,1.0,20",
+    "3.11,0.82,20,3.12,0.85,20", "2.45,0.60,20,2.40,0.68,20",
+]
+
+
+def baseline_args(rows: list[str]) -> list[str]:
+    argv = ["baseline"]
+    for row in rows:
+        argv += ["--row", row]
+    return argv
+
+
+def test_stats_calculator_grim_means() -> None:
+    """GRIM (Brown and Heathers 2017): a mean of whole numbers must be a whole total divided by n."""
+    impossible = calculated("grim", "--mean", "18.35", "--n", "19")
+    if impossible["consistent"] is not False or impossible["testable"] is not True:
+        fail(f"18.35 with n = 19 has no whole total (348/19 = 18.32, 349/19 = 18.37), got {impossible}")
+    if impossible["nearest_possible"] != [18.32, 18.37]:
+        fail(f"the nearest possible means for n = 19 are 18.32 and 18.37, got {impossible['nearest_possible']}")
+    if not impossible["flags"]:
+        fail("an impossible mean must be flagged")
+    if calculated("grim", "--mean", "2.45", "--n", "20")["consistent"] is not True:
+        fail("2.45 with n = 20 is 49/20 and must be possible")
+    if calculated("grim", "--mean", "3.10", "--n", "5")["consistent"] is not False:
+        fail("3.10 with n = 5 lies between 15/5 and 16/5 and must be impossible")
+    many = calculated("grim", "--mean", "2.5", "--n", "40")
+    if many["testable"] is not False or many["consistent"] is not None:
+        fail(f"with one decimal and n = 40 every mean is possible, so the test cannot judge it, got {many}")
+    if calculated("grim", "--mean", "2.17", "--n", "6", "--items", "2")["consistent"] is not True:
+        fail("2.17 for 6 patients x 2 items is 26/12 and must be possible")
+    if calculated("grim", "--mean", "2.20", "--n", "6", "--items", "2")["consistent"] is not False:
+        fail("2.20 for 6 patients x 2 items lies between 26/12 and 27/12 and must be impossible")
+
+
+def test_stats_calculator_grim_percent() -> None:
+    """A percentage of n patients must be a whole count divided by n."""
+    impossible = calculated("grim", "--percent", "63.5", "--n", "19")
+    if impossible["consistent"] is not False:
+        fail(f"63.5% of 19 has no whole count (12/19 = 63.2%, 13/19 = 68.4%), got {impossible}")
+    if impossible["nearest_possible"] != [63.2, 68.4]:
+        fail(f"the nearest possible percentages of 19 are 63.2 and 68.4, got {impossible['nearest_possible']}")
+    if calculated("grim", "--percent", "63.2", "--n", "19")["consistent"] is not True:
+        fail("63.2% of 19 is 12/19 and must be possible")
+    if not refused("grim", "--percent", "101", "--n", "19").strip():
+        fail("a percentage above 100 must be refused with a reason")
+    if not refused("grim", "--mean", "2.4", "--percent", "50", "--n", "19").strip():
+        fail("a mean and a percentage together must be refused with a reason")
+
+
+def test_stats_calculator_grimmer_sd() -> None:
+    """GRIMMER (Anaya 2016): for whole numbers the sum of squares is a whole number with the parity of the total."""
+    if calculated("grim", "--mean", "3.00", "--n", "5", "--sd", "1.58")["sd_consistent"] is not True:
+        fail("1, 2, 3, 4, 5 give mean 3.00 and SD 1.58, so the SD must be possible")
+    if calculated("grim", "--mean", "3.00", "--n", "5", "--sd", "1.60")["sd_consistent"] is not False:
+        fail("for n = 5 and mean 3.00 no whole numbers give SD 1.60")
+    for mean, sd in (("2.45", "0.60"), ("2.40", "0.68")):
+        if calculated("grim", "--mean", mean, "--n", "20", "--sd", sd)["sd_consistent"] is not True:
+            fail(f"{mean} ({sd}) with n = 20 is possible and must not be flagged")
+    if calculated("grim", "--mean", "2.50", "--n", "40", "--sd", "0.00")["sd_consistent"] is not False:
+        fail("40 whole numbers with mean 2.50 have an SD of at least 0.506 (twenty 2s and twenty 3s), so 0.00 is impossible")
+    averaged = calculated("grim", "--mean", "2.17", "--n", "6", "--items", "2", "--sd", "0.40")
+    if averaged["sd_consistent"] is not None:
+        fail("the SD test only holds for one whole number per patient; with items it must be skipped (null)")
+
+
+def test_stats_calculator_bounded_sd() -> None:
+    """On a bounded scale the SD has a ceiling: variance <= (max - mean)(mean - min) x n/(n - 1)."""
+    pain = calculated("bounded", "--mean", "1.2", "--sd", "4.1", "--n", "20", "--min", "0", "--max", "10")
+    if pain["consistent"] is not False or abs(pain["max_possible_sd"] - 3.334) > 0.001:
+        fail(f"pain 1.2 (4.1) on 0 to 10 with n = 20: the largest possible SD is 3.334, got {pain}")
+    if calculated("bounded", "--mean", "5", "--sd", "3.0", "--n", "20", "--min", "0", "--max", "10")["consistent"] is not True:
+        fail("5 (3.0) on 0 to 10 with n = 20 is possible")
+    reported_range = calculated("bounded", "--mean", "2.50", "--sd", "1.58", "--n", "20", "--min", "0.95", "--max", "4.05")
+    if reported_range["consistent"] is not True:
+        fail("ten values of 0.96 and ten of 4.04 print as 2.50 (1.58), range 1.0 to 4.0: widened by half a digit, it fits")
+    if not any("smallest and largest values" in line and "half" in line for line in reported_range["assumptions"]):
+        fail("bounded must say that a reported smallest and largest value are widened by half of the last digit")
+    above = calculated("bounded", "--mean", "8.6", "--sd", "1", "--n", "20", "--min", "0", "--max", "8")
+    if above["consistent"] is not False or above["mean_within_limits"] is not False:
+        fail(f"a mean of 8.6 on a 0 to 8 scale is above the limit, got {above}")
+    if not refused("bounded", "--mean", "5", "--sd", "1", "--n", "20", "--min", "10", "--max", "0").strip():
+        fail("a minimum above the maximum must be refused with a reason")
+
+
+def test_stats_calculator_overlap() -> None:
+    """Dice and IoU (Jaccard) of the same outlines: IoU <= Dice <= 2 IoU / (1 + IoU)."""
+    for dice, jaccard, why in (("0.861", "0.874", "Dice below IoU"),
+                               ("0.9229", "0.9333", "Dice below IoU (J Clin Periodontol 2021, bone)"),
+                               ("0.9533", "0.9026", "Dice above 2J/(1+J) = 0.9488 (J Clin Periodontol 2021, tooth)")):
+        result = calculated("overlap", "--dice", dice, "--jaccard", jaccard)
+        if result["consistent"] is not False or not result["flags"]:
+            fail(f"Dice {dice} with IoU {jaccard} is impossible ({why}), got {result}")
+    fits = calculated("overlap", "--dice", "0.889", "--jaccard", "0.800")
+    if fits["consistent"] is not True or abs(fits["dice_from_jaccard"] - 0.8889) > 0.0001:
+        fail(f"Dice 0.889 with IoU 0.800 fits (2 x 0.8 / 1.8 = 0.8889), got {fits}")
+    if not refused("overlap", "--dice", "1.2", "--jaccard", "0.8").strip():
+        fail("a Dice above 1 must be refused with a reason")
+
+
+def test_stats_calculator_pcheck_known_answers() -> None:
+    """Critical values from printed tables must give p = 0.05."""
+    cases = [("t", "2.228", "10"), ("z", "1.960", None), ("chi2", "3.841", "1"), ("chi2", "5.991", "2"),
+             ("F", "4.965", "1,10"), ("F", "3.493", "2,20"), ("r", "0.444", "18")]
+    for stat, value, df in cases:
+        argv = ["pcheck", "--stat", stat, "--value", value, "--p", "0.05"] + (["--df", df] if df else [])
+        result = calculated(*argv)
+        if abs(result["recomputed_p"] - 0.05) > 0.001 or result["consistent"] is not True:
+            fail(f"{stat} = {value} (df {df}) is the 5% critical value; got p = {result['recomputed_p']}")
+
+
+def test_stats_calculator_pcheck_flags() -> None:
+    """statcheck (Nuijten 2016): a printed p that its own test value cannot give, and a flip at 0.05."""
+    wrong = calculated("pcheck", "--stat", "t", "--value", "1.42", "--df", "38", "--p", "0.012")
+    if wrong["consistent"] is not False or wrong["decision_error"] is not True or abs(wrong["recomputed_p"] - 0.164) > 0.002:
+        fail(f"t(38) = 1.42 gives p = 0.164, not 0.012, and the result flips at 0.05; got {wrong}")
+    right = calculated("pcheck", "--stat", "t", "--value", "2.90", "--df", "38", "--p", "0.006")
+    if right["consistent"] is not True or right["decision_error"] is not False or right["flags"]:
+        fail(f"t(38) = 2.90 with p = 0.006 is correct and must not be flagged, got {right}")
+    below = calculated("pcheck", "--stat", "t", "--value", "1.42", "--df", "38", "--p", "<0.05")
+    if below["consistent"] is not False or below["decision_error"] is not True:
+        fail(f"t(38) = 1.42 cannot give p < 0.05, got {below}")
+    if calculated("pcheck", "--stat", "t", "--value", "4.5", "--df", "38", "--p", "<.001")["consistent"] is not True:
+        fail("t(38) = 4.5 gives p < 0.001")
+    one_tail = calculated("pcheck", "--stat", "t", "--value", "1.80", "--df", "20", "--p", "0.043")
+    if one_tail["consistent"] is not False or not any("one-tailed" in flag for flag in one_tail["flags"]):
+        fail(f"t(20) = 1.80 gives p = 0.087 two-tailed; 0.043 matches a one-tailed test and must say so, got {one_tail}")
+    welch = calculated("pcheck", "--stat", "t", "--value", "2.42", "--df", "2.78", "--p", "0.100")
+    if welch["consistent"] is not True:
+        fail(f"t = 2.424 with df 2.784 gives p = 0.1005: printed as t(2.78) = 2.42, p = 0.100 it must fit, got {welch}")
+    welch_f = calculated("pcheck", "--stat", "F", "--value", "1.7450", "--df", "1.1,80.5", "--p", "0.191")
+    if welch_f["consistent"] is not True:
+        fail(f"F = 1.7450 with df 1.1 and 80.5 can give p = 0.1905, printed 0.191: it must fit, got {welch_f['p_range']}")
+    if calculated("pcheck", "--stat", "r", "--value", "1.00", "--df", "1", "--p", "<0.000001")["consistent"] is not True:
+        fail("a perfect correlation has p = 0, so p < 0.000001 fits even with 3 pairs")
+    if calculated("pcheck", "--stat", "r", "--value", "1.00", "--df", "18", "--p", "<.001")["consistent"] is not True:
+        fail("a correlation printed as 1.00 is a valid input and gives p < 0.001")
+    if not refused("pcheck", "--stat", "r", "--value", "1.2", "--df", "18", "--p", "0.05").strip():
+        fail("a correlation above 1 must be refused with a reason")
+    if not refused("pcheck", "--stat", "F", "--value", "3.1", "--df", "10", "--p", "0.05").strip():
+        fail("an F test needs two degrees of freedom; one must be refused with a reason")
+
+
+def test_stats_calculator_baseline() -> None:
+    """Carlisle 2017: in randomised arms the baseline p values spread evenly between 0 and 1."""
+    planted = calculated(*baseline_args(PLANTED_BASELINE))
+    if len(planted["row_p_values"]) != 8 or planted["p_too_similar"] >= 0.01 or not planted["flags"]:
+        fail(f"the planted Table 1 is far too alike for chance (wanted p_too_similar < 0.01), got {planted}")
+    if planted["rows_with_equal_means"] != 2:
+        fail(f"two planted rows have equal rounded means (Plaque Index, keratinised tissue), got {planted['rows_with_equal_means']}")
+    spread = calculated(*baseline_args(["5.00,1.00,20,5.06,1.00,20", "5.00,1.00,20,5.19,1.00,20",
+                                        "5.00,1.00,20,5.32,1.00,20", "5.00,1.00,20,5.47,1.00,20",
+                                        "5.00,1.00,20,5.11,1.00,20", "5.00,1.00,20,5.27,1.00,20"]))
+    if spread["p_too_similar"] < 0.05 or spread["p_too_different"] < 0.05 or spread["flags"]:
+        fail(f"baseline rows with ordinary chance differences must not be flagged, got {spread}")
+    rows = ["5.00,1.00,20,5.06,1.00,20", "5.00,1.00,20,5.19,1.00,20", "5.00,1.00,20,5.32,1.00,20",
+            "5.00,1.00,20,5.47,1.00,20", "5.00,1.00,20,5.11,1.00,20", "5.00,1.00,20,5.27,1.00,20"]
+    constant = calculated(*baseline_args(rows + ["1,0,20,1,0,20", "1,0,20,1,0,20"]))
+    if constant["flags"] or constant["p_too_similar"] != spread["p_too_similar"] or constant.get("untestable_rows") != 2:
+        fail(f"a trait that is the same constant in both arms (SD 0) cannot be tested: it must be left out, got {constant}")
+    if calculated(*baseline_args(rows[:4] + ["1,0,20,1,0,20"]))["flags"] != [] or \
+            not any("too few" in text.lower() for text in calculated(*baseline_args(rows[:4] + ["1,0,20,1,0,20"]))["assumptions"]):
+        fail("four testable rows plus one constant row are still too few to judge")
+    if not refused("baseline", "--row", "5.0,1.0,20,5.1,1.0").strip():
+        fail("a baseline row with five numbers must be refused with a reason")
+
+
+def test_stats_calculator_datafile() -> None:
+    """Supplementary data: repeated rows, and two columns whose values are the same numbers scaled."""
+    with tempfile.TemporaryDirectory() as tmp:
+        copied = pathlib.Path(tmp) / "copied.csv"
+        lines = ["mouse,male_il6,female_il6,weight"]
+        for i in range(38):
+            male = 0.5123 + (i * 7919 % 1000) / 613.0 + i / 97.0  # at least 4 significant digits
+            female = male * 1.037762 if i < 27 else male * 0.71 + 0.33 + i / 50.0
+            lines.append(f"m{i},{male!r},{female!r},{20 + (i * 37 % 11) / 3.0!r}")
+        lines.append(lines[29])  # mouse 28, outside the copied rows, appears twice
+        lines.append(lines[34])  # and mouse 33
+        copied.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        result = calculated("datafile", "--csv", str(copied))
+        ratios = [item for item in result["constant_ratios"] if set(item["columns"]) == {"male_il6", "female_il6"}]
+        if not ratios or ratios[0]["rows"] != 27 or ratios[0]["of"] != 40:
+            fail(f"27 of 40 rows of female_il6 are male_il6 x 1.037762 and must be found, got {result['constant_ratios']}")
+        if len(result["duplicate_rows"]) != 2:
+            fail(f"two rows repeat earlier rows in every number, got {result['duplicate_rows']}")
+        if not result["flags"]:
+            fail("a constant ratio and repeated rows must be flagged")
+        if any("cannot all be right" in flag for flag in result["flags"]):
+            fail("repeated rows and constant ratios are possible, only rare: their flags must not call the numbers impossible")
+        table = pathlib.Path(tmp) / "table.csv"
+        table.write_text("row,m1,m3,m12\ncontrol physical,4.2,3.1,2.4\ntest physical,5.1,3.4,2.2\n"
+                         "test psychological,4.2,3.1,2.4\n", encoding="utf-8")
+        copied_row = calculated("datafile", "--csv", str(table))
+        if copied_row["duplicate_rows"] != [{"row": 4, "same_as": 2}] or "1 row repeats" not in copied_row["flags"][0]:
+            fail(f"a results table with one copied row must name it in the singular, got {copied_row['flags']}")
+        cases = {
+            "two groups only": ("row,m1,m3\ncontrol,4.2,3.1\ntest,4.2,3.1\n", [{"row": 3, "same_as": 2}]),
+            "a missing value keeps its column": ("a,b,c\n1,2,3\n1,2,4\n2,3,NA\n", []),
+            "numbers written two ways": ("row,m1,m3,m12\nx,4.2,3.1,2.4\ny,5.0,1.0,1.1\nz,4.20,3.10,2.40\n",
+                                        [{"row": 4, "same_as": 2}]),
+            "a numeric patient number is not a measurement": ("patient_id,a,b\n1,4.2,3.1\n2,4.2,3.1\n3,5.0,1.0\n",
+                                                              [{"row": 3, "same_as": 2}]),
+            "a first column of ages is a measurement": ("age,pd,cal\n24,4.2,3.1\n41,4.2,3.1\n58,5.0,4.0\n", []),
+            "a censored value keeps its column": ("weight,pd,cal\n70.1,4.2,3.1\n82.3,4.2,3.1\n<60,5.0,4.0\n", []),
+            "a mostly censored column is kept": ("biomarker,pd,cal\n<0.1,4.2,3.1\n<0.2,4.2,3.1\n0.9,5.0,4.0\n", []),
+        }
+        exponent = pathlib.Path(tmp) / "exponent.csv"
+        exponent.write_text("a,b\n" + "".join(f"{i * 1.1:.1e},{i * 2.2:.1e}\n" for i in range(1, 11)), encoding="utf-8")
+        if calculated("datafile", "--csv", str(exponent))["constant_ratios"]:
+            fail("values with two significant digits, written as 1.1e+00, are too short for the ratio check")
+        for name, (text, wanted) in cases.items():
+            path = pathlib.Path(tmp) / "case.csv"
+            path.write_text(text, encoding="utf-8")
+            got = calculated("datafile", "--csv", str(path))["duplicate_rows"]
+            if got != wanted:
+                fail(f"{name}: wanted {wanted}, got {got}")
+        binary = pathlib.Path(tmp) / "binary.csv"
+        binary.write_text("patient_id,bleeding,suppuration\n" + "".join(f"{i},{i % 2},{i // 2 % 2}\n" for i in range(40)),
+                          encoding="utf-8")
+        yes_no = calculated("datafile", "--csv", str(binary))
+        if not yes_no["duplicate_rows"] or yes_no["flags"]:
+            fail(f"40 patients with two yes/no columns must repeat rows by chance: list them, flag nothing, got {yes_no['flags']}")
+        if not any("too few different values" in note for note in yes_no["notes"]):
+            fail(f"repeats that chance explains need a note that says so, got {yes_no['notes']}")
+        decimals = pathlib.Path(tmp) / "decimals.csv"
+        decimals.write_text("patient_id,bop,pus,mobility\n" + "".join(
+            f"{i},{i % 2:.2f},{i // 2 % 2:.2f},{i // 4 % 2:.2f}\n" for i in range(40)), encoding="utf-8")
+        if calculated("datafile", "--csv", str(decimals))["flags"]:
+            fail("yes/no columns written as 0.00 and 1.00 still have only 8 possible rows: repeats are expected")
+        padded = pathlib.Path(tmp) / "padded.csv"
+        padded.write_text("patient_id,bop,pus\n" + "".join(f"{i},{i % 2:.4f},{i // 2 % 2:.4f}\n" for i in range(40)),
+                          encoding="utf-8")
+        if calculated("datafile", "--csv", str(padded))["flags"]:
+            fail("yes/no columns written as 1.0000: ten rows of 1 and 1 are not one column rescaled from the other")
+        linked = pathlib.Path(tmp) / "linked.csv"
+        linked.write_text("patient_id," + ",".join(f"q{k}" for k in range(14)) + "\n"
+                          + "".join(f"{i}," + ",".join(str(i % 2) for _ in range(14)) + "\n" for i in range(40)),
+                          encoding="utf-8")
+        if calculated("datafile", "--csv", str(linked))["flags"]:
+            fail("14 yes/no answers that all follow one underlying answer give only 2 possible rows: repeats are expected")
+        doubled = pathlib.Path(tmp) / "doubled.csv"
+        rows = [f"{1 + i * 0.3719 % 2.1:.4f},{3 + i * 0.5303 % 1.7:.4f},{10 + i * 1.913 % 7.3:.4f},{0.5 + i * 0.0719 % 0.9:.4f}"
+                for i in range(50)]
+        doubled.write_text("a,b,c,d\n" + "\n".join(rows + rows) + "\n", encoding="utf-8")
+        if not calculated("datafile", "--csv", str(doubled))["flags"]:
+            fail("50 precise rows each copied once are 50 repeats that chance does not give: they must be flagged")
+        cohorts = pathlib.Path(tmp) / "cohorts.csv"
+        for seed in range(100):  # two cohorts, each answering a different 10 of 20 yes/no questions
+            pick = random.Random(seed)
+            answers = [[str(pick.randint(0, 1)) if (i < 50) == (k < 10) else "" for k in range(20)] for i in range(100)]
+            if len({tuple(row) for row in answers}) < 100:
+                break
+        cohorts.write_text("patient_id," + ",".join(f"q{k}" for k in range(20)) + "\n"
+                           + "".join(f"{i}," + ",".join(row) + "\n" for i, row in enumerate(answers)), encoding="utf-8")
+        split = calculated("datafile", "--csv", str(cohorts))
+        if not split["duplicate_rows"] or split["flags"]:
+            fail(f"two cohorts with 10 yes/no answers each repeat by chance: list the repeats, flag nothing, got {split['flags']}")
+        spacing = pathlib.Path(tmp) / "spacing.csv"
+        spacing.write_text("group,pd,cal\nA,4.20 (1.10),3.10 (0.90)\nB,5.00 (1.20),4.00 (1.00)\nC,4.2(1.1),3.1(0.9)\n",
+                           encoding="utf-8")
+        if calculated("datafile", "--csv", str(spacing))["duplicate_rows"] != [{"row": 4, "same_as": 2}]:
+            fail("4.20 (1.10) and 4.2(1.1) are the same numbers whatever the spacing: the row repeats")
+        pairs = pathlib.Path(tmp) / "pairs.csv"
+        distinct = [f"{1 + (i * 37 % 50) / 25:.2f},{2 + (i * 23 % 50) / 25:.2f}" for i in range(50)]
+        pairs.write_text("a,b\n" + "\n".join(distinct + distinct) + "\n", encoding="utf-8")
+        if not calculated("datafile", "--csv", str(pairs))["flags"]:
+            fail("50 of 100 rows repeating is far more than chance gives for two-decimal values: it must be flagged")
+        large = pathlib.Path(tmp) / "large.csv"
+        pick = random.Random(3)
+        large.write_text(",".join(f"v{k}" for k in range(20)) + "\n" + "".join(
+            ",".join("" if pick.random() < 0.3 else f"{pick.uniform(0, 9):.2f}" for _ in range(20)) + "\n"
+            for _ in range(1000)), encoding="utf-8")
+        started = time.monotonic()
+        calculated("datafile", "--csv", str(large))
+        if time.monotonic() - started > 5:
+            fail("1,000 rows with 30% blank cells must be checked in seconds, not minutes")
+        pain = pathlib.Path(tmp) / "pain.csv"
+        pick = random.Random(11)
+        pain.write_text("patient_id,pain_day1,pain_day7\n" + "".join(
+            f"{i},{pick.randint(0, 10):.2f},{pick.randint(0, 10):.2f}\n" for i in range(1000)), encoding="utf-8")
+        if calculated("datafile", "--csv", str(pain))["flags"]:
+            fail("0-10 pain scores written as 3.00 are whole numbers: 1,000 patients repeat rows by chance")
+        bulk = pathlib.Path(tmp) / "bulk.csv"
+        base = [f"{i * 2.53 % 25:.1f},{i * 1.91 % 25:.1f}" for i in range(100)]  # chance alone gives about 800 repeats
+        bulk.write_text("a,b\n" + "\n".join(base * 100) + "\n", encoding="utf-8")
+        if not calculated("datafile", "--csv", str(bulk))["flags"]:
+            fail("100 rows copied 100 times each (9,900 repeats) is far beyond chance in a large file and must be flagged")
+        for head, lines_ in {"index": ["0", "1", "2"], "": ["0", "1", "2"], "Unnamed: 0": ["0", "1", "2"],
+                             "obs": ["1", "2", "3"]}.items():
+            indexed = pathlib.Path(tmp) / "indexed.csv"
+            indexed.write_text(f"{head},a,b\n{lines_[0]},4.20,3.10\n{lines_[1]},5.00,4.00\n{lines_[2]},4.20,3.10\n",
+                               encoding="utf-8")
+            if calculated("datafile", "--csv", str(indexed))["duplicate_rows"] != [{"row": 4, "same_as": 2}]:
+                fail(f"a row-number column ({head!r}) added when a file is saved must not hide a copied row")
+        ages = pathlib.Path(tmp) / "ages.csv"
+        ages.write_text("age,pd,cal\n1,4.20,3.10\n2,4.20,3.10\n3,5.00,4.00\n", encoding="utf-8")
+        kept = calculated("datafile", "--csv", str(ages))
+        if kept["duplicate_rows"] or "age" not in kept["numeric_columns"] or not any("row number" in n for n in kept["notes"]):
+            fail(f"a measurement named age that happens to read 1, 2, 3 must stay, with a note, got {kept}")
+        counts = [(9, 9), (12, 7), (9, 9), (13, 7), (8, 10)]
+        plain = pathlib.Path(tmp) / "plain.csv"
+        plain.write_text("a,b\n" + "".join(f"{x},{y}\n" for x, y in counts), encoding="utf-8")
+        percent = pathlib.Path(tmp) / "percent.csv"
+        percent.write_text("a,b\n" + "".join(f"{x} ({x * 5}%),{y} ({y * 5}%)\n" for x, y in counts), encoding="utf-8")
+        if bool(calculated("datafile", "--csv", str(plain))["flags"]) != bool(calculated("datafile", "--csv", str(percent))["flags"]):
+            fail("a count and its percentage in one cell (9 (45%)) are one fact: adding the percentage must not change the verdict")
+        signed = pathlib.Path(tmp) / "signed.csv"
+        pick = random.Random(1)
+        pairs = [f"{pick.gauss(0, 1):.1f},{pick.gauss(0, 1):.1f}" for _ in range(100)]
+        signed.write_text("a,b\n" + "\n".join(pairs + pairs[:5]) + "\n", encoding="utf-8")
+        shifted = pathlib.Path(tmp) / "shifted.csv"
+        moved = [",".join(f"{float(x) + 10:.1f}" for x in row.split(",")) for row in pairs]
+        shifted.write_text("a,b\n" + "\n".join(moved + moved[:5]) + "\n", encoding="utf-8")
+        if bool(calculated("datafile", "--csv", str(signed))["flags"]) != bool(calculated("datafile", "--csv", str(shifted))["flags"]):
+            fail("adding 10 to every value must not change the verdict: -1.0 and 1.0 are different values")
+        people = pathlib.Path(tmp) / "people.csv"
+        pick = random.Random(42)
+        people.write_text("patient_id,age,height\n" + "".join(
+            f"{i},{round(pick.gauss(45, 15))},{round(pick.gauss(170, 10))}\n" for i in range(1000)), encoding="utf-8")
+        if calculated("datafile", "--csv", str(people))["flags"]:
+            fail("1,000 patients with bell-shaped ages and heights in whole numbers repeat rows by chance; not rare")
+        tens = pathlib.Path(tmp) / "tens.csv"
+        base = [f"{1.2345 + i * 0.3711:.4f},{2.5432 + i * 0.4127:.4f},{3.1416 + i * 0.2953:.4f}" for i in range(10)]
+        tens.write_text("a,b,c\n" + "\n".join(base * 10) + "\n", encoding="utf-8")
+        if not calculated("datafile", "--csv", str(tens))["flags"]:
+            fail("10 rows of four-decimal values, each copied 10 times (90 repeats), must be flagged")
+        sparse = pathlib.Path(tmp) / "sparse.csv"
+        sparse.write_text("id,a,b\nx,1,\ny,,2\n", encoding="utf-8")
+        if calculated("datafile", "--csv", str(sparse))["checked"] is not False:
+            fail("a file where no row has two numbers to compare was not checked and must say so")
+        written = pathlib.Path(tmp) / "written.csv"
+        written.write_text("group,pd,cal\nA,4.20 (1.10),3.10 (0.90)\nB,5.00 (1.20),4.00 (1.00)\n"
+                           "C,4.2 (1.1),3.1 (0.9)\n", encoding="utf-8")
+        if calculated("datafile", "--csv", str(written))["duplicate_rows"] != [{"row": 4, "same_as": 2}]:
+            fail("4.20 (1.10) and 4.2 (1.1) are the same numbers: the row repeats")
+        summary = pathlib.Path(tmp) / "summary.csv"
+        summary.write_text("group,pd,cal\nA,4.20 (1.10),3.10 (0.90)\nB,5.00 (1.20),4.00 (1.00)\n"
+                           "C,4.20 (1.10),3.10 (0.90)\n", encoding="utf-8")
+        mean_sd = calculated("datafile", "--csv", str(summary))
+        if mean_sd["duplicate_rows"] != [{"row": 4, "same_as": 2}] or not mean_sd["flags"]:
+            fail(f"a results table with cells like 4.20 (1.10) and one copied row must flag it, got {mean_sd}")
+        words = pathlib.Path(tmp) / "words.csv"
+        words.write_text("group,result\nA,improved\nB,improved\n", encoding="utf-8")
+        nothing = calculated("datafile", "--csv", str(words))
+        if nothing["checked"] is not False or not any("could not check" in note for note in nothing["notes"]):
+            fail(f"a file with no comparable numbers must say it could not check, got {nothing}")
+        if calculated("datafile", "--csv", str(summary))["checked"] is not True:
+            fail("a table with two measurement columns is checked")
+        clean = pathlib.Path(tmp) / "clean.csv"
+        clean.write_text("id,a,b\n" + "".join(f"p{i},{1 + i * 0.37 % 2.1!r},{3 + i * 0.53 % 1.7!r}\n" for i in range(30)),
+                         encoding="utf-8")
+        tidy = calculated("datafile", "--csv", str(clean))
+        if tidy["flags"] or tidy["constant_ratios"] or tidy["duplicate_rows"]:
+            fail(f"a data file with no repeats must not be flagged, got {tidy}")
+
+
+def test_stats_calculator_diagnostic_accuracy() -> None:
+    """Accuracy is a weighted mean of sensitivity and specificity, so it lies between them."""
+    wrong = calculated("diagnostic", "--sensitivity", "0.91", "--specificity", "0.84", "--accuracy", "0.95")
+    if wrong["accuracy_consistent"] is not False or not any("accuracy" in flag.lower() for flag in wrong["flags"]):
+        fail(f"accuracy 0.95 cannot lie outside sensitivity 0.91 and specificity 0.84, got {wrong}")
+    if not any("one 2x2 table" in flag for flag in wrong["flags"]):
+        fail("averages over folds or subgroups need not fit: the accuracy flag must say it holds for one 2x2 table")
+    fits = calculated("diagnostic", "--sensitivity", "0.91", "--specificity", "0.84", "--accuracy", "0.87")
+    if fits["accuracy_consistent"] is not True or abs(fits["implied_prevalence"] - 0.4286) > 0.0001:
+        fail(f"accuracy 0.87 fits with a prevalence of 0.4286, got {fits}")
+    rounded_inputs = calculated("diagnostic", "--sensitivity", "0.80", "--specificity", "0.80", "--accuracy", "0.804")
+    if rounded_inputs["accuracy_consistent"] is not True:
+        fail("201/250 prints as sensitivity 0.80, specificity 0.80 and accuracy 0.804: the rounding of all three counts")
+    if calculated("diagnostic", "--sensitivity", "0.91", "--specificity", "0.84")["accuracy_consistent"] is not None:
+        fail("with no accuracy given, accuracy_consistent must be null")
+
+
+def test_planted_integrity_fixture() -> None:
+    """Each planted number in the fixture is flagged by the calculator, and the three controls are not."""
+    fixture = (ROOT / "fixtures" / "planted-integrity-errors.md").read_text(encoding="utf-8")
+    for text in ("18.35 (6.20)", "1.2 (4.1)", "0.861 | 0.874", "t(38) = 1.42, p = 0.012", "63.5% of the 19",
+                 "0.889 | 0.800", "t(38) = 2.71, p = 0.010", "| 2.45 (0.60) | 2.40 (0.68) |"):
+        if text not in fixture:
+            fail(f"the fixture no longer contains {text!r}; update this test with it")
+    planted = {
+        "OHIP-14 total": calculated("grim", "--mean", "18.35", "--n", "19")["consistent"],
+        "pain SD": calculated("bounded", "--mean", "1.2", "--sd", "4.1", "--n", "20", "--min", "0", "--max", "10")["consistent"],
+        "Network A": calculated("overlap", "--dice", "0.861", "--jaccard", "0.874")["consistent"],
+        "attachment p": calculated("pcheck", "--stat", "t", "--value", "1.42", "--df", "38", "--p", "0.012")["consistent"],
+        "root coverage %": calculated("grim", "--percent", "63.5", "--n", "19")["consistent"],
+        "Table 1": calculated(*baseline_args(PLANTED_BASELINE))["p_too_similar"] >= 0.01,
+    }
+    missed = [name for name, ok in planted.items() if ok]
+    if missed:
+        fail(f"planted errors the calculator did not flag: {missed}")
+    controls = {
+        "recessions 2.45": calculated("grim", "--mean", "2.45", "--n", "20", "--sd", "0.60"),
+        "recessions 2.40": calculated("grim", "--mean", "2.40", "--n", "20", "--sd", "0.68"),
+        "Network B": calculated("overlap", "--dice", "0.889", "--jaccard", "0.800"),
+        "between-group p": calculated("pcheck", "--stat", "t", "--value", "2.71", "--df", "38", "--p", "0.010"),
+    }
+    alarms = [name for name, result in controls.items() if result["flags"]]
+    if alarms:
+        fail(f"correct numbers flagged as errors: {alarms}")
+
+
+def test_integrity_checks_documented() -> None:
+    """The skills say how the checks run, and that a flag is not a finding of misconduct."""
+    forensics = (ROOT / "dental-statistical-forensics/SKILL.md").read_text(encoding="utf-8")
+    for phrase in ("Step 3B: Consistency Checks", "a flag, not a finding", "chance rarely gives", "never state", "whole number per patient",
+                   "split-mouth", "Bolland", "one 2x2 table", "could not check"):
+        if phrase not in forensics:
+            fail(f"dental-statistical-forensics/SKILL.md does not say {phrase!r}")
+    critic = (ROOT / "research-critic/SKILL.md").read_text(encoding="utf-8")
+    if "| **Integrity signals** |" not in critic or "PubPeer" not in critic:
+        fail("research-critic Table 0D needs an Integrity signals row that names PubPeer")
+    reviewer = (ROOT / "clinical-evidence-reviewer/SKILL.md").read_text(encoding="utf-8")
+    if "INSPECT-SR" not in reviewer or "42785807" not in reviewer:
+        fail("clinical-evidence-reviewer must point to INSPECT-SR (BMJ 2026, PMID 42785807)")
 
 def fetch_record(pmid: str, **fields: object) -> dict[str, object]:
     record = {"uid": pmid, "title": f"Invented test paper number {pmid}.", "source": "Invented J", "pubdate": "2020 Oct",
@@ -2721,6 +3144,18 @@ TESTS = [
     test_stats_calculator_clinical_threshold,
     test_stats_calculator_number_needed_to_treat,
     test_stats_calculator_zero_events,
+    test_stats_calculator_grim_means,
+    test_stats_calculator_grim_percent,
+    test_stats_calculator_grimmer_sd,
+    test_stats_calculator_bounded_sd,
+    test_stats_calculator_overlap,
+    test_stats_calculator_pcheck_known_answers,
+    test_stats_calculator_pcheck_flags,
+    test_stats_calculator_baseline,
+    test_stats_calculator_datafile,
+    test_stats_calculator_diagnostic_accuracy,
+    test_planted_integrity_fixture,
+    test_integrity_checks_documented,
     test_citation_validator_accepts_common_id_forms,
     test_citation_validator_rejects_bad_ids,
     test_citation_validator_reads_a_link_as_a_whole,

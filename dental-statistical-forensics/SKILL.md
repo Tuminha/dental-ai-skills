@@ -36,17 +36,23 @@ Do not bulk-load all references unless the paper spans multiple statistical doma
 
 ## Calculator
 
-Run `scripts/stats_forensics_calculator.py` for the main outcome in Step 3 when the paper gives one of these sets of numbers. For the first two, the groups must be different patients.
+Run `scripts/stats_forensics_calculator.py` for the main outcome in Step 3 when the paper gives one of the first three sets of numbers, and for the consistency checks of Step 3B. For the first two, the groups must be different patients. Give each number as the paper prints it, with all its decimals: the checks read the rounding from them.
 
 | The paper gives | Command | Arguments |
 |---|---|---|
 | Mean, SD and n analyzed, per group | `continuous` | `--mean-a --sd-a --n-a --mean-b --sd-b --n-b`, and `--clinical-threshold` when there is one |
 | Events and n analyzed, per group | `binary` | `--events-a --n-a --events-b --n-b` |
-| Sensitivity and specificity, from 0 to 1 | `diagnostic` | `--sensitivity --specificity`. It gives likelihood ratios and no interval |
+| Sensitivity and specificity, from 0 to 1 | `diagnostic` | `--sensitivity --specificity`, and `--accuracy` when the paper gives it and all three come from one 2x2 table (not averages over folds, readers or subgroups). It gives likelihood ratios and no interval |
+| A mean or a percentage of whole numbers (counts, whole-number scores, yes/no), and its n | `grim` | `--mean` or `--percent`, `--n`; `--items` for a mean of a multi-item score; `--sd` with a mean |
+| A mean and SD on a scale with fixed ends | `bounded` | `--mean --sd --n --min --max` |
+| Dice and IoU (Jaccard) for the same outlines | `overlap` | `--dice --jaccard` |
+| A t, z, r, F or chi-square value with its df and p | `pcheck` | `--stat --value --df --p` |
+| The baseline table of two randomised arms: mean, SD and n per arm | `baseline` | `--row`, once per variable |
+| A data file, or a results table copied into a CSV file | `datafile` | `--csv` |
 
 Write the result in the "Calculator" line of the output. When the groups are the same patients (split-mouth, crossover), the units are clustered, the numbers are missing, or the runtime cannot run scripts, the line gives that reason, and any calculation is shown by hand.
 
-The script produces JSON for continuous outcomes, binary outcomes, and diagnostic accuracy screening calculations. Treat its output as a transparent screening aid, not a substitute for full statistical modeling.
+The script produces JSON for continuous outcomes, binary outcomes, diagnostic accuracy screening calculations and the consistency checks. Treat its output as a transparent screening aid, not a substitute for full statistical modeling.
 
 For a mean difference the helper uses Welch's t interval, which in small groups is wider than the mean difference +/- 1.96 standard errors. For one new patient it gives a 95% prediction interval. Both are approximate normal-theory calculations: with small groups and skewed data they are rough, and the prediction interval assumes approximate normality of the values. For a risk difference it uses Newcombe's hybrid score interval, which stays usable with zero events. It treats the two groups as independent: do not apply it unchanged to split-mouth, crossover or clustered data.
 
@@ -116,6 +122,21 @@ Run the calculator for the main outcome (see "Calculator") and read its `flags` 
 10. Multiplicity.
 11. Model appropriateness.
 12. Claim discipline.
+
+### Step 3B: Consistency Checks
+
+Some printed numbers cannot all be true. Check every table with the calculator commands above:
+
+1. Means and percentages of whole numbers with `grim`: counts, questionnaire totals, whole-number scores, yes/no outcomes. It needs one whole number per patient, or `--items` for a score that averages items. A mean of patient means (mean probing depth per patient) is not testable. A site-level percentage (sites that bleed / all sites) is, with n = the number of sites.
+2. Means and SDs on a scale with fixed ends with `bounded`, for example pain 0 to 10, OHIP-14 0 to 56 and each of its domains 0 to 8. For the smallest and largest values a paper reports, widen them by half of their last digit first.
+3. Dice with IoU for the same outlines with `overlap`.
+4. Each test with its df and p with `pcheck`. Check the df against the patients too: a paired test in n patients has n - 1.
+5. The baseline table of a parallel-group RCT with `baseline`, with 5 rows or more. Not for split-mouth, crossover or cluster designs. Rounding alone can make arms look too alike (Bolland et al. 2019, PMID 30858019): give `p_too_similar_without_equal_rows` next to the main result.
+6. Repeated numbers with `datafile`: on the authors' data file, and on each results table copied into a CSV file, one row per group or time point. A row that repeats another row, in the same table or in another one, is a flag. Yes/no columns repeat by chance, so the script lists those repeats in its notes without a flag. When it says it could not check, write "not checked".
+
+Each result is a flag, not a finding. A flag from `grim`, `bounded`, `overlap` or `pcheck` shows that the printed numbers cannot all be right, not why: a typo, a wrong n, dropouts, a different test or a copy error give the same flag. A flag from `baseline` or `datafile` shows a pattern that chance rarely gives, and honest data can show it too. Give each flag one state: flagged; confirmed by a second check (another number, the supplement or the raw data shows the same problem); or confirmed by a person (the authors, a correction, the journal). The report must never state or suggest intent. When a flag changes a conclusion, say what changes.
+
+When the runtime cannot run scripts, do these checks by hand for the main outcome and the baseline table, and say "by hand" in the Calculator line.
 
 ### Step 4: Dental-Domain Module Selection
 
@@ -208,6 +229,11 @@ Calculator: [command, the inputs with their page or table, and the result] / not
 |---|---|---:|---:|---:|---:|---:|---|
 | | | | | | | | |
 
+## Data Integrity Checks
+| Numbers checked (page, table) | Check | Result | State |
+|---|---|---|---|
+| | grim / bounded / overlap / pcheck / baseline / datafile / by hand | consistent / flag / cannot judge | flagged / confirmed by a second check / confirmed by a person |
+
 ## Outcome And Effect-Measure Map
 | Outcome | Outcome type | Correct effect measure | Unit of analysis | Common trap checked |
 |---|---|---|---|---|
@@ -273,6 +299,7 @@ Re-review this skill when any of the following changes materially:
 - Dental outcome thresholds, MCIDs, or measurement-error standards.
 
 **Dated changes:**
+- 2026-12-18 (consistency checks): New Step 3B, new calculator commands `grim`, `bounded`, `overlap`, `pcheck`, `baseline` and `datafile`, `--accuracy` for `diagnostic`, and a "Data Integrity Checks" section in the output. Methods: GRIM (Brown and Heathers 2017, doi 10.1177/1948550616673876), GRIMMER (Anaya 2016, doi 10.7287/peerj.preprints.2400v1), statcheck (Nuijten et al. 2016, PMID 26497820), Carlisle 2017 (PMID 28580651) with the rounding limit of Bolland et al. 2019 (PMID 30858019), and the sample bound on an SD between two limits. Basis: a test on `fixtures/planted-integrity-errors.md`, in which the skill before this change found 8 of 9 planted errors by hand and missed a table row copied from another row. The other statistical guidance was not re-reviewed for this change.
 - 2026-12-16 (calculator): The table names the arguments of each command. The `diagnostic` row asked for the four counts; the script takes sensitivity and specificity and gives no interval. Step 3 compares the calculator's interval with the paper's only for the same effect measure, group order and adjustment, and reads the flags first; the `diagnostic` command now says why a ratio is null. No statistical guidance was re-reviewed for this change.
 - 2026-12-15 (calculator): The calculator is a step of the workflow when the paper gives the numbers it needs, and the output has a "Calculator" line. Basis: in round 2 of the with/without test, 12 of 30 reviews ran it with numbers from the paper. No statistical guidance was re-reviewed for this change.
 - 2026-12-10 (helper): `scripts/stats_forensics_calculator.py` now uses Welch's t interval for a mean difference instead of 1.96 standard errors, a 95% prediction interval for one new patient instead of mean +/- 1.96 SD, and Newcombe's hybrid score interval (Stat Med 1998, PMID 9595617, method 10) for a risk difference instead of the Wald interval. It refuses a negative SD, a group of one patient, negative event counts and numbers that are not finite. The section "Optional Deterministic Helper" ("Calculator" since 2026-12-15) names these methods and the independence assumption. Corrected on 2026-12-11: that section no longer says that Welch's interval "stays valid in small groups". It now says what the helper's own assumptions say: both intervals are approximate normal-theory calculations, rough with small groups and skewed data. The skill's own statistical guidance was not re-reviewed for this change.

@@ -21,7 +21,7 @@ For `research-critic`. Use it when the user asks for the full report, the tables
 ### Design Essentials Checklist
 [completed checklist]
 ### Source Text
-[completed table 0D: full text read (yes / partial / abstract only), source, license, supplements read, retraction status]
+[completed table 0D: full text read (yes / partial / abstract only), source, license, supplements read, retraction status, integrity signals]
 
 ---
 
