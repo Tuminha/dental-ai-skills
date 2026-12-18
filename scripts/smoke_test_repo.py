@@ -2388,6 +2388,18 @@ def test_stats_calculator_datafile() -> None:
                                encoding="utf-8")
             if calculated("datafile", "--csv", str(indexed))["duplicate_rows"] != [{"row": 4, "same_as": 2}]:
                 fail(f"a row-number column ({head!r}) added when a file is saved must not hide a copied row")
+        ages = pathlib.Path(tmp) / "ages.csv"
+        ages.write_text("age,pd,cal\n1,4.20,3.10\n2,4.20,3.10\n3,5.00,4.00\n", encoding="utf-8")
+        kept = calculated("datafile", "--csv", str(ages))
+        if kept["duplicate_rows"] or "age" not in kept["numeric_columns"] or not any("row number" in n for n in kept["notes"]):
+            fail(f"a measurement named age that happens to read 1, 2, 3 must stay, with a note, got {kept}")
+        counts = [(9, 9), (12, 7), (9, 9), (13, 7), (8, 10)]
+        plain = pathlib.Path(tmp) / "plain.csv"
+        plain.write_text("a,b\n" + "".join(f"{x},{y}\n" for x, y in counts), encoding="utf-8")
+        percent = pathlib.Path(tmp) / "percent.csv"
+        percent.write_text("a,b\n" + "".join(f"{x} ({x * 5}%),{y} ({y * 5}%)\n" for x, y in counts), encoding="utf-8")
+        if bool(calculated("datafile", "--csv", str(plain))["flags"]) != bool(calculated("datafile", "--csv", str(percent))["flags"]):
+            fail("a count and its percentage in one cell (9 (45%)) are one fact: adding the percentage must not change the verdict")
         signed = pathlib.Path(tmp) / "signed.csv"
         pick = random.Random(1)
         pairs = [f"{pick.gauss(0, 1):.1f},{pick.gauss(0, 1):.1f}" for _ in range(100)]

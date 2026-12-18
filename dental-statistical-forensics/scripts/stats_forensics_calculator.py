@@ -773,7 +773,7 @@ def significant_digits(text: str) -> int:
 
 
 MISSING_MARKERS = {"", "na", "n/a", "nan", ".", "-", "nd", "missing"}
-IDENTIFIER_NAME = re.compile(r"^(|id|#|no\.?|nr|number|code|index|row|rownames|obs|unnamed(:\s*\d+)?|"
+IDENTIFIER_NAME = re.compile(r"^(|id|#|no\.?|nr|number|code|index|level_0|row|rownames|obs|unnamed(:\s*\d+)?|\.\.\.\d+|"
                              r"(patient|subject|animal|case|record|sample|specimen)"
                              r"([ _-]?(id|no\.?|nr|number|code))?|.*[ _-]id)$", re.IGNORECASE)
 
@@ -816,7 +816,7 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             return False
         return int(cells[0]) in (0, 1) and all(int(b) == int(a) + 1 for a, b in zip(cells, cells[1:]))
 
-    identifiers = [col for col in numeric if IDENTIFIER_NAME.match(header[col].strip()) or row_numbers(col)]
+    identifiers = [col for col in numeric if IDENTIFIER_NAME.match(header[col].strip())]
     measures = [col for col in numeric if col not in identifiers]
 
     token = r"(?<![\d.])[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?"  # a sign only where it starts a number: 3.1-5.0 is a range
@@ -843,29 +843,30 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             return repr(value)
         return re.sub(token, lambda found: repr(float(found.group())), "".join(text.split()))  # spacing ignored
 
-    # How likely two rows are to match by chance in one column: how often two of its values are equal, counted over
+    # How likely two rows are to match by chance in one column: how often two of its cells are equal, counted over
     # the pairs of rows that are not whole copies of each other, so the copies under test do not raise their own
-    # chance. This follows the real shape of the data (yes/no, a short scale, bell-shaped ages). A floor comes from
-    # spread and precision: a value with step u in a range r matches another about u / (r + u) of the time, so a
-    # small file with all-different values is not taken to never match. One (floor, share) pair per number in a cell.
-    def match_parts(col: int) -> list[tuple[float, float]]:
-        parts: list[tuple[float, float]] = []
+    # chance. A cell is one value, so a count and its percentage (9 (45%)) count once. This follows the real shape
+    # of the data (yes/no, a short scale, bell-shaped ages). A floor comes from spread and precision: a number with
+    # step u in a range r matches another about u / (r + u) of the time, and a cell with several numbers matches at
+    # most as often as its least likely number (a count and its percentage move together, a mean and its SD may),
+    # so a small file with all-different values is not taken to never match.
+    def match_part(col: int) -> tuple[float, float]:
         position = measures.index(col)
+        cells = [compared(cell(row, col)) for row in body if cell(row, col)]
         tokens = [re.findall(token, cell(row, col)) for row in body]
+        floors = []
         for place in range(max((len(found) for found in tokens), default=0)):
             values = [found[place] for found in tokens if len(found) > place]
             unit = step_of(values)
             spread = max(float(text) for text in values) - min(float(text) for text in values)
-            by_precision = unit / (spread + unit)
-            counts: dict[float, int] = {}
-            for text in values:
-                counts[float(text)] = counts.get(float(text), 0) + 1
-            copies = sum(times * (times - 1) for key, times in key_count.items()
-                         if len(re.findall(token, key[position])) > place)
-            pairs = len(values) * (len(values) - 1) - copies
-            same = sum(count * (count - 1) for count in counts.values()) - copies
-            parts.append((by_precision, same / pairs if pairs > 0 else 0.0))
-        return parts
+            floors.append(unit / (spread + unit))
+        counts: dict[str, int] = {}
+        for text in cells:
+            counts[text] = counts.get(text, 0) + 1
+        copies = sum(times * (times - 1) for key, times in key_count.items() if key[position])
+        pairs = len(cells) * (len(cells) - 1) - copies
+        same = sum(count * (count - 1) for count in counts.values()) - copies
+        return (min(floors) if floors else 0.0), (same / pairs if pairs > 0 else 0.0)
 
     seen: dict[tuple[str, ...], int] = {}
     key_count: dict[tuple[str, ...], int] = {}  # how many rows share each whole row of numbers
@@ -908,6 +909,11 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
 
     flags: list[str] = []
     notes: list[str] = []
+    for col in measures:
+        if row_numbers(col):
+            notes.append(f"Column {header[col]} reads 0 or 1, then 2, 3 ... down every row, like a row number added when "
+                         f"the file was saved. It was kept because its name does not say so; if it is a row number, "
+                         f"rename it index and run again, since row numbers make every row look different.")
     checked = len(measures) >= 2 and comparable >= 2
     if not checked:
         notes.append("Fewer than two rows hold two or more numbers this check can compare, so it could not check this "
@@ -938,11 +944,10 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
     # Leaving out whole copies also leaves out pairs that matched everywhere by chance. Put that share back: a
     # column's chance is its share s plus full * (1 - s), where full is the chance of a whole-row match, worked out
     # again until it settles. It matters only with few columns of few values, such as two yes/no columns.
-    parts = {col: match_parts(col) for col in measures}  # once per column, not once per pattern
+    parts = {col: match_part(col) for col in measures}  # once per column, not once per pattern
     full = 0.0
     for _ in range(200):
-        chance_of = {col: math.prod(max(floor, share + full * (1 - share)) for floor, share in parts[col])
-                     for col in measures}
+        chance_of = {col: max(parts[col][0], parts[col][1] + full * (1 - parts[col][1])) for col in measures}
         settled = math.prod(min(chance_of[col] for col in group) for group in groups) if groups else 0.0
         if abs(settled - full) <= 1e-12 * max(settled, 1e-300):
             break
@@ -995,15 +1000,16 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         "notes": notes,
         "assumptions": [
             "The first line holds the column names. Text columns (group names), identifier columns (named like id, "
-            "patient or patient_id) and row numbers added when a file is saved (a column named index, row or obs, an "
-            "unnamed first column, or 0, 1, 2 ... down every row) are left out of the comparison; other numeric "
-            "columns stay in it.",
+            "patient or patient_id) and row numbers added when a file is saved (a column named index, row or obs, or "
+            "an unnamed column) are left out of the comparison; other numeric columns stay in it. A column that reads "
+            "1, 2, 3 ... under another name is kept, with a note.",
             "Numbers are compared by value, so 4.2 and 4.20 are the same. Empty cells and NA count as missing; two "
             "rows match only if they are missing in the same places.",
             "Repeated rows are flagged only when chance would give that many repeats less than 1 time in 20. Chance is judged "
-            "from how often each column's own values repeat between rows that are not whole copies (so yes/no columns, "
-            "short scales and bell-shaped values repeat as often as they really do), with a floor from the column's "
-            "spread and printed precision. Columns are taken as independent, except that columns that "
+            "from how often each column's own cells repeat between rows that are not whole copies, so yes/no columns, "
+            "short scales and bell-shaped values repeat as often as they really do. A cell such as 9 (45%) counts as "
+            "one value. A floor comes from the column's spread and printed precision. Columns are taken as "
+            "independent, except that columns that "
             "move almost exactly together count as one. Columns that move together more loosely (one outcome at "
             "several times) still make repeats more common than this estimate, so a flag is a reason to check.",
             "A ratio counts only when both values have at least 4 significant digits, so short rounded numbers do not "
