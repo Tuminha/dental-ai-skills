@@ -460,7 +460,9 @@ def grim(args: argparse.Namespace) -> dict[str, Any]:
         for total in window:
             low = (units - 1) * max(s - hs, 0.0) ** 2 + total * total / units
             high = (units - 1) * (s + hs) ** 2 + total * total / units
-            for square_sum in range(math.ceil(low - 1e-9), math.floor(high + 1e-9) + 1):
+            share, extra = divmod(total, units)  # the most even split: values share and share + 1
+            least = units * share * share + extra * (2 * share + 1)  # smallest sum of squares whole numbers allow
+            for square_sum in range(max(math.ceil(low - 1e-9), least), math.floor(high + 1e-9) + 1):
                 if square_sum % 2 == total % 2:  # x and x squared are both odd or both even
                     sd_consistent = True
                     break
@@ -642,8 +644,12 @@ def pcheck(args: argparse.Namespace) -> dict[str, Any]:
     sign, reported = args.p
     centre = p_of(stat, value.value, df)
     size = abs(value.value) if stat in ("t", "z", "r") else value.value
-    p_high = p_of(stat, max(size - value.half_unit, 0.0), df)  # a smaller test value gives a larger p
-    p_low = p_of(stat, size + value.half_unit, df)
+    # A df printed with decimals (Welch) is rounded too: try both ends of its rounding range.
+    corners = [[]]
+    for d, half in zip(df, args.df_halves):
+        corners = [c + [x] for c in corners for x in ((d - half, d + half) if half else (d,)) if x > 0]
+    p_high = max(p_of(stat, max(size - value.half_unit, 0.0), c) for c in corners)  # a smaller test value gives a larger p
+    p_low = min(p_of(stat, size + value.half_unit, c) for c in corners)
     if sign == "=":
         consistent = reported.value - reported.half_unit <= p_high + 1e-12 and reported.value + reported.half_unit >= p_low - 1e-12
         reported_significant = reported.value <= 0.05
@@ -676,7 +682,7 @@ def pcheck(args: argparse.Namespace) -> dict[str, Any]:
         "flags": flags,
         "assumptions": [
             "p is two-sided for t, z and r, and the upper tail for F and chi-square, as papers usually report them.",
-            "The range allows for the rounding of the printed test value.",
+            "The range allows for the rounding of the printed test value, and of a df printed with decimals (Welch).",
             "A p corrected for multiple tests (Bonferroni, Holm) or from a different test (Welch, a mixed model, a "
             "non-parametric test) will not match; read the methods before calling it an error.",
             "Also check the degrees of freedom against the patients: a paired t-test in n patients has n - 1, two "
@@ -995,13 +1001,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--min must be below --max")
     if args.command == "pcheck":
         needed = {"z": 0, "t": 1, "r": 1, "chi2": 1, "F": 2}[args.stat]
+        parts = [part.strip() for part in args.df.split(",")] if args.df else []
         try:
-            df = [float(part) for part in args.df.split(",")] if args.df else []
+            df = [float(part) for part in parts]
         except ValueError:
             parser.error("--df must be numbers, as 38 or 2,20")
+        args.df_halves = [0.5 * 10 ** -len(part.split(".", 1)[1]) if "." in part else 0.0 for part in parts]
         if len(df) != needed or any(not math.isfinite(x) or x <= 0 for x in df):
             parser.error(f"{args.stat} needs {needed} positive degrees of freedom")
-        if args.stat == "r" and abs(args.value.value) >= 1:
+        if args.stat == "r" and abs(args.value.value) > 1:
             parser.error("a correlation lies between -1 and 1")
         if args.stat in ("F", "chi2") and args.value.value < 0:
             parser.error(f"{args.stat} cannot be negative")

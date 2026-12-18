@@ -2151,6 +2151,8 @@ def test_stats_calculator_grimmer_sd() -> None:
     for mean, sd in (("2.45", "0.60"), ("2.40", "0.68")):
         if calculated("grim", "--mean", mean, "--n", "20", "--sd", sd)["sd_consistent"] is not True:
             fail(f"{mean} ({sd}) with n = 20 is possible and must not be flagged")
+    if calculated("grim", "--mean", "2.50", "--n", "40", "--sd", "0.00")["sd_consistent"] is not False:
+        fail("40 whole numbers with mean 2.50 have an SD of at least 0.506 (twenty 2s and twenty 3s), so 0.00 is impossible")
     averaged = calculated("grim", "--mean", "2.17", "--n", "6", "--items", "2", "--sd", "0.40")
     if averaged["sd_consistent"] is not None:
         fail("the SD test only holds for one whole number per patient; with items it must be skipped (null)")
@@ -2217,6 +2219,11 @@ def test_stats_calculator_pcheck_flags() -> None:
     one_tail = calculated("pcheck", "--stat", "t", "--value", "1.80", "--df", "20", "--p", "0.043")
     if one_tail["consistent"] is not False or not any("one-tailed" in flag for flag in one_tail["flags"]):
         fail(f"t(20) = 1.80 gives p = 0.087 two-tailed; 0.043 matches a one-tailed test and must say so, got {one_tail}")
+    welch = calculated("pcheck", "--stat", "t", "--value", "2.42", "--df", "2.78", "--p", "0.100")
+    if welch["consistent"] is not True:
+        fail(f"t = 2.424 with df 2.784 gives p = 0.1005: printed as t(2.78) = 2.42, p = 0.100 it must fit, got {welch}")
+    if calculated("pcheck", "--stat", "r", "--value", "1.00", "--df", "18", "--p", "<.001")["consistent"] is not True:
+        fail("a correlation printed as 1.00 is a valid input and gives p < 0.001")
     if not refused("pcheck", "--stat", "r", "--value", "1.2", "--df", "18", "--p", "0.05").strip():
         fail("a correlation above 1 must be refused with a reason")
     if not refused("pcheck", "--stat", "F", "--value", "3.1", "--df", "10", "--p", "0.05").strip():
