@@ -825,22 +825,20 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
                     return float(step)
         return printed
 
-    def short_scale(values: list[Any]) -> bool:  # yes/no, a 0-3 index, a 1-7 scale: 10 values at most, each repeated
-        different = len(set(values))
-        return different <= 10 and 2 * different <= len(values)
-
     def compared(text: str) -> str:  # numbers by value, inside table cells too: 4.20 (1.10) = 4.2 (1.1)
         value = number(text)
         if value is not None:
             return repr(value)
         return re.sub(token, lambda found: repr(float(found.group())), "".join(text.split()))  # spacing ignored
 
-    # How likely two rows are to match by chance, from each column's spread and printed precision: a value with
-    # unit u in a range r matches another about u / (r + u) of the time. A column with few different values
-    # (yes/no, a short scale, even when written 0.00 and 1.00) matches as often as its values repeat, so with many
-    # patients repeated rows are expected; means to two decimals rarely match.
-    def match_chance(col: int) -> float:
-        chance = 1.0
+    # How likely two rows are to match by chance in one column: how often two of its values are equal, counted over
+    # the pairs of rows that are not whole copies of each other, so the copies under test do not raise their own
+    # chance. This follows the real shape of the data (yes/no, a short scale, bell-shaped ages). A floor comes from
+    # spread and precision: a value with step u in a range r matches another about u / (r + u) of the time, so a
+    # small file with all-different values is not taken to never match. One (floor, share) pair per number in a cell.
+    def match_parts(col: int) -> list[tuple[float, float]]:
+        parts: list[tuple[float, float]] = []
+        position = measures.index(col)
         tokens = [re.findall(token, cell(row, col)) for row in body]
         for place in range(max((len(found) for found in tokens), default=0)):
             values = [found[place] for found in tokens if len(found) > place]
@@ -850,12 +848,15 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             counts: dict[float, int] = {}
             for text in values:
                 counts[float(text)] = counts.get(float(text), 0) + 1
-            few = short_scale([float(text) for text in values])
-            by_frequency = sum((count / len(values)) ** 2 for count in counts.values()) if few else 0.0
-            chance *= max(by_precision, by_frequency)
-        return chance
+            copies = sum(times * (times - 1) for key, times in key_count.items()
+                         if len(re.findall(token, key[position])) > place)
+            pairs = len(values) * (len(values) - 1) - copies
+            same = sum(count * (count - 1) for count in counts.values()) - copies
+            parts.append((by_precision, same / pairs if pairs > 0 else 0.0))
+        return parts
 
     seen: dict[tuple[str, ...], int] = {}
+    key_count: dict[tuple[str, ...], int] = {}  # how many rows share each whole row of numbers
     duplicates: list[dict[str, int]] = []
     patterns: dict[tuple[int, ...], int] = {}  # which columns a row filled: rows match only within one pattern
     comparable = 0  # rows with at least two numbers to compare
@@ -866,6 +867,7 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         comparable += 1
         filled = tuple(col for col, part in zip(measures, key) if part)
         patterns[filled] = patterns.get(filled, 0) + 1
+        key_count[key] = key_count.get(key, 0) + 1
         if key in seen:
             duplicates.append({"row": index, "same_as": seen[key]})
         else:
@@ -921,7 +923,18 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         else:
             home.append(col)
     # Rows can only match when they filled the same columns, and they match by chance only in those columns.
-    chance_of = {col: match_chance(col) for col in measures}  # once per column, not once per pattern
+    # Leaving out whole copies also leaves out pairs that matched everywhere by chance. Put that share back: a
+    # column's chance is its share s plus full * (1 - s), where full is the chance of a whole-row match, worked out
+    # again until it settles. It matters only with few columns of few values, such as two yes/no columns.
+    parts = {col: match_parts(col) for col in measures}  # once per column, not once per pattern
+    full = 0.0
+    for _ in range(200):
+        chance_of = {col: math.prod(max(floor, share + full * (1 - share)) for floor, share in parts[col])
+                     for col in measures}
+        settled = math.prod(min(chance_of[col] for col in group) for group in groups) if groups else 0.0
+        if abs(settled - full) <= 1e-12 * max(settled, 1e-300):
+            break
+        full = settled
 
     def chance_repeats(count: int, chance: float) -> float:
         """Rows expected to repeat an earlier row by chance alone, among `count` rows that match with `chance`:
@@ -935,11 +948,6 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
     expected = sum(chance_repeats(count, math.prod(min(chance_of[col] for col in group if col in filled)
                                                    for group in groups if any(col in filled for col in group)))
                    for filled, count in patterns.items() if count >= 2) if groups else float("inf")
-    # Only when every column is a short scale can few different rows be part of the data. Precise rows that
-    # repeat are still judged by spread and precision above, however many of them repeat.
-    if comparable and len(seen) * 2 <= comparable and \
-            all(short_scale([compared(cell(row, col)) for row in body if cell(row, col)]) for col in measures):
-        expected = float("inf")
     if duplicates:
         listed = ", ".join(f"line {d['row']} = line {d['same_as']}" for d in duplicates[:10])
         count = "1 row repeats" if len(duplicates) == 1 else f"{len(duplicates)} rows repeat"
@@ -978,8 +986,10 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
             "id, patient or patient_id) are left out of the comparison; other numeric columns stay in it.",
             "Numbers are compared by value, so 4.2 and 4.20 are the same. Empty cells and NA count as missing; two "
             "rows match only if they are missing in the same places.",
-            "Repeated rows are flagged only when chance would give that many repeats less than 1 time in 20, judged from each "
-            "column's spread and printed precision; yes/no and other short-scale columns (10 values at most) repeat often. Columns that "
+            "Repeated rows are flagged only when chance would give that many repeats less than 1 time in 20. Chance is judged "
+            "from how often each column's own values repeat between rows that are not whole copies (so yes/no columns, "
+            "short scales and bell-shaped values repeat as often as they really do), with a floor from the column's "
+            "spread and printed precision. Columns are taken as independent, except that columns that "
             "move almost exactly together count as one. Columns that move together more loosely (one outcome at "
             "several times) still make repeats more common than this estimate, so a flag is a reason to check.",
             "A ratio counts only when both values have at least 4 significant digits, so short rounded numbers do not "

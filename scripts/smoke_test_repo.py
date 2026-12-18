@@ -2373,6 +2373,17 @@ def test_stats_calculator_datafile() -> None:
         bulk.write_text("a,b\n" + "\n".join(base * 100) + "\n", encoding="utf-8")
         if not calculated("datafile", "--csv", str(bulk))["flags"]:
             fail("100 rows copied 100 times each (9,900 repeats) is far beyond chance in a large file and must be flagged")
+        people = pathlib.Path(tmp) / "people.csv"
+        pick = random.Random(42)
+        people.write_text("patient_id,age,height\n" + "".join(
+            f"{i},{round(pick.gauss(45, 15))},{round(pick.gauss(170, 10))}\n" for i in range(1000)), encoding="utf-8")
+        if calculated("datafile", "--csv", str(people))["flags"]:
+            fail("1,000 patients with bell-shaped ages and heights in whole numbers repeat rows by chance; not rare")
+        tens = pathlib.Path(tmp) / "tens.csv"
+        base = [f"{1.2345 + i * 0.3711:.4f},{2.5432 + i * 0.4127:.4f},{3.1416 + i * 0.2953:.4f}" for i in range(10)]
+        tens.write_text("a,b,c\n" + "\n".join(base * 10) + "\n", encoding="utf-8")
+        if not calculated("datafile", "--csv", str(tens))["flags"]:
+            fail("10 rows of four-decimal values, each copied 10 times (90 repeats), must be flagged")
         sparse = pathlib.Path(tmp) / "sparse.csv"
         sparse.write_text("id,a,b\nx,1,\ny,,2\n", encoding="utf-8")
         if calculated("datafile", "--csv", str(sparse))["checked"] is not False:
