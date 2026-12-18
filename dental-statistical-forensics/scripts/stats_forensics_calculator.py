@@ -709,18 +709,19 @@ def parse_row(text: str) -> tuple[float, float, int, float, float, int]:
 
 def baseline(args: argparse.Namespace) -> dict[str, Any]:
     rows = [parse_row(text) for text in args.row]
-    p_values: list[float] = []
+    p_values: list[float | None] = []  # None: the same constant in both arms (SD 0), which allocation cannot change
     equal_means = 0
     for mean_a, sd_a, n_a, mean_b, sd_b, n_b in rows:
         df = n_a + n_b - 2
         pooled = ((n_a - 1) * sd_a ** 2 + (n_b - 1) * sd_b ** 2) / df
         se = math.sqrt(pooled * (1 / n_a + 1 / n_b))
+        if se == 0 and mean_a == mean_b:
+            p_values.append(None)
+            continue
         if mean_a == mean_b:
             equal_means += 1
-        if se == 0:
-            p_values.append(1.0 if mean_a == mean_b else 0.0)
-        else:
-            p_values.append(t_two_sided_tail(abs(mean_a - mean_b) / se, df))
+        p_values.append(0.0 if se == 0 else t_two_sided_tail(abs(mean_a - mean_b) / se, df))
+    tested = [(p, row) for p, row in zip(p_values, rows) if p is not None]
 
     def combined(ps: list[float]) -> tuple[float | None, float | None]:
         if not ps:
@@ -728,11 +729,11 @@ def baseline(args: argparse.Namespace) -> dict[str, Any]:
         z = sum(normal_quantile(min(max(p, 1e-4), 1 - 1e-4)) for p in ps) / math.sqrt(len(ps))
         return 1 - normal_cdf(z), normal_cdf(z)
 
-    too_similar, too_different = combined(p_values)
-    unequal = [p for p, row in zip(p_values, rows) if row[0] != row[3]]
+    too_similar, too_different = combined([p for p, _ in tested])
+    unequal = [p for p, row in tested if row[0] != row[3]]
     similar_without_equal, _ = combined(unequal)
     flags: list[str] = []
-    enough = len(rows) >= 5
+    enough = len(tested) >= 5
     if enough and too_similar is not None and too_similar < 0.01:
         flags.append(f"The baseline means are more alike between the arms than chance usually gives (chance of arms "
                      f"this alike: {too_similar:.2g}). Rounding of the printed means, stratified or minimised "
@@ -748,10 +749,14 @@ def baseline(args: argparse.Namespace) -> dict[str, Any]:
         "Rows with equal rounded means give p = 1; rounding alone can make arms look too alike (Bolland 2019), so "
         "p_too_similar_without_equal_rows leaves those rows out.",
     ]
-    if len(rows) < 5:
-        assumptions.append("Fewer than 5 rows: too few to judge, so no flag is raised.")
+    if len(p_values) > len(tested):
+        assumptions.append("Rows with the same constant in both arms (SD 0, equal means) cannot be tested: they get no p "
+                           "and are left out of the combination and of the 5-row minimum.")
+    if not enough:
+        assumptions.append("Fewer than 5 testable rows: too few to judge, so no flag is raised.")
     return {
-        "row_p_values": [round(p, 4) for p in p_values],
+        "row_p_values": [None if p is None else round(p, 4) for p in p_values],
+        "untestable_rows": len(p_values) - len(tested),
         "p_too_similar": None if too_similar is None else round(too_similar, 6),
         "p_too_different": None if too_different is None else round(too_different, 6),
         "p_too_similar_without_equal_rows": None if similar_without_equal is None else round(similar_without_equal, 6),
@@ -768,7 +773,8 @@ def significant_digits(text: str) -> int:
 
 
 MISSING_MARKERS = {"", "na", "n/a", "nan", ".", "-", "nd", "missing"}
-IDENTIFIER_NAME = re.compile(r"^(id|#|no\.?|nr|number|code|(patient|subject|animal|case|record|sample|specimen)"
+IDENTIFIER_NAME = re.compile(r"^(|id|#|no\.?|nr|number|code|index|row|rownames|obs|unnamed(:\s*\d+)?|"
+                             r"(patient|subject|animal|case|record|sample|specimen)"
                              r"([ _-]?(id|no\.?|nr|number|code))?|.*[ _-]id)$", re.IGNORECASE)
 
 
@@ -804,10 +810,16 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         cells = [cell(row, col) for row in body if cell(row, col)]
         if cells and 2 * sum(number(text) is not None or censored(text) or summary(text) for text in cells) >= len(cells):
             numeric.append(col)
-    identifiers = [col for col in numeric if IDENTIFIER_NAME.match(header[col].strip())]
+    def row_numbers(col: int) -> bool:  # 0, 1, 2, ... or 1, 2, 3, ... down every row: a number added when saving
+        cells = [cell(row, col) for row in body]
+        if len(cells) < 3 or not all(re.fullmatch(r"\d+", text) for text in cells):
+            return False
+        return int(cells[0]) in (0, 1) and all(int(b) == int(a) + 1 for a, b in zip(cells, cells[1:]))
+
+    identifiers = [col for col in numeric if IDENTIFIER_NAME.match(header[col].strip()) or row_numbers(col)]
     measures = [col for col in numeric if col not in identifiers]
 
-    token = r"\d*\.?\d+(?:[eE][-+]?\d+)?"
+    token = r"(?<![\d.])[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?"  # a sign only where it starts a number: 3.1-5.0 is a range
 
     def step_of(values: list[str]) -> float:
         """The real step of a column: the coarsest printed step, or a coarser one that every value is a multiple
@@ -982,8 +994,10 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         "flags": flags,
         "notes": notes,
         "assumptions": [
-            "The first line holds the column names. Text columns (group names) and identifier columns (named like "
-            "id, patient or patient_id) are left out of the comparison; other numeric columns stay in it.",
+            "The first line holds the column names. Text columns (group names), identifier columns (named like id, "
+            "patient or patient_id) and row numbers added when a file is saved (a column named index, row or obs, an "
+            "unnamed first column, or 0, 1, 2 ... down every row) are left out of the comparison; other numeric "
+            "columns stay in it.",
             "Numbers are compared by value, so 4.2 and 4.20 are the same. Empty cells and NA count as missing; two "
             "rows match only if they are missing in the same places.",
             "Repeated rows are flagged only when chance would give that many repeats less than 1 time in 20. Chance is judged "

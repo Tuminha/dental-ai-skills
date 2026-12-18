@@ -2249,6 +2249,14 @@ def test_stats_calculator_baseline() -> None:
                                         "5.00,1.00,20,5.11,1.00,20", "5.00,1.00,20,5.27,1.00,20"]))
     if spread["p_too_similar"] < 0.05 or spread["p_too_different"] < 0.05 or spread["flags"]:
         fail(f"baseline rows with ordinary chance differences must not be flagged, got {spread}")
+    rows = ["5.00,1.00,20,5.06,1.00,20", "5.00,1.00,20,5.19,1.00,20", "5.00,1.00,20,5.32,1.00,20",
+            "5.00,1.00,20,5.47,1.00,20", "5.00,1.00,20,5.11,1.00,20", "5.00,1.00,20,5.27,1.00,20"]
+    constant = calculated(*baseline_args(rows + ["1,0,20,1,0,20", "1,0,20,1,0,20"]))
+    if constant["flags"] or constant["p_too_similar"] != spread["p_too_similar"] or constant.get("untestable_rows") != 2:
+        fail(f"a trait that is the same constant in both arms (SD 0) cannot be tested: it must be left out, got {constant}")
+    if calculated(*baseline_args(rows[:4] + ["1,0,20,1,0,20"]))["flags"] != [] or \
+            not any("too few" in text.lower() for text in calculated(*baseline_args(rows[:4] + ["1,0,20,1,0,20"]))["assumptions"]):
+        fail("four testable rows plus one constant row are still too few to judge")
     if not refused("baseline", "--row", "5.0,1.0,20,5.1,1.0").strip():
         fail("a baseline row with five numbers must be refused with a reason")
 
@@ -2373,6 +2381,22 @@ def test_stats_calculator_datafile() -> None:
         bulk.write_text("a,b\n" + "\n".join(base * 100) + "\n", encoding="utf-8")
         if not calculated("datafile", "--csv", str(bulk))["flags"]:
             fail("100 rows copied 100 times each (9,900 repeats) is far beyond chance in a large file and must be flagged")
+        for head, lines_ in {"index": ["0", "1", "2"], "": ["0", "1", "2"], "Unnamed: 0": ["0", "1", "2"],
+                             "obs": ["1", "2", "3"]}.items():
+            indexed = pathlib.Path(tmp) / "indexed.csv"
+            indexed.write_text(f"{head},a,b\n{lines_[0]},4.20,3.10\n{lines_[1]},5.00,4.00\n{lines_[2]},4.20,3.10\n",
+                               encoding="utf-8")
+            if calculated("datafile", "--csv", str(indexed))["duplicate_rows"] != [{"row": 4, "same_as": 2}]:
+                fail(f"a row-number column ({head!r}) added when a file is saved must not hide a copied row")
+        signed = pathlib.Path(tmp) / "signed.csv"
+        pick = random.Random(1)
+        pairs = [f"{pick.gauss(0, 1):.1f},{pick.gauss(0, 1):.1f}" for _ in range(100)]
+        signed.write_text("a,b\n" + "\n".join(pairs + pairs[:5]) + "\n", encoding="utf-8")
+        shifted = pathlib.Path(tmp) / "shifted.csv"
+        moved = [",".join(f"{float(x) + 10:.1f}" for x in row.split(",")) for row in pairs]
+        shifted.write_text("a,b\n" + "\n".join(moved + moved[:5]) + "\n", encoding="utf-8")
+        if bool(calculated("datafile", "--csv", str(signed))["flags"]) != bool(calculated("datafile", "--csv", str(shifted))["flags"]):
+            fail("adding 10 to every value must not change the verdict: -1.0 and 1.0 are different values")
         people = pathlib.Path(tmp) / "people.csv"
         pick = random.Random(42)
         people.write_text("patient_id,age,height\n" + "".join(
