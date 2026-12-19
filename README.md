@@ -182,6 +182,7 @@ The peer reviewer you wish you had. Feed it a single paper and get:
 - **Unit-of-analysis audit** — patient / implant / tooth / site / surface levels, flags hierarchical-clustering mistakes.
 - **Dental-specific red flags** — split-mouth clustering, success vs survival conflation, 2017 World Workshop definitions, short follow-up sold as long-term, implant-level vs patient-level mismatch, examiner calibration, radiographic standardization.
 - **Integrity signals** — the source table records corrections, PubPeer comments, listings by automated screening tools (always "not confirmed") and whether raw data were published, without a score.
+- **Figure check**: Phase 6B looks for a picture part shown twice as two different samples, groups or time points. `scripts/figure_overlap.py` (numpy, and pymupdf or pypdf with pillow) lists parts of the PDF's pictures that appear twice, also mirrored, turned 180 degrees or resized, and saves each pair side by side; each candidate is a place to look, and the reader decides after checking the legend. A "Figure check" line under the Quick Verdict says how the check was done and what it found. The check misses turns by 90 degrees, contrast changes and drawn figures.
 - **Statistical Forensics Triage** — forces SD/range, CI, MCID, individual-predictability, multiplicity, missing-data, and model-appropriateness checks before the paper's numerical claims are accepted.
 - **Claim-to-evidence mapping** — checks every Discussion claim against the actual results.
 - **Study Credibility score** (renamed from "Overall Evidence Quality"): 0–3 for each of five domains (Design, Methods, Statistics, Bias, Citations), total /15. Funding and relationships are reported, not scored. High credibility ≠ "strong evidence for clinical use"; that's a body-of-evidence question and hands off to `clinical-evidence-reviewer`.
@@ -296,6 +297,8 @@ For the full repo smoke test, including `agents/openai.yaml`, examples, fixtures
 ```bash
 python3 scripts/smoke_test_repo.py
 ```
+
+The tests of the figure check need numpy, and pymupdf or pypdf with pillow (`python3 -m pip install numpy pymupdf pypdf pillow`). Without them those tests print SKIP with the reason.
 
 ---
 

@@ -1183,6 +1183,345 @@ def test_paper_fetch_sources_and_safety() -> None:
             fail(f"without poppler, the install help must print once, got {[t for _, t in calls]!r}")
 
 
+FIGURE_SCRIPT = "research-critic/scripts/figure_overlap.py"
+
+
+class Skip(Exception):
+    """A test that cannot run here, for a stated reason. Printed as SKIP, never as OK."""
+
+
+def load_figure_overlap():
+    try:
+        import numpy  # noqa: F401
+    except ImportError as exc:
+        raise Skip(f"needs numpy ({exc})")
+    try:
+        import pymupdf  # noqa: F401
+    except ImportError:
+        try:
+            import pypdf  # noqa: F401
+            import PIL  # noqa: F401
+        except ImportError as exc:
+            raise Skip(f"needs pymupdf, or pypdf and pillow ({exc})")
+    keep = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec = importlib.util.spec_from_file_location("figure_overlap_under_test", ROOT / FIGURE_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+def _pymupdf_for_test_pdfs():
+    try:
+        import pymupdf
+    except ImportError as exc:
+        raise Skip(f"building this test PDF needs pymupdf ({exc})")
+    return pymupdf
+
+
+def _tissue(seed: int, h: int, w: int):
+    """Grey picture with blobs and fine grain, like a histology field: no flat areas, no repeats."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    coarse = rng.random((h // 6 + 2, w // 6 + 2))
+    ys, xs = np.linspace(0, coarse.shape[0] - 1.001, h), np.linspace(0, coarse.shape[1] - 1.001, w)
+    y0, x0 = ys.astype(int), xs.astype(int)
+    fy, fx = (ys - y0)[:, None], (xs - x0)[None, :]
+    c = coarse
+    blobs = (c[y0][:, x0] * (1 - fy) * (1 - fx) + c[y0 + 1][:, x0] * fy * (1 - fx)
+             + c[y0][:, x0 + 1] * (1 - fy) * fx + c[y0 + 1][:, x0 + 1] * fy * fx)
+    picture = 0.8 * blobs + 0.2 * rng.random((h, w))
+    return (255 * (picture - picture.min()) / (picture.max() - picture.min())).astype(np.uint8)
+
+
+def _enlarge(picture, factor: float):
+    """Bilinear resize written here, apart from the script, so the test does not grade the script with itself."""
+    import numpy as np
+    h, w = picture.shape
+    nh, nw = int(round(h * factor)), int(round(w * factor))
+    ys, xs = np.linspace(0, h - 1.001, nh), np.linspace(0, w - 1.001, nw)
+    y0, x0 = ys.astype(int), xs.astype(int)
+    fy, fx = (ys - y0)[:, None], (xs - x0)[None, :]
+    p = picture.astype(float)
+    out = (p[y0][:, x0] * (1 - fy) * (1 - fx) + p[y0 + 1][:, x0] * fy * (1 - fx)
+           + p[y0][:, x0 + 1] * (1 - fy) * fx + p[y0 + 1][:, x0 + 1] * fy * fx)
+    return out.astype(np.uint8)
+
+
+def test_research_critic_has_a_figure_check() -> None:
+    """The report carries a Figure check line, and Phase 6B says how to check, what a candidate is, and no intent."""
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    template = critic[critic.index("### Short report (default)"):critic.index("### Full report")]
+    if "[Figure check:" not in template:
+        fail("the Quick Verdict template of research-critic needs a [Figure check: ...] line")
+    if "## Phase 6B: Figure check" not in critic:
+        fail("research-critic needs a Phase 6B: Figure check")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    for needed in ("python3 scripts/figure_overlap.py", "by eye", "not a finding", "never state or suggest intent",
+                   "no repeated picture part found"):
+        if needed not in phase:
+            fail(f"Phase 6B must contain {needed!r}")
+    if "figure check" not in critic[critic.index("### Full report"):critic.index("## Example Prompts")]:
+        fail("the full-report fallback list must name the figure check")
+
+
+def test_figure_overlap_finds_a_crop_shown_again_at_another_magnification() -> None:
+    """The same field cropped and enlarged 1.6 times inside another figure: one finding, scale about 1.6."""
+    fo = load_figure_overlap()
+    first = _tissue(1, 300, 320)
+    second = _tissue(2, 340, 360)
+    crop = _enlarge(first[60:180, 80:200], 1.6)
+    second[20:20 + crop.shape[0], 30:30 + crop.shape[1]] = crop
+    found = fo.find_repeats([("Figure 2", first), ("Figure 5", second)])
+    pairs = [(f["a"], f["b"]) for f in found]
+    if len(found) != 1 or sorted(pairs[0]) != ["Figure 2", "Figure 5"]:
+        fail(f"expected one finding linking Figure 2 and Figure 5, got {found!r}")
+    ratio = found[0]["scale"] if found[0]["a"] == "Figure 2" else 1 / found[0]["scale"]
+    if not 1.4 <= ratio <= 1.8:
+        fail(f"the crop was enlarged 1.6 times, the script says {ratio:.2f}")
+
+
+def test_figure_overlap_finds_a_mirrored_copy() -> None:
+    fo = load_figure_overlap()
+    first = _tissue(3, 260, 260)
+    second = _tissue(4, 260, 260)
+    second[40:200, 50:210] = first[70:230, 30:190][:, ::-1]
+    found = fo.find_repeats([("Figure 1a", first), ("Figure 1d", second)])
+    if len(found) != 1 or found[0]["turn"] not in ("mirrored left-right",):
+        fail(f"expected one left-right mirrored copy, got {found!r}")
+
+
+def test_figure_overlap_finds_a_repeat_inside_one_picture() -> None:
+    fo = load_figure_overlap()
+    panel = _tissue(5, 280, 400)
+    panel[150:250, 260:380] = panel[20:120, 30:150]
+    found = fo.find_repeats([("Figure 3", panel)])
+    if len(found) != 1 or found[0]["a"] != "Figure 3" or found[0]["b"] != "Figure 3":
+        fail(f"expected one repeat inside Figure 3, got {found!r}")
+
+
+def test_figure_overlap_stays_quiet_on_different_pictures_and_charts() -> None:
+    """Different fields, and a bar chart with grid lines, give no finding."""
+    import numpy as np
+    fo = load_figure_overlap()
+    chart = np.full((300, 400), 255, np.uint8)
+    chart[::30, :] = 120
+    for left, height in ((40, 150), (140, 220), (240, 90), (330, 180)):
+        chart[280 - height:280, left:left + 50] = 60
+    found = fo.find_repeats([("Figure 1", _tissue(6, 300, 300)), ("Figure 2", _tissue(7, 300, 300)),
+                             ("Figure 3", chart)])
+    if found:
+        fail(f"different pictures must give no finding, got {found!r}")
+
+
+def test_figure_overlap_ignores_a_symmetric_object() -> None:
+    """An implant or a tooth looks the same mirrored: one object matching its own mirror image is no repeat."""
+    fo = load_figure_overlap()
+    half = _tissue(10, 300, 150)
+    symmetric = _tissue(11, 300, 400)
+    symmetric[:, 50:350] = __import__("numpy").hstack([half, half[:, ::-1]])
+    found = fo.find_repeats([("Figure 2", symmetric)])
+    if found:
+        fail(f"a symmetric object is not a repeated picture, got {found!r}")
+
+
+def _band(seed: int, h: int, w: int):
+    """A dark textured band crossing a light slide diagonally: tissue edge on empty background."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w]
+    inside = np.abs(yy - 0.8 * xx - 40) < 35
+    picture = 235 + 4 * rng.standard_normal((h, w))
+    picture[inside] = 0.6 * _tissue(seed + 100, h, w)[inside] + 30
+    return np.clip(picture, 0, 255).astype(np.uint8)
+
+
+def test_figure_overlap_stays_quiet_on_two_different_tissue_edges() -> None:
+    """Two different sections whose tissue edge runs the same way are not a repeat."""
+    fo = load_figure_overlap()
+    found = fo.find_repeats([("Figure 4", _band(12, 300, 300)), ("Figure 6", _band(13, 300, 300))])
+    if found:
+        fail(f"two different tissue edges are not a repeat, got {found!r}")
+
+
+def _ring(seed: int, size: int = 170):
+    """A ring of tissue on an empty light slide, like a section through a sinus with an empty centre."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:size, 0:size]
+    radius = np.hypot(yy - size / 2, xx - size / 2)
+    ring = (radius < 70) & (radius > 46)
+    picture = 236 + 3 * rng.standard_normal((size, size))
+    picture[ring] = 0.6 * _tissue(seed + 200, size, size)[ring] + 30
+    return np.clip(picture, 0, 255).astype(np.uint8)
+
+
+def test_figure_overlap_finds_a_section_shown_again_on_an_empty_slide() -> None:
+    """A thin section on empty slide, reused in another panel, is found; a different section is not."""
+    import numpy as np
+    fo = load_figure_overlap()
+    first = np.full((220, 400), 238, np.uint8)
+    first[20:190, 20:190] = _ring(21)
+    second = np.full((220, 400), 238, np.uint8)
+    second[25:195, 200:370] = _ring(21)
+    second[25:195, 10:180] = _ring(22)
+    found = fo.find_repeats([("Figure 1", first), ("Figure 4", second)])
+    if len(found) != 1:
+        fail(f"expected the reused section only, got {found!r}")
+    box = found[0]["box_b"] if found[0]["b"] == "Figure 4" else found[0]["box_a"]
+    if box[0] < 180:
+        fail(f"the finding must point at the reused section on the right, got {found!r}")
+
+
+def test_figure_overlap_drops_parts_alike_only_in_coarse_shape() -> None:
+    """Same coarse shading but different fine detail is not a copy: every candidate needs pixel agreement."""
+    import numpy as np
+    fo = load_figure_overlap()
+    first = _tissue(31, 256, 256).astype(np.float32)
+    coarse = fo.resize(fo.resize(first, 1 / 8), 8)
+    noise = np.random.default_rng(32).standard_normal((255, 255)).astype(np.float32)
+    fine = np.pad(noise - fo.resize(fo.resize(noise, 1 / 3), 3), ((0, 1), (0, 1)))
+    second = np.clip(coarse + 25 * fine, 0, 255).astype(np.uint8)
+    found = fo.find_repeats([("Figure 1", first.astype(np.uint8)), ("Figure 2", second)])
+    if found:
+        fail(f"coarse look-alikes are not a copy, got {[(f['tiles'], f['agreement']) for f in found]!r}")
+
+
+def test_figure_overlap_scores_a_true_copy_near_one() -> None:
+    """A reused part, enlarged, keeps a high pixel agreement."""
+    fo = load_figure_overlap()
+    first = _tissue(1, 300, 320)
+    second = _tissue(2, 340, 360)
+    crop = _enlarge(first[60:180, 80:200], 1.6)
+    second[20:20 + crop.shape[0], 30:30 + crop.shape[1]] = crop
+    found = fo.find_repeats([("Figure 2", first), ("Figure 5", second)])
+    if len(found) != 1 or found[0]["agreement"] < 0.8:
+        fail(f"expected one candidate with agreement of 0.8 or more, got {found!r}")
+
+
+def test_figure_overlap_marks_graphics_apart_from_photos() -> None:
+    """A repeated label or chart part is marked as a graphic; a repeated tissue field as a photo."""
+    import numpy as np
+    fo = load_figure_overlap()
+    rng = np.random.default_rng(14)
+    label = np.full((160, 260), 255, np.uint8)
+    for _ in range(40):
+        y, x = rng.integers(20, 130), rng.integers(20, 230)
+        label[y:y + rng.integers(4, 14), x:x + rng.integers(2, 10)] = 0
+    other = np.full((160, 260), 255, np.uint8)
+    other[10:170 - 20, :] = label[10:150, :]
+    photo = _tissue(15, 260, 260)
+    photo_again = _tissue(16, 260, 260)
+    photo_again[30:190, 40:200] = photo[50:210, 60:220]
+    found = fo.find_repeats([("Figure 1", label), ("Figure 2", other), ("Figure 3", photo), ("Figure 4", photo_again)])
+    looks = {tuple(sorted((f["a"], f["b"]))): f["looks_like"] for f in found}
+    if looks.get(("Figure 3", "Figure 4")) != "photo":
+        fail(f"the repeated tissue field must be marked photo, got {found!r}")
+    if looks.get(("Figure 1", "Figure 2"), "graphic") != "graphic":
+        fail(f"a repeated label must be marked graphic, got {found!r}")
+    if found[0]["looks_like"] != "photo":
+        fail("photos come first in the list")
+
+
+def test_figure_overlap_reads_a_pdf_and_names_pages() -> None:
+    """End to end: the same field on page 2 and, enlarged, on page 3 of a PDF; JSON names both pages."""
+    import numpy as np
+    load_figure_overlap()
+    pymupdf = _pymupdf_for_test_pdfs()
+    first = _tissue(8, 300, 300)
+    second = _tissue(9, 320, 320)
+    crop = _enlarge(first[50:170, 60:180], 1.5)
+    second[30:30 + crop.shape[0], 40:40 + crop.shape[1]] = crop
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        doc = pymupdf.open()
+        doc.new_page().insert_text((72, 72), "Methods text only")
+        for picture in (first, second):
+            pix = pymupdf.Pixmap(pymupdf.csGRAY, picture.shape[1], picture.shape[0],
+                                 np.ascontiguousarray(picture).tobytes(), False)
+            doc.new_page().insert_image(pymupdf.Rect(72, 72, 372, 372), pixmap=pix)
+        doc.save(pdf)
+        out = run([sys.executable, FIGURE_SCRIPT, str(pdf), "--json", "--crops", str(pathlib.Path(tmp) / "crops")])
+        report = json.loads(out.stdout)
+        found = report["findings"]
+        if len(found) != 1 or sorted([found[0]["a"]["page"], found[0]["b"]["page"]]) != [2, 3]:
+            fail(f"expected one finding on pages 2 and 3, got {report!r}")
+        if report["pictures_checked"] != 2:
+            fail(f"two pictures were in the PDF, the script checked {report['pictures_checked']}")
+        if not list((pathlib.Path(tmp) / "crops").glob("*.png")):
+            fail("--crops must save the matching parts side by side for a person to look at")
+
+
+def test_figure_overlap_reads_a_pdf_with_pypdf_and_pillow() -> None:
+    """Claude's code container has pypdf and pillow but not pymupdf: the script reads the PDF with them."""
+    fo = load_figure_overlap()
+    try:
+        import pypdf  # noqa: F401
+        from PIL import Image
+    except ImportError as error:
+        raise Skip(f"needs pypdf and pillow ({error})")
+    first = _tissue(8, 300, 300)
+    second = _tissue(9, 320, 320)
+    crop = _enlarge(first[50:170, 60:180], 1.5)
+    second[30:30 + crop.shape[0], 40:40 + crop.shape[1]] = crop
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        Image.fromarray(first).save(pdf, save_all=True, append_images=[Image.fromarray(second)], quality=95)
+        pictures, info, reused, small = fo.pictures_in(pdf, reader="pypdf")
+        if sorted(row["page"] for row in info.values()) != [1, 2]:
+            fail(f"expected one picture on page 1 and one on page 2, got {info!r}")
+        found = fo.find_repeats(pictures)
+        if len(found) != 1:
+            fail(f"expected the reused field once, got {found!r}")
+        crop_file = pathlib.Path(fo.save_crops(pathlib.Path(tmp) / "crops", 1, found[0], dict(pictures)))
+        if not crop_file.exists() or crop_file.suffix != ".png":
+            fail("the side-by-side picture must be saved as PNG without pymupdf")
+
+
+def test_figure_overlap_text_lists_at_most_ten_candidates() -> None:
+    """A model reads the text output: at most ten candidates, largest first, and a count of the rest."""
+    import numpy as np
+    load_figure_overlap()
+    pymupdf = _pymupdf_for_test_pdfs()
+    figure = _tissue(40, 640, 640)
+    reused = []
+    for n in range(12):
+        size = 72 + 4 * n
+        y, x = 10 + 210 * (n // 4), 10 + 155 * (n % 4)
+        figure[y:y + size, x:x + size] = _tissue(100 + n, size, size)
+        other = _tissue(200 + n, 200, 200)
+        other[20:20 + size, 30:30 + size] = figure[y:y + size, x:x + size]
+        reused.append(other)
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        doc = pymupdf.open()
+        page = doc.new_page()
+        pix = pymupdf.Pixmap(pymupdf.csGRAY, 640, 640, np.ascontiguousarray(figure).tobytes(), False)
+        page.insert_image(pymupdf.Rect(36, 36, 556, 556), pixmap=pix)
+        for n, other in enumerate(reused):
+            if n % 4 == 0:
+                page = doc.new_page()
+            pix = pymupdf.Pixmap(pymupdf.csGRAY, 200, 200, np.ascontiguousarray(other).tobytes(), False)
+            left, top = 36 + 260 * (n % 2), 36 + 260 * (n % 4 // 2)
+            page.insert_image(pymupdf.Rect(left, top, left + 200, top + 200), pixmap=pix)
+        doc.save(pdf)
+        full = json.loads(run([sys.executable, FIGURE_SCRIPT, str(pdf), "--json"]).stdout)["findings"]
+        text = run([sys.executable, FIGURE_SCRIPT, str(pdf)]).stdout
+    if len(full) < 11:
+        fail(f"the test picture holds 12 repeats, the JSON lists only {len(full)}")
+    listed = re.findall(r"^(\d+)\. Page", text, re.M)
+    if len(listed) != 10:
+        fail(f"the text must list exactly ten candidates here, it lists {len(listed)}:\n{text}")
+    if f"{len(full) - 10} more" not in text:
+        fail(f"the text must say how many more candidates the JSON holds:\n{text}")
+    tiles = [f["tiles"] for f in full]
+    if tiles != sorted(tiles, reverse=True):
+        fail(f"candidates come largest first, got {tiles}")
+
+
 def test_iasella_example_interval() -> None:
     """The example's CI is the calculator's Welch interval, and its note states n per group, the method and df."""
     data = json.loads((ROOT / "examples" / "iasella-statistical-forensics-report-data.json").read_text(encoding="utf-8"))
@@ -3209,6 +3548,20 @@ TESTS = [
     test_fixtures,
     test_iasella_golden_concepts,
     test_iasella_example_interval,
+    test_research_critic_has_a_figure_check,
+    test_figure_overlap_finds_a_crop_shown_again_at_another_magnification,
+    test_figure_overlap_finds_a_mirrored_copy,
+    test_figure_overlap_finds_a_repeat_inside_one_picture,
+    test_figure_overlap_stays_quiet_on_different_pictures_and_charts,
+    test_figure_overlap_ignores_a_symmetric_object,
+    test_figure_overlap_stays_quiet_on_two_different_tissue_edges,
+    test_figure_overlap_finds_a_section_shown_again_on_an_empty_slide,
+    test_figure_overlap_drops_parts_alike_only_in_coarse_shape,
+    test_figure_overlap_scores_a_true_copy_near_one,
+    test_figure_overlap_marks_graphics_apart_from_photos,
+    test_figure_overlap_reads_a_pdf_and_names_pages,
+    test_figure_overlap_text_lists_at_most_ten_candidates,
+    test_figure_overlap_reads_a_pdf_with_pypdf_and_pillow,
 ]
 
 
@@ -3218,6 +3571,8 @@ def main() -> int:
         try:
             test()
             print(f"OK: {test.__name__}")
+        except Skip as why:
+            print(f"SKIP: {test.__name__}: {why}")
         except Exception as exc:  # noqa: BLE001 - smoke test should report all failures clearly
             failed = True
             print(f"FAIL: {test.__name__}: {exc}", file=sys.stderr)

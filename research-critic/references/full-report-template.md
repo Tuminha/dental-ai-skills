@@ -50,6 +50,9 @@ For `research-critic`. Use it when the user asks for the full report, the tables
 ## Dental-Specific Red Flags
 [bullet points with severity emoji — only flags that apply]
 
+## Figure Check
+[method: script, by eye, or no photos, radiographs or micrographs; each repeat that stayed after a look, with both pages and panels and what matches; or "no repeated picture part found"]
+
 ## Funding and Relationships
 [descriptive block, no score: funding source; funder's role as stated (design, data collection, analysis, writing, decision to publish); author relationships as declared; register relationships not found in the supplied disclosure, with the register's status word, confirmed rows and unresolved leads listed separately; whether the limitations section discusses sponsor influence]
 [one sentence: how the funding and relationship record (paper and register) changed, or did not change, the risk-of-bias judgments; name each domain it changed]

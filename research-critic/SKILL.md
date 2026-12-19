@@ -288,6 +288,21 @@ Actively check each. Flag at the listed severity if present:
 
 ---
 
+## Phase 6B: Figure check
+
+Do this for every paper with photos, radiographs, micrographs or scans. A picture part shown twice, as two different samples, groups or time points, means the figure does not show what its legend says.
+
+| What you have | Do this |
+|---|---|
+| The PDF as a file your code can open | Run `python3 scripts/figure_overlap.py PAPER.pdf --crops figure-check` from this skill's folder (it needs numpy, and pymupdf or pypdf with pillow). Open every side-by-side picture it saves, largest first. |
+| Only page images or text, or the script cannot run | Compare the panels of each figure, and the figures with each other, by eye. |
+
+A candidate is a place to look, not a finding. Keep it only when both parts show the same fine detail, not only the same kind of tissue. Drop text, scale bars, panel letters, chart frames, software windows and instrument data bars; the same implant or instrument outline with different tissue around it; and a repeat the legend explains, such as the same image with and without labels, or an overview and its marked enlargement.
+
+A repeat that stays becomes a point: group A when the pictures are the evidence for a main result, otherwise group B. Where: both pages and panels. The paper says: each panel's legend (group, time point, magnification). Check: what matches, any mirror, turn or size change, and the script's line if it ran. Effect: the figure cannot support that result until the original images are seen. Describe what is seen; never state or suggest intent. When nothing is found, write "no repeated picture part found", never "the figures are genuine": the check misses turns by 90 degrees, contrast changes and drawn figures.
+
+---
+
 ## Phase 7: Funding and Relationships (descriptive, not scored)
 
 Record what the paper and the register state. This phase has no score. The existence of a relationship gets no severity tag. Two reporting gaps may get one, both under the Phase 6 flag "Funding source or funder role not reported": funding source or funder role not reported, and no disclosure statement in the paper.
@@ -404,6 +419,7 @@ Pass this payload:
 ## Quick Verdict
 [2 sentences: how far the main conclusion can be trusted, and the most important reason.]
 [Read: full text / partial / abstract only, via [source]. Not read: [supplement or other part, or "nothing"]. Retraction status: [status, source, date]. Integrity signals: [what was found, "none found", or "not checked"].]
+[Figure check: [script / by eye / no photos, radiographs or micrographs]: [for example "no repeated picture part found", or "Figure 4: two panels show the same section, see point 1"].]
 [Bias tool: [tool, and its result in the tool's own terms, see below]. Funding: [as stated / not reported / not in the supplied text]. Declared interests: [as the paper states them / none declared / not reported / not in the supplied text]. Only when a `dental-author-disclosures` register was made, add: Register: [n] externally documented rows.]
 
 ## The points that matter most
@@ -439,7 +455,7 @@ The bias tool line gives the result that the tool itself gives, and nothing more
 
 ### Full report (on request, below the short report)
 
-Use the template in `references/full-report-template.md`. If that file is not available, say so and give these parts in this order: extraction tables of Phase 0, bias tool item by item, design, methodology, statistics, statistical forensics triage, unit-of-analysis audit, dental red flags, funding and relationships, citations, claim-to-evidence map, fatal flaws, fixable issues, what would be needed to trust the study, Study Credibility score, bottom line.
+Use the template in `references/full-report-template.md`. If that file is not available, say so and give these parts in this order: extraction tables of Phase 0, bias tool item by item, design, methodology, statistics, statistical forensics triage, unit-of-analysis audit, dental red flags, figure check, funding and relationships, citations, claim-to-evidence map, fatal flaws, fixable issues, what would be needed to trust the study, Study Credibility score, bottom line.
 
 ---
 
@@ -478,6 +494,7 @@ This skill must be re-reviewed when any of the following changes materially:
 - Cochrane Handbook guidance on funding and conflicts of interest (chapter 7, section 7.8).
 
 **Dated changes:**
+- 2026-12-19 (figure check): New Phase 6B and a "Figure check" line under the Quick Verdict. `scripts/figure_overlap.py` lists picture parts that appear twice in a PDF (also mirrored, turned 180 degrees or resized), saves each pair side by side, and leaves the judgment to the reader. Basis: in a blind test of 9 retracted papers whose notices name a reused figure, Claude Opus 5.5 found none of the 9 without and with these skills (in that test it had the PDF as a document, not as a file its code could open); GPT-6.3 Astra found 5 and 3, Gemini 4 Neon 2 and 1. The script, tried free on the same 30 papers of that test, had the named repeat among its first 3 candidates in 7 of the 9, and gave 30 candidates in 7 of the 15 control papers, which a look at the legend has to settle. The script was tuned on these papers, so these numbers are optimistic. Visual screening of 20,621 papers found problem figures in 3.8% (Bik, Casadevall and Fang 2016, PMID 27273827; abstract read on 2026-12-19, body not read). No appraisal tool was re-reviewed for this change.
 - 2026-12-18 (integrity signals): Table 0D has a new row, "Integrity signals": correction, PubPeer comments, listings by automated screening tools (always "not confirmed") and published raw data, reported without a score and without a statement of intent. The "Read" line of the short report gives them. Comments that question numbers go to Step 3B of `dental-statistical-forensics`. Basis: the screening tools and corrections that were in the news between 10 and 18 December 2026, reviewed in the audit notes. No appraisal tool was re-reviewed for this change.
 - 2026-12-15 (report shape): New section "The report: ten points first". The default is a short report: Quick Verdict, up to ten ranked points with page and check, what holds, before you apply it, bottom line. The earlier long format is the full report, given on request. Phases 2, 4 and 9 gained five questions that human reviewers raised and the earlier version missed. Basis: round 2 of the with/without test (30 reviews of 10 papers with the skills). The median review had about 3,300 words, its ranked list started after about 2,600 words, and its first ten findings held no more reviewer flaws than a review without the skills (21.0 and 20.1 of 100). No appraisal tool was re-reviewed for this change.
 - 2026-12-16 (review of the report shape): One rule for each kind of request, also for extra parts, a single part and a retracted paper. A detail in an unread part is no longer a flaw of the paper. The bias tool line uses the tool's own result: in a test of 14 papers, 9 of 14 Gemini 4 Neon reports had added a label such as "high risk of bias" to a Newcastle-Ottawa or JBI result. The "Read" lines name the unread parts and the funding, the bottom line names `clinical-evidence-reviewer`, and each part of a point has one or two sentences. Round 3 of the with/without test used the text before these changes. GPT-6.3 Astra follows the headings when the request itself asks for them (1 of 1 review); the sentence in this file alone was not enough (0 of 2). The lines under the verdict also give the interests that the paper declares, and the register count when a register was made. No appraisal tool was re-reviewed for this change.

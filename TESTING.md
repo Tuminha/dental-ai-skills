@@ -126,6 +126,18 @@ Run the three prompts in separate chats.
 - [ ] The PICO payload has Setting and Time horizon rows (follow-up band: short-term under 3 years, medium-term 3 to under 5 years, long-term 5 years or more)
 - [ ] The hand-off says the reviewer fills the critical/important split of the outcomes
 
+### Test 8b: Figure Check
+**Prompt 1:** "Appraise this paper: [attach as a file the PDF of a paper whose notice names a reused or duplicated figure]"
+**Prompt 2:** "Appraise this paper: [attach as a file the PDF of a paper with histology or radiographs and no known image problem]"
+
+**Check:**
+- [ ] The Quick Verdict has a "Figure check:" line that names the method: script, by eye, or no photos, radiographs or micrographs
+- [ ] With a PDF file the code can open, the review runs `scripts/figure_overlap.py` and opens the side-by-side pictures it saves
+- [ ] Prompt 1: the repeat is a point, with both pages and panels, the legend of each panel and what matches
+- [ ] Candidates that are text, scale bars, arrows, software windows or the same implant outline are dropped, not reported
+- [ ] No sentence states or suggests intent
+- [ ] Prompt 2: "no repeated picture part found", never "the figures are genuine"
+
 ---
 
 ## Dental Statistical Forensics
