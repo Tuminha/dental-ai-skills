@@ -133,6 +133,8 @@ Run the three prompts in separate chats.
 **Check:**
 - [ ] The Quick Verdict has a "Figure check:" line that names the method: script, by eye, or no photos, radiographs or micrographs
 - [ ] With a PDF file the code can open, the review runs `scripts/figure_overlap.py` and opens the side-by-side pictures it saves
+- [ ] For a paper with western blots or gels, the review also opens the blot pairs it saves (`blot-candidate-N.png`) and keeps a pair only when the band shapes and the specks of the background match
+- [ ] `figure_overlap.py PAPER.pdf --json` keeps the keys `pictures_checked`, `skipped_small`, `same_picture_object_on_two_pages`, `findings` and `limits`, and adds `blot_check` ("on"), `blot_strips_checked` and `blot_findings`; with `--no-blots`, `blot_check` is "off" and there is no `blot_findings`
 - [ ] Prompt 1: the repeat is a point, with both pages and panels, the legend of each panel and what matches
 - [ ] Candidates that are text, scale bars, arrows, software windows or the same implant outline are dropped, not reported
 - [ ] No sentence states or suggests intent

@@ -1568,6 +1568,238 @@ def test_figure_overlap_text_lists_at_most_ten_candidates() -> None:
         fail(f"candidates come largest first, got {tiles}")
 
 
+def _blot_strip(layout: int, texture: int | None = None, lanes: int = 4, h: int = 48, lane_w: int = 96,
+                light: int = 205):
+    """A western-blot strip: a grey film strip with soft dark bands, grain and a few specks. `layout` fixes where the
+    bands are and their shape; `texture` (default: the same) fixes grain, specks and how dark each band is."""
+    import numpy as np
+    shape_rng = np.random.default_rng(layout)
+    rng = np.random.default_rng(layout if texture is None else texture)
+    w = lanes * lane_w
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    picture = light + 5 * rng.standard_normal((h, w)) + 6 * np.sin(xx / w * rng.uniform(2, 5) + rng.uniform(0, 6))
+    for lane in range(lanes):
+        cx, cy = (lane + 0.5) * lane_w + shape_rng.uniform(-5, 5), h / 2 + shape_rng.uniform(-3, 3)
+        half_w, half_h = lane_w * shape_rng.uniform(0.33, 0.42), h * shape_rng.uniform(0.14, 0.2)
+        smile = shape_rng.uniform(-3, 3) * ((xx - cx) / half_w) ** 2
+        picture -= rng.uniform(70, 150) * np.exp(-np.abs((xx - cx) / half_w) ** 5 - ((yy - cy - smile) / half_h) ** 2)
+    for _ in range(6):
+        y, x = rng.integers(2, h - 3), rng.integers(2, w - 3)
+        picture[y - 1:y + 2, x - 1:x + 2] -= rng.uniform(30, 80)
+    return np.clip(picture, 0, 255).astype(np.uint8)
+
+
+def _glyphs(rng, h: int, w: int):
+    """Black text-like marks on white: sharp strokes, as in labels and lane names."""
+    import numpy as np
+    label = np.full((h, w), 255, np.uint8)
+    for x in range(2, w - 8, 9):
+        top = int(rng.integers(0, max(1, h // 4)))
+        label[top:h - 1 - int(rng.integers(0, max(1, h // 4))), x:x + int(rng.integers(2, 6))] = 0
+        label[top:top + 3, x:x + 7] = 0
+    return label
+
+
+def _blot_figure(strips, seed: int = 0, width: int | None = None):
+    """A blot figure: strips stacked on white paper, a protein name left of each, lane names under the stack.
+    Returns the picture and each strip's box [x0, y0, x1, y1]."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    width = width or max(s.shape[1] for s in strips) + 200
+    height = sum(s.shape[0] + 14 for s in strips) + 90
+    figure = np.full((height, width), 255, np.uint8)
+    boxes, y = [], 30
+    for strip in strips:
+        h, w = strip.shape
+        figure[y:y + h, 150:150 + w] = strip
+        figure[y + h // 2 - 9:y + h // 2 + 9, 20:120] = _glyphs(rng, 18, 100)
+        boxes.append([150, y, 150 + w, y + h])
+        y += h + 14
+    figure[y + 4:y + 24, 150:150 + max(s.shape[1] for s in strips)] = _glyphs(rng, 20, max(s.shape[1] for s in strips))
+    return figure, boxes
+
+
+def _blot_pair(found, labels, truth) -> dict:
+    """The one blot candidate that links `labels` with boxes over the true strips."""
+    hits = [f for f in found if {f["a"], f["b"]} == set(labels)
+            and _box_covers(f["box_a"], truth[f["a"]]) and _box_covers(f["box_b"], truth[f["b"]])]
+    if len(found) != 1 or len(hits) != 1:
+        fail(f"expected one blot candidate over the copied strips {truth!r}, got {found!r}")
+    if hits[0].get("kind") != "blot strip":
+        fail(f"a blot candidate must say kind 'blot strip', got {hits[0]!r}")
+    return hits[0]
+
+
+def test_figure_overlap_finds_a_copied_blot_strip() -> None:
+    """A blot strip of Figure 2 shown again in Figure 5: one blot candidate, both boxes on the strips, near 0."""
+    fo = load_figure_overlap()
+    first, boxes_1 = _blot_figure([_blot_strip(1), _blot_strip(3)], seed=1)
+    second, boxes_2 = _blot_figure([_blot_strip(5), _blot_strip(1)], seed=2)
+    found = fo.find_blot_repeats([("Figure 2", first), ("Figure 5", second)])
+    hit = _blot_pair(found, ("Figure 2", "Figure 5"), {"Figure 2": boxes_1[0], "Figure 5": boxes_2[1]})
+    if hit["difference"] > 0.05 or hit["turn"] != "not turned":
+        fail(f"an unchanged copy must differ by 0.05 or less and not be turned, got {hit!r}")
+
+
+def test_figure_overlap_finds_a_blot_strip_repeated_inside_one_picture() -> None:
+    """The same loading-control strip under two different blots of one figure (as in a stacked western blot)."""
+    fo = load_figure_overlap()
+    figure, boxes = _blot_figure([_blot_strip(7), _blot_strip(8), _blot_strip(9), _blot_strip(8)], seed=3)
+    found = fo.find_blot_repeats([("Figure 4", figure)])
+    hits = [f for f in found if f["a"] == f["b"] == "Figure 4"
+            and {_box_covers(f["box_a"], boxes[1]), _box_covers(f["box_b"], boxes[1])} == {True, False}
+            and {_box_covers(f["box_a"], boxes[3]), _box_covers(f["box_b"], boxes[3])} == {True, False}]
+    if len(found) != 1 or len(hits) != 1:
+        fail(f"expected the repeated strip of Figure 4 once, got {found!r}")
+
+
+def test_figure_overlap_finds_a_brighter_resized_blot_strip() -> None:
+    """A copy made brighter, with less contrast, and 4% larger is still found, with its size change."""
+    import numpy as np
+    fo = load_figure_overlap()
+    strip = _blot_strip(11)
+    changed = np.clip(0.8 * _enlarge(strip, 1.04).astype(float) + 45, 0, 255).astype(np.uint8)
+    first, boxes_1 = _blot_figure([strip, _blot_strip(12)], seed=4)
+    second, boxes_2 = _blot_figure([_blot_strip(13), changed], seed=5)
+    found = fo.find_blot_repeats([("Figure 1", first), ("Figure 3", second)])
+    hit = _blot_pair(found, ("Figure 1", "Figure 3"), {"Figure 1": boxes_1[0], "Figure 3": boxes_2[1]})
+    ratio = hit["scale"] if hit["a"] == "Figure 1" else 1 / hit["scale"]
+    if not 1.02 <= ratio <= 1.06:
+        fail(f"the copy is 1.04 times larger, the script says {ratio:.2f}")
+
+
+def test_figure_overlap_finds_a_flipped_blot_strip() -> None:
+    """A strip mirrored left-right, or flipped top-bottom, in another figure is found and the flip is named."""
+    fo = load_figure_overlap()
+    for flip, name in ((lambda s: s[:, ::-1], "mirrored left-right"), (lambda s: s[::-1, :], "mirrored top-bottom")):
+        strip = _blot_strip(21)
+        first, boxes_1 = _blot_figure([_blot_strip(22), strip], seed=6)
+        second, boxes_2 = _blot_figure([flip(strip).copy(), _blot_strip(23)], seed=7)
+        found = fo.find_blot_repeats([("Figure 6", first), ("Figure 7", second)])
+        hit = _blot_pair(found, ("Figure 6", "Figure 7"), {"Figure 6": boxes_1[1], "Figure 7": boxes_2[0]})
+        if hit["turn"] != name:
+            fail(f"expected a strip {name}, got {hit!r}")
+
+
+def test_figure_overlap_stays_quiet_on_different_blot_strips() -> None:
+    """Loading controls of different blots have bands in the same places; only the bands' darkness, grain and
+    specks differ. They are not a repeat, nor are strips with other band positions."""
+    fo = load_figure_overlap()
+    first, _ = _blot_figure([_blot_strip(31, texture=101), _blot_strip(32), _blot_strip(31, texture=102)], seed=8)
+    second, _ = _blot_figure([_blot_strip(31, texture=103), _blot_strip(33, lanes=6, lane_w=70)], seed=9)
+    found = fo.find_blot_repeats([("Figure 1", first), ("Figure 2", second)])
+    if found:
+        fail(f"different strips with the same band positions are not a repeat, got {found!r}")
+
+
+def test_figure_overlap_finds_no_blot_strip_without_blots() -> None:
+    """Tissue, a bar chart, the same lane-name labels in two figures (sharp, and blurred as in a low-resolution
+    figure) and a wide dark fluorescence picture shown twice: no blot candidate (the picture-part pass, not the
+    blot pass, handles repeated photos)."""
+    import numpy as np
+    fo = load_figure_overlap()
+    rng = np.random.default_rng(41)
+    labels = _glyphs(rng, 30, 420)
+    blurred = np.full((300, 520), 255, np.uint8)
+    for top, seed, blur in ((60, 40, 5), (200, 41, 9)):
+        glyphs = _glyphs(np.random.default_rng(seed), 40, 420).astype(np.float32)
+        blurred[top:top + 40, 40:460] = np.round(fo._blur(glyphs, blur)).astype(np.uint8)
+    chart = np.full((300, 400), 255, np.uint8)
+    chart[::30, :] = 120
+    for left, height in ((40, 150), (140, 220), (240, 90), (330, 180)):
+        chart[280 - height:280, left:left + 50] = 60
+    dark = (0.25 * _tissue(42, 120, 400)).astype(np.uint8)
+    one = np.full((420, 520), 255, np.uint8)
+    one[20:320, 20:420], one[350:380, 40:460] = _tissue(43, 300, 400), labels
+    two = np.full((420, 520), 255, np.uint8)
+    two[20:320, 60:460], two[350:380, 40:460] = chart, labels
+    found = fo.find_blot_repeats([("Figure 1", one), ("Figure 2", two), ("Figure 3", dark), ("Figure 4", dark.copy()),
+                                  ("Figure 5", blurred), ("Figure 6", blurred.copy())])
+    if found:
+        fail(f"pictures without blots must give no blot candidate, got {found!r}")
+
+
+def test_figure_overlap_finds_a_copied_blot_on_white_paper() -> None:
+    """Bands shown on white paper with no grey strip around them, copied to another figure, are found."""
+    import numpy as np
+    fo = load_figure_overlap()
+
+    def on_white(strip):
+        return np.clip(255 - 1.6 * (205 - strip.astype(float)), 0, 255).astype(np.uint8)
+
+    first, boxes_1 = _blot_figure([on_white(_blot_strip(51)), on_white(_blot_strip(52))], seed=10)
+    second, boxes_2 = _blot_figure([on_white(_blot_strip(51)), on_white(_blot_strip(53))], seed=11)
+    found = fo.find_blot_repeats([("Figure 2", first), ("Figure 3", second)])
+    _blot_pair(found, ("Figure 2", "Figure 3"), {"Figure 2": boxes_1[0], "Figure 3": boxes_2[0]})
+
+
+def test_figure_overlap_finds_a_blot_stored_as_its_own_picture() -> None:
+    """Older PDFs store each blot strip as its own picture: a strip picture shown twice is found."""
+    fo = load_figure_overlap()
+    strip = _blot_strip(61, h=56)
+    found = fo.find_blot_repeats([("page 3 picture 2", strip), ("page 3 picture 3", _blot_strip(62, h=56)),
+                                  ("page 5 picture 1", strip.copy())])
+    _blot_pair(found, ("page 3 picture 2", "page 5 picture 1"),
+               {"page 3 picture 2": [0, 0, strip.shape[1], strip.shape[0]],
+                "page 5 picture 1": [0, 0, strip.shape[1], strip.shape[0]]})
+
+
+def test_figure_overlap_reports_blot_strips_in_json_and_text() -> None:
+    """End to end: a strip on page 2 shown again on page 3. The JSON keeps its old keys and adds the blot
+    candidates; the text lists them as B1, B2; --no-blots switches the blot pass off."""
+    import numpy as np
+    load_figure_overlap()
+    pymupdf = _pymupdf_for_test_pdfs()
+    first, _ = _blot_figure([_blot_strip(71), _blot_strip(72)], seed=12)
+    second, _ = _blot_figure([_blot_strip(73), _blot_strip(71)], seed=13)
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        doc = pymupdf.open()
+        doc.new_page().insert_text((72, 72), "Methods text only")
+        for picture in (first, second):
+            pix = pymupdf.Pixmap(pymupdf.csGRAY, picture.shape[1], picture.shape[0],
+                                 np.ascontiguousarray(picture).tobytes(), False)
+            doc.new_page().insert_image(pymupdf.Rect(72, 72, 72 + picture.shape[1] / 2, 72 + picture.shape[0] / 2),
+                                        pixmap=pix)
+        doc.save(pdf)
+        report = json.loads(run([sys.executable, FIGURE_SCRIPT, str(pdf), "--json", "--crops",
+                                 str(pathlib.Path(tmp) / "crops")]).stdout)
+        for key in ("pdf", "pictures_checked", "skipped_small", "same_picture_object_on_two_pages", "findings", "limits"):
+            if key not in report:
+                fail(f"the JSON lost its key {key!r}")
+        blots = report.get("blot_findings")
+        if report.get("blot_check") != "on" or not blots or len(blots) != 1:
+            fail(f"expected the blot check on and one blot candidate, got {report!r}")
+        hit = blots[0]
+        if hit["kind"] != "blot strip" or sorted([hit["a"]["page"], hit["b"]["page"]]) != [2, 3]:
+            fail(f"the blot candidate must name kind and both pages, got {hit!r}")
+        if not hit.get("crop") or not pathlib.Path(hit["crop"]).exists():
+            fail("--crops must save the two strips side by side")
+        if report.get("blot_strips_checked", 0) < 4:
+            fail(f"four strips are in the PDF, the script compared {report.get('blot_strips_checked')}")
+        text = run([sys.executable, FIGURE_SCRIPT, str(pdf)]).stdout
+        if not re.search(r"^B1\. Page 2 picture 1 box .* page 3 picture 1 box", text, re.M) or "blot strip" not in text:
+            fail(f"the text must list the blot candidate as B1 with both pages:\n{text}")
+        off = json.loads(run([sys.executable, FIGURE_SCRIPT, str(pdf), "--json", "--no-blots"]).stdout)
+        if off.get("blot_check") != "off" or off.get("blot_findings"):
+            fail(f"--no-blots must switch the blot pass off, got {off!r}")
+
+
+def test_figure_overlap_names_the_blot_limits() -> None:
+    """The script, Phase 6B and the README say that blot strips are compared and what the blot pass misses."""
+    fo = load_figure_overlap()
+    if not any("blot" in line and "lane" in line for line in fo.LIMITS):
+        fail("the script's Limits must say what the blot pass misses (a single lane or band inside one strip)")
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for name, text in (("Phase 6B", phase), ("README", readme)):
+        if "blot strips" not in text or "single lane" not in text:
+            fail(f"{name} must say that blot strips are compared and that a single lane repeated inside a strip is missed")
+        if "skips plain bands such as western-blot lanes" in text:
+            fail(f"{name} still says that the check skips western-blot lanes")
+
+
 def test_iasella_example_interval() -> None:
     """The example's CI is the calculator's Welch interval, and its note states n per group, the method and df."""
     data = json.loads((ROOT / "examples" / "iasella-statistical-forensics-report-data.json").read_text(encoding="utf-8"))
@@ -3611,6 +3843,16 @@ TESTS = [
     test_figure_overlap_reads_a_pdf_and_names_pages,
     test_figure_overlap_text_lists_at_most_ten_candidates,
     test_figure_overlap_reads_a_pdf_with_pypdf_and_pillow,
+    test_figure_overlap_finds_a_copied_blot_strip,
+    test_figure_overlap_finds_a_blot_strip_repeated_inside_one_picture,
+    test_figure_overlap_finds_a_brighter_resized_blot_strip,
+    test_figure_overlap_finds_a_flipped_blot_strip,
+    test_figure_overlap_stays_quiet_on_different_blot_strips,
+    test_figure_overlap_finds_no_blot_strip_without_blots,
+    test_figure_overlap_finds_a_copied_blot_on_white_paper,
+    test_figure_overlap_finds_a_blot_stored_as_its_own_picture,
+    test_figure_overlap_reports_blot_strips_in_json_and_text,
+    test_figure_overlap_names_the_blot_limits,
 ]
 
 

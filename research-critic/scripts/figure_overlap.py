@@ -2,15 +2,17 @@
 """Find repeated picture parts in a paper's figures.
 
 It looks for the same field shown twice: in two figures, twice in one figure,
-cropped and enlarged (a different magnification label), or mirrored. It lists
-candidates for a person to look at. It does not judge why a picture repeats.
+cropped and enlarged (a different magnification label), mirrored or turned.
+A second pass compares blot strips (western blots, gels: dark bands on a light
+strip) with each other, as is, mirrored or flipped. It lists candidates for a
+person to look at. It does not judge why a picture repeats.
 
 Usage:
-    python3 figure_overlap.py PAPER.pdf [--json] [--crops FOLDER]
+    python3 figure_overlap.py PAPER.pdf [--json] [--crops FOLDER] [--no-blots]
 
-Needs numpy and pymupdf. Pictures smaller than 100 px are skipped. Figures
-drawn as vector graphics, turns by 90 degrees and strong contrast changes are
-not checked: no candidate does not prove that the figures are clean.
+Needs numpy, and pymupdf or pypdf with pillow. Pictures smaller than 100 px are
+skipped. Figures drawn as vector graphics and strong contrast changes are not
+checked: no candidate does not prove that the figures are clean.
 """
 
 from __future__ import annotations
@@ -44,9 +46,36 @@ TURNS = {0: "not turned", 1: "mirrored left-right", 2: "mirrored top-bottom", 3:
          4: "turned 90 degrees to the left", 5: "turned 90 degrees to the right", 6: "turned 90 degrees and mirrored",
          7: "turned 90 degrees the other way and mirrored"}
 UNDO = {TURNS[4]: TURNS[5], TURNS[5]: TURNS[4]}  # the turn that brings b back to a; every other turn undoes itself
-LIMITS = ["very simple patterns (straight edges, lines, stripes, plain bands, tissue edges) are skipped",
+
+# Blot pass. The tile search above skips plain bands on purpose, so blot strips get their own comparison.
+BLOT_SIDE = 1600     # pictures are first resized so their longer side is at most this many pixels
+INK = 18             # darker than the paper by this many grey levels: drawn, not empty paper
+PANEL_FILL = 0.85    # a drawn part that fills this share of its box is a panel (a grey blot strip, a photo)
+BAND_FILL = 0.6      # a band drawn straight on white paper fills at least this share of its box
+BAND_HIGH = 8        # is at least this many pixels high, and 1.5 to 10 times as wide as high (lines are longer)
+STRIP_WIDE = 2.0     # a blot strip is at least this many times as wide as it is tall
+STRIP_MIN = (60, 12)  # and at least this many pixels wide and tall
+LIGHT = 100          # its background is lighter than this grey level (fluorescence and dark photos are not blots)
+SOFT = 0.3           # its bands have soft sides: the steepest step from left to right is under this share of the
+                     # band depth (text, lines, charts and most photos are sharper)
+SMOOTH = 0.3         # its bands show film or camera grain: less than this share of the pixels inside them (their
+                     # darkest, saturated cores left out) equals the average of its neighbours (drawn shapes and
+                     # blurred text are smooth)
+BLOT_SIZES = tuple(round(0.94 + 0.01 * k, 2) for k in range(13))  # a copy may be up to 6% smaller or larger
+BLOT_COARSE = 24     # strips are first compared at about this height in pixels, then at full size
+BLOT_NEAR = 0.9      # likeness at the first, coarse comparison needed for the full-size comparison
+BLOT_HIGH = 0.7      # the compared part covers at least this share of the lower strip's height
+BLOT_WIDE = 0.5      # and this share of the narrower strip's width, and at least twice the lower strip's height
+BLOT_MATCH = 0.10    # a pair is reported when the difference is below this (0 = the same picture)
+LIMITS = ["very simple patterns (straight edges, lines, stripes, plain bands, tissue edges) are skipped by the "
+          "picture-part search; blot strips are compared in a separate pass",
           "a small repeated area (under about a quarter of the picture's shorter side) is often missed",
           "strong changes of contrast or colour can hide a repeat",
+          "blot strips are compared whole, or by a part at least half as wide as the narrower strip: a single lane "
+          "or band repeated inside one strip, or one lane copied alone, is not checked",
+          "a blot strip is found only as a light rectangle at least twice as wide as tall, or as a row of soft bands "
+          "on white paper; a whole membrane, a strip that touches text or lines, and a copy resized by more than "
+          "6 percent are missed",
           f"pictures smaller than {MIN_SIDE} px are skipped",
           "figures drawn as vector graphics (most charts) are not pictures and are not checked",
           "no candidate does not prove that the figures are clean"]
@@ -327,6 +356,272 @@ def _distinct(found: list[dict]) -> list[dict]:
     return sorted(kept, key=lambda f: (f["looks_like"] != "photo", -f["tiles"]))
 
 
+def _parts(mask):
+    """Connected parts of a boolean mask (4 neighbours), built from its runs along each row.
+    One row [x0, y0, x1, y1, area] per part."""
+    h, w = mask.shape
+    edges = np.diff(np.pad(mask, ((0, 0), (1, 1))).astype(np.int8), axis=1)
+    row, start = np.nonzero(edges == 1)
+    end = np.nonzero(edges == -1)[1]
+    if not len(row):
+        return np.zeros((0, 5), int)
+    parent = list(range(len(row)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    first = np.searchsorted(row, np.arange(h + 1))
+    for r in range(1, h):
+        a0, a1, b1 = first[r - 1], first[r], first[r + 1]
+        if a0 == a1 or a1 == b1:
+            continue
+        # A run touches the runs of the row above that end after it starts and start before it ends.
+        low = np.searchsorted(end[a0:a1], start[a1:b1], "right")
+        high = np.searchsorted(start[a0:a1], end[a1:b1], "left")
+        for j in np.flatnonzero(high > low):
+            for i in range(low[j], high[j]):
+                one, two = root(a0 + i), root(a1 + j)
+                if one != two:
+                    parent[one] = two
+    part = np.unique([root(i) for i in range(len(row))], return_inverse=True)[1].ravel()
+    count = int(part.max()) + 1
+    x0, y0 = np.full(count, w), np.full(count, h)
+    x1, y1 = np.zeros(count, int), np.zeros(count, int)
+    np.minimum.at(x0, part, start)
+    np.minimum.at(y0, part, row)
+    np.maximum.at(x1, part, end)
+    np.maximum.at(y1, part, row + 1)
+    area = np.bincount(part, weights=end - start, minlength=count)
+    return np.stack([x0, y0, x1, y1, area], 1).astype(int)
+
+
+def _blot_like(picture, box) -> bool:
+    """A blot strip: wide, light background, darker bands with soft sides."""
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0, y1 - y0
+    if w < STRIP_MIN[0] or h < STRIP_MIN[1] or w < STRIP_WIDE * h:
+        return False
+    # Measured 2 pixels inside the box: its edge can hold a step down from the white paper.
+    part = picture[y0 + 2:y1 - 2, x0 + 2:x1 - 2]
+    h, w = part.shape
+    # The background of each column: its lightest pixels, smoothed along the strip.
+    light = np.percentile(part, 95, axis=0)
+    k = min(w, h | 1)
+    light = np.convolve(np.pad(light, (k // 2, k - 1 - k // 2), mode="edge"), np.ones(k) / k, "valid")
+    dark = light[None, :] - part
+    depth = float(np.percentile(np.clip(dark, 0, None), 99))
+    steep = float(np.percentile(np.abs(np.diff(part, axis=1)), 99))
+    if float(np.median(light)) < LIGHT or depth < INK or steep > SOFT * depth:
+        return False
+    inside = (dark >= 0.3 * depth) & (part > part.min() + 3)
+    noise = np.abs(part - _blur(part, 3))[1:-1, 1:-1][inside[1:-1, 1:-1]]
+    return len(noise) > 0 and float((noise < 0.05).mean()) < SMOOTH
+
+
+def _blot_strips(picture):
+    """Boxes [x0, y0, x1, y1] of the blot strips of one picture (in its own pixels): grey rectangles on the paper,
+    rows of bands drawn straight on white paper, or the whole picture when it is one strip."""
+    h, w = picture.shape
+    blurred = _blur(picture, 3)
+    paper = max(200.0, float(np.percentile(blurred, 99)))
+    # A picture that is mostly white paper is a figure; one that is not may be a single strip stored on its own.
+    found = [[0, 0, w, h]] if (blurred >= 245).mean() < 0.3 else []
+    bands = []
+    for x0, y0, x1, y1, area in _parts(blurred < paper - INK).tolist():
+        fill = area / ((x1 - x0) * (y1 - y0))
+        if fill >= PANEL_FILL:
+            found.append([x0, y0, x1, y1])
+        elif fill >= BAND_FILL and y1 - y0 >= BAND_HIGH and 1.5 * (y1 - y0) <= x1 - x0 <= 10 * (y1 - y0):
+            bands.append([x0, y0, x1, y1])
+    # Two or more bands side by side at the same height make a row; the row with some paper around it is a strip.
+    rows = []
+    for band in sorted(bands):
+        for row in rows:
+            top, bottom = max(row[1], band[1]), min(row[3], band[3])
+            if (bottom - top >= 0.5 * min(row[3] - row[1], band[3] - band[1])
+                    and band[0] - row[2] <= 4 * max(row[3] - row[1], band[3] - band[1])):
+                row[:4] = [min(row[0], band[0]), min(row[1], band[1]), max(row[2], band[2]), max(row[3], band[3])]
+                row[4] += 1
+                break
+        else:
+            rows.append(band + [1])
+    for x0, y0, x1, y1, count in rows:
+        if count >= 2:
+            pad_y, pad_x = max(3, int(0.6 * (y1 - y0))), max(3, int(0.3 * (y1 - y0)))
+            found.append([max(0, x0 - pad_x), max(0, y0 - pad_y), min(w, x1 + pad_x), min(h, y1 + pad_y)])
+    strips = [box for n, box in enumerate(found) if box not in found[:n] and _blot_like(picture, box)]
+    # A strip inside a larger strip of the same picture is the same strip.
+    return [box for box in strips
+            if not any(other != box and _overlap(box, other) > 0.8 and _area(other) > _area(box) for other in strips)]
+
+
+def _area(box) -> int:
+    return (box[2] - box[0]) * (box[3] - box[1])
+
+
+def _table(picture):
+    """Running sums of a picture and of its square, to add up any rectangle at once."""
+    picture = picture.astype(np.float64)
+    return [np.pad(p, ((1, 0), (1, 0))).cumsum(0).cumsum(1) for p in (picture, picture * picture)]
+
+
+def _ncc_map(a, b, ready=None):
+    """Likeness (correlation) of a and b for every placement of b on a. Returns the map and the shifts ty, tx
+    (where b's top-left corner falls on a) and the height and width of the overlap of each placement. `ready` is
+    (Fourier size, transform of a, running sums of a) when a is compared with many b: b must fit that size."""
+    ha, wa = a.shape
+    hb, wb = b.shape
+    if ready is None:
+        size = (ha + hb - 1, wa + wb - 1)
+        ready = (size, np.fft.rfft2(a.astype(np.float64) - a.mean(), size), _table(a))
+    size, fourier_a, (sa_table, saa_table) = ready
+    b = b.astype(np.float64)
+    ty, tx = np.arange(-(hb - 1), ha), np.arange(-(wb - 1), wa)
+    both = np.fft.irfft2(fourier_a * np.conj(np.fft.rfft2(b - b.mean(), size)), size)[ty % size[0]][:, tx % size[1]]
+
+    def sums(total, y0, y1, x0, x1):
+        return total[y1][:, x1] - total[y0][:, x1] - total[y1][:, x0] + total[y0][:, x0]
+
+    ay0, ay1 = np.maximum(0, ty), np.minimum(ha, ty + hb)
+    ax0, ax1 = np.maximum(0, tx), np.minimum(wa, tx + wb)
+    high, wide = ay1 - ay0, ax1 - ax0
+    count = high[:, None] * wide[None, :]
+    # The transform used a minus its mean: shift the sums of a the same way.
+    mean_a = sa_table[-1, -1] / (ha * wa)
+    sa = sums(sa_table, ay0, ay1, ax0, ax1)
+    saa = sums(saa_table, ay0, ay1, ax0, ax1) - 2 * mean_a * sa + count * mean_a ** 2
+    sa = sa - count * mean_a
+    sb_table, sbb_table = _table(b - b.mean())
+    sb = sums(sb_table, ay0 - ty, ay1 - ty, ax0 - tx, ax1 - tx)
+    sbb = sums(sbb_table, ay0 - ty, ay1 - ty, ax0 - tx, ax1 - tx)
+    spread = np.maximum((saa - sa * sa / count) * (sbb - sb * sb / count), 1e-9)
+    return (both - sa * sb / count) / np.sqrt(spread), ty, tx, high, wide
+
+
+def _difference(a, b, ty: int, tx: int) -> float:
+    """Mean difference of the overlap of a and of b placed at (ty, tx), after brightness and contrast are matched,
+    in units of the strip's contrast (standard deviation): 0 for the same picture."""
+    y0, y1 = max(0, ty) + 1, min(a.shape[0], ty + b.shape[0]) - 1
+    x0, x1 = max(0, tx) + 1, min(a.shape[1], tx + b.shape[1]) - 1
+    if y1 - y0 < 4 or x1 - x0 < 8:
+        return 9.0
+    p = a[y0:y1, x0:x1].astype(np.float64)
+    q = b[y0 - ty:y1 - ty, x0 - tx:x1 - tx].astype(np.float64)
+    return float(np.abs((p - p.mean()) / (p.std() + 1e-6) - (q - q.mean()) / (q.std() + 1e-6)).mean())
+
+
+def _allowed(ty, tx, high, wide, ha, wa, hb, wb):
+    """Placements whose overlap is a long part of both strips (see BLOT_HIGH and BLOT_WIDE)."""
+    low = min(ha, hb)
+    return ((high >= BLOT_HIGH * low)[:, None]
+            & (wide >= max(BLOT_WIDE * min(wa, wb), 2 * low))[None, :])
+
+
+def _strip_match(a, b):
+    """The closest placement of strip b on strip a, b mirrored or flipped and up to 6% smaller or larger.
+    Returns (difference, turn, size of b, ty, tx), with ty, tx in pixels of a; turn and size are what was done to b."""
+    factor = min(1.0, BLOT_COARSE / min(a.shape[0], b.shape[0]))
+    small_a = resize(a, factor) if factor < 1 else a.astype(np.float32)
+    largest = [int(round(side * BLOT_SIZES[-1] * factor)) + 2 for side in b.shape]
+    fourier = (small_a.shape[0] + largest[0], small_a.shape[1] + largest[1])
+    ready = (fourier, np.fft.rfft2(small_a.astype(np.float64) - small_a.mean(), fourier), _table(small_a))
+    tries = []
+    for turn in range(4):
+        for size in BLOT_SIZES[::2]:
+            small_b = resize(turned(b, turn), size * factor)
+            if min(small_b.shape) < 2:
+                continue
+            ncc, ty, tx, high, wide = _ncc_map(small_a, small_b, ready)
+            ncc = np.where(_allowed(ty, tx, high, wide, *small_a.shape, *small_b.shape), ncc, -2)
+            y, x = np.unravel_index(int(np.argmax(ncc)), ncc.shape)
+            tries.append((float(ncc[y, x]), turn, size, ty[y] / factor, tx[x] / factor))
+    tries.sort(reverse=True)
+    best = (9.0, 0, 1.0, 0, 0)
+    if not tries or tries[0][0] < BLOT_NEAR:
+        return best
+    reach = int(np.ceil(3 / factor)) + 2
+    for likeness, turn, coarse_size, y_near, x_near in tries[:2]:
+        if likeness < BLOT_NEAR:
+            break
+        for size in BLOT_SIZES:
+            if abs(size - coarse_size) > 0.015:
+                continue
+            sized = resize(turned(b, turn), size) if size != 1 else turned(b, turn).astype(np.float32)
+            ncc, ty, tx, high, wide = _ncc_map(a, sized)
+            near = (np.abs(ty - y_near) <= reach)[:, None] & (np.abs(tx - x_near) <= reach)[None, :]
+            ncc = np.where(near & _allowed(ty, tx, high, wide, *a.shape, *sized.shape), ncc, -2)
+            y, x = np.unravel_index(int(np.argmax(ncc)), ncc.shape)
+            if ncc[y, x] > -2:
+                difference = _difference(a, sized, int(ty[y]), int(tx[x]))
+                if difference < best[0]:
+                    best = (difference, turn, size, int(ty[y]), int(tx[x]))
+    return best
+
+
+def _blot_pass(pictures):
+    """(number of blot strips, candidates). Each candidate: kind, a, b (labels), box_a, box_b (the matching parts,
+    [x0, y0, x1, y1] in pixels of each picture), difference, turn (what was done to b to match a), scale (size of
+    the part in b compared with a)."""
+    if np is None:
+        raise RuntimeError("numpy is needed")
+    strips = []
+    for label, picture in pictures:
+        picture = np.asarray(picture, np.float32)
+        factor = min(1.0, BLOT_SIDE / max(picture.shape))
+        work = resize(picture, factor) if factor < 1 else picture
+        for box in _blot_strips(work):
+            strips.append((label, factor, box, work[box[1]:box[3], box[0]:box[2]]))
+    found = []
+    for i, (label_a, fa, box_a, a) in enumerate(strips):
+        for label_b, fb, box_b, b in strips[i + 1:]:
+            if label_a == label_b and _overlap(box_a, box_b) > 0:
+                continue
+            # Compare at the same size in pixels of the stored pictures (they were resized by different factors).
+            ratio = fa / fb
+            same = resize(b, ratio) if abs(ratio - 1) > 0.005 else b
+            difference, turn, size, ty, tx = _strip_match(a, same)
+            if difference >= BLOT_MATCH:
+                continue
+            sized_h, sized_w = int(round(same.shape[0] * size)), int(round(same.shape[1] * size))
+            y0, y1 = max(0, ty), min(a.shape[0], ty + sized_h)
+            x0, x1 = max(0, tx), min(a.shape[1], tx + sized_w)
+            back = size * same.shape[1] / b.shape[1]
+            part_b = box_before_turn([(x0 - tx) / back, (y0 - ty) / back, (x1 - tx) / back, (y1 - ty) / back],
+                                     turn, b.shape[0], b.shape[1])
+            found.append({"kind": "blot strip", "a": label_a, "b": label_b,
+                          "box_a": [int(round((v + o) / fa)) for v, o in zip((x0, y0, x1, y1), box_a[:2] * 2)],
+                          "box_b": [int(round((v + o) / fb)) for v, o in zip(part_b, box_b[:2] * 2)],
+                          "difference": round(difference, 3), "turn": TURNS[turn], "scale": round(1 / size, 2)})
+    # One strip found as two rows (bands on white paper with a wide gap) gives two candidates: keep one.
+    kept = []
+    for finding in sorted(found, key=lambda f: f["difference"]):
+        for other in kept:
+            if (other["a"], other["b"], other["turn"]) == (finding["a"], finding["b"], finding["turn"]) \
+                    and _same_row(other["box_a"], finding["box_a"]) and _same_row(other["box_b"], finding["box_b"]):
+                for side in ("box_a", "box_b"):
+                    one, two = other[side], finding[side]
+                    other[side] = [min(one[0], two[0]), min(one[1], two[1]), max(one[2], two[2]), max(one[3], two[3])]
+                break
+        else:
+            kept.append(finding)
+    return len(strips), kept
+
+
+def _same_row(one, two) -> bool:
+    """Two boxes side by side at the same height (they share most of their height)."""
+    shared = min(one[3], two[3]) - max(one[1], two[1])
+    return shared >= 0.5 * min(one[3] - one[1], two[3] - two[1])
+
+
+def find_blot_repeats(pictures: list[tuple[str, "np.ndarray"]]) -> list[dict]:
+    """Blot strips (dark bands on a light strip, as in western blots and gels) shown twice. `pictures` is a list of
+    (label, grey array). See _blot_pass for the fields of each candidate."""
+    return _blot_pass(pictures)[1]
+
+
 def reader_available():
     """'pymupdf', else 'pypdf' (with pillow, as in Claude's code container), else None."""
     try:
@@ -409,19 +704,27 @@ def _pictures_pypdf(pdf: pathlib.Path):
     return pictures, info, reused, small
 
 
-def save_crops(folder: pathlib.Path, number: int, finding: dict, arrays: dict) -> str:
-    """The two matching parts side by side, as one PNG, for a person to look at."""
+def save_crops(folder: pathlib.Path, number: int, finding: dict, arrays: dict, name: str = "candidate") -> str:
+    """The two matching parts side by side, as one PNG, for a person to look at. Blot strips, which are wide,
+    are shown one above the other."""
     folder.mkdir(parents=True, exist_ok=True)
     parts = []
     for side in ("a", "b"):
         x0, y0, x1, y1 = finding[f"box_{side}"]
         picture = arrays[finding[side]]
         parts.append(picture[max(0, y0):y1, max(0, x0):x1].astype(np.float32))
-    height = max(1, min(400, max(p.shape[0] for p in parts)))
-    parts = [resize(p, height / p.shape[0])[:height] if p.size else np.zeros((height, 1)) for p in parts]
-    gap = np.full((height, 12), 255, np.float32)
-    joined = np.ascontiguousarray(np.clip(np.hstack([parts[0], gap, parts[1]]), 0, 255).astype(np.uint8))
-    path = folder / f"candidate-{number}.png"
+    if finding.get("kind") == "blot strip":
+        width = max(1, min(1200, max(p.shape[1] for p in parts)))
+        parts = [resize(p, width / p.shape[1])[:, :width] if p.size else np.zeros((1, width)) for p in parts]
+        gap = np.full((12, width), 255, np.float32)
+        joined = np.vstack([parts[0], gap, parts[1]])
+    else:
+        height = max(1, min(400, max(p.shape[0] for p in parts)))
+        parts = [resize(p, height / p.shape[0])[:height] if p.size else np.zeros((height, 1)) for p in parts]
+        gap = np.full((height, 12), 255, np.float32)
+        joined = np.hstack([parts[0], gap, parts[1]])
+    joined = np.ascontiguousarray(np.clip(joined, 0, 255).astype(np.uint8))
+    path = folder / f"{name}-{number}.png"
     try:
         from PIL import Image
         Image.fromarray(joined).save(path)
@@ -436,6 +739,7 @@ def main(argv=None) -> int:
     parser.add_argument("pdf", type=pathlib.Path)
     parser.add_argument("--json", action="store_true", help="print the result as JSON")
     parser.add_argument("--crops", type=pathlib.Path, help="save each candidate's two parts side by side here")
+    parser.add_argument("--no-blots", action="store_true", help="skip the blot-strip pass")
     args = parser.parse_args(argv)
     if np is None or reader_available() is None:
         print("figure_overlap: cannot run here: needs numpy, and pymupdf or pypdf with pillow. "
@@ -453,7 +757,20 @@ def main(argv=None) -> int:
             entry["crop"] = save_crops(args.crops, number, finding, arrays)
         findings.append(entry)
     report = {"pdf": str(args.pdf), "pictures_checked": len(pictures), "skipped_small": small,
-              "same_picture_object_on_two_pages": reused, "findings": findings, "limits": LIMITS}
+              "same_picture_object_on_two_pages": reused, "findings": findings, "limits": LIMITS,
+              "blot_check": "off" if args.no_blots else "on"}
+    blots = []
+    if not args.no_blots:
+        count, found = _blot_pass(pictures)
+        for number, finding in enumerate(found, 1):
+            entry = {"kind": finding["kind"], "a": {**info[finding["a"]], "box": finding["box_a"]},
+                     "b": {**info[finding["b"]], "box": finding["box_b"]},
+                     "difference": finding["difference"], "scale": finding["scale"], "turn": finding["turn"]}
+            if args.crops:
+                entry["crop"] = save_crops(args.crops, number, finding, arrays, name="blot-candidate")
+            blots.append(entry)
+        report["blot_strips_checked"] = count
+        report["blot_findings"] = blots
     if args.json:
         print(json.dumps(report, indent=2))
         return 0
@@ -472,6 +789,21 @@ def main(argv=None) -> int:
               + (f" Side by side: {f['crop']}" if f.get("crop") else ""))
     if len(findings) > SHOWN:
         print(f"{len(findings) - SHOWN} more candidates with fewer matching tiles: run with --json to list them.")
+    if args.no_blots:
+        print("Blot strips: not compared (--no-blots).")
+    else:
+        print(f"Blot strips: {report['blot_strips_checked']} found and compared with each other; "
+              f"candidates to look at by eye: {len(blots)}, most alike first")
+    for number, f in enumerate(blots[:SHOWN], 1):
+        a, b = f["a"], f["b"]
+        place = "inside the same picture" if (a["page"], a["picture"]) == (b["page"], b["picture"]) else ""
+        print(f"B{number}. Page {a['page']} picture {a['picture']} box {a['box']}  <->  "
+              f"page {b['page']} picture {b['picture']} box {b['box']} {place}".rstrip())
+        print(f"   blot strip; difference {f['difference']} (0 = the same picture; pairs at {BLOT_MATCH} or more "
+              f"are not listed); the second strip is {f['scale']} times the size of the first; {f['turn']}."
+              + (f" One above the other: {f['crop']}" if f.get("crop") else ""))
+    if len(blots) > SHOWN:
+        print(f"{len(blots) - SHOWN} more blot candidates: run with --json to list them.")
     for row in reused:
         print(f"Note: the same picture object is drawn on page {row['first_page']} and page {row['page']}.")
     print("Limits: " + "; ".join(LIMITS) + ".")
