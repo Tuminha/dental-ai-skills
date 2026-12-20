@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""Are two picture parts one picture shown twice? The doubt step of the figure check.
+
+Give two parts, each a picture file or a picture stored in a PDF, with a box. The check looks for the middle of the
+first part inside the second, which may be shifted, resized, mirrored or flipped, brighter or darker. It gives the mean
+grey difference (0 to 255) of the closest 90 percent of pixels, so box edges and a label do not decide it, with one
+of three words:
+
+    same       up to 4: one picture shown twice; only noise differs
+    unsure     between 4 and 7: the number does not settle it; look at the difference picture
+    different  7 or more: two different pictures
+
+It adds no detail. It only moves and resizes what is there and rescales its grey levels.
+
+Usage:
+    python3 pixel_check.py FIRST X0,Y0,X1,Y1 SECOND X0,Y0,X1,Y1 [--out DIFFERENCE.png] [--json]
+
+FIRST and SECOND are a picture file (PNG, TIFF, JPEG), or PAPER.pdf:PAGE:PICTURE for a picture stored in a PDF,
+numbered as figure_overlap.py prints it ("page 7 picture 2"). Boxes are in pixels of that picture; "all" takes the
+whole picture. Needs numpy and pillow, and pymupdf or pypdf to read a PDF.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import pathlib
+import sys
+
+try:
+    import numpy as np
+except ImportError:  # the CLI prints the reason
+    np = None
+
+SAME = 4.0        # a difference up to this is one picture shown twice
+DIFFERENT = 7.0   # a difference of this or more is two different pictures
+WORK = 600        # the first part is compared at most this many pixels on its longer side, the second at the same scale
+COARSE = 160      # the first search runs with the first part at most this many pixels on its longer side
+STEPS = 41        # the first search tries at most this many shifts along each side
+TRIM = 0.1        # the first part's middle, without this share of its height and width at each edge, is
+                  # looked for inside the second part: hand-drawn box edges often hold other things
+SIZES = (0.94, 0.97, 1.0, 1.03, 1.06)  # tried around the second part's own size and around the first part's size
+KEEP = 4          # alignments (turn and size) carried from the first search to the fine one
+FINE = 0.03       # the fine search walks the width up and down from there by up to this share, then one pixel
+SHARE = 0.9       # the difference is the mean of the closest 90 percent of pixels: the 10 percent that differ
+                  # most (box edges, a label, a line) do not decide it
+FLAT = 4.0        # a part with less contrast than this (standard deviation, grey levels) has too little detail
+MIN_SIDE = 6      # a box must keep at least this many pixels each way
+TURNS = {0: "not turned", 1: "mirrored left-right", 2: "mirrored top-bottom", 3: "turned 180 degrees"}
+MEANING = {
+    "same": "One picture shown twice: after lining up, the two parts differ only by noise.",
+    "unsure": "The number does not settle it. Look at the difference picture: text, labels or arrows inside a box "
+              "raise the number, so draw boxes without them and run again.",
+    "different": "Two different pictures: the parts differ in their detail, not only in noise.",
+    "flat": "Too little detail to compare: a part is nearly blank.",
+}
+LIMITS = [
+    "The limits 4 and 7 were set after looking at 9 pairs from 4 papers, so they are not yet tested: 4 blot strips "
+    "shown twice scored 0.9 to 1.9, 3 pairs of different blot strips 9.4 to 15.3, a histogram shown twice with other "
+    "printed numbers 2.5, and two flow plots that overlap in part 6.5.",
+    "It looks for the middle of the first box (80 percent of each side) inside the second box. A repeated part "
+    "inside a larger box can score as unsure or different: draw boxes on the part that may repeat, the second a "
+    "little larger than the first.",
+    "The 10 percent of pixels that differ most do not count, so a small change inside a copy (one pasted band, an "
+    "erased speck) can still give same. Look at the difference picture for a dark spot.",
+    "Changes other than a shift, a resize (by up to about 9 percent, or to the size of the first box), a mirror or "
+    "flip and a straight brightness and contrast change raise the number: a turn by 90 degrees, a curve, a filter.",
+    "A copy saved again with strong compression, or read from a small printed picture, scores higher than a clean "
+    "copy: use the largest original picture you have.",
+]
+
+
+class BoxError(ValueError):
+    """A box or picture the check cannot use; the CLI prints it and exits with 2."""
+
+
+def _resize(picture, high: int, wide: int):
+    from PIL import Image
+    return np.asarray(Image.fromarray(np.ascontiguousarray(picture, np.float32)).resize((wide, high), Image.BILINEAR),
+                      np.float32)
+
+
+def _turned(picture, turn: int):
+    return [picture, picture[:, ::-1], picture[::-1, :], picture[::-1, ::-1]][turn]
+
+
+def _cut(picture, box):
+    h, w = picture.shape
+    if box is None:
+        return picture
+    x0, y0, x1, y1 = max(0, box[0]), max(0, box[1]), min(w, box[2]), min(h, box[3])
+    if x1 - x0 < MIN_SIDE or y1 - y0 < MIN_SIDE:
+        raise BoxError(f"box {list(box)} leaves less than {MIN_SIDE} x {MIN_SIDE} pixels inside a picture of "
+                       f"{w} x {h} pixels")
+    return picture[y0:y1, x0:x1]
+
+
+def _matched(template, window):
+    """The window's grey levels rescaled to the template's mean and spread."""
+    return (window - window.mean()) / (window.std() + 1e-6) * template.std() + template.mean()
+
+
+def _score(template, window, share: float = 1.0) -> float:
+    """Mean grey difference of the closest `share` of pixels, after the window is rescaled to the template."""
+    d = np.abs(template - _matched(template, window)).ravel()
+    if share < 1.0:
+        k = max(1, int(share * d.size))
+        d = np.partition(d, k - 1)[:k]
+    return float(d.mean())
+
+
+def _search(template, field, steps=(1, 1), around=None, reach: int = 0, share: float = 1.0):
+    """(difference, y, x) of the best place for the template inside the field."""
+    th, tw = template.shape
+    best = (math.inf, 0, 0)
+    ys, xs = range(0, field.shape[0] - th + 1, steps[0]), range(0, field.shape[1] - tw + 1, steps[1])
+    if around is not None:
+        ys = range(max(0, around[0] - reach), min(field.shape[0] - th, around[0] + reach) + 1)
+        xs = range(max(0, around[1] - reach), min(field.shape[1] - tw, around[1] + reach) + 1)
+    for y in ys:
+        for x in xs:
+            e = _score(template, field[y:y + th, x:x + tw], share)
+            if e < best[0]:
+                best = (e, y, x)
+    return best
+
+
+def _small(n: int, factor: float) -> int:
+    return max(1, round(n * factor))
+
+
+def align(a, b):
+    """Look for the middle of part a inside part b, turned, resized and shifted. Returns (result, a's middle, the
+    matching place of b with a's grey levels), or (result, None, None) when a part has too little detail. Sizes and
+    shifts in the result are in pixels of a."""
+    work = min(1.0, WORK / max(a.shape))
+    a_w = _resize(a, max(MIN_SIDE, round(a.shape[0] * work)), max(MIN_SIDE, round(a.shape[1] * work)))
+    b_w = _resize(b, max(MIN_SIDE, round(b.shape[0] * work)), max(MIN_SIDE, round(b.shape[1] * work)))
+    empty = {"difference": None, "verdict": "unsure", "meaning": MEANING["flat"], "turn": None,
+             "second_resized": None, "shift": None, "compared": None}
+    if a_w.std() < FLAT or b_w.std() < FLAT:
+        return empty, None, None
+    my, mx = max(1, round(TRIM * a_w.shape[0])), max(1, round(TRIM * a_w.shape[1]))
+    template = a_w[my:a_w.shape[0] - my, mx:a_w.shape[1] - mx]
+    if template.std() < FLAT:
+        return empty, None, None
+    coarse = min(1.0, COARSE / max(a_w.shape))
+    t_c = _resize(template, _small(template.shape[0], coarse), _small(template.shape[1], coarse))
+    tried = []
+    for turn in TURNS:
+        t = _turned(b_w, turn)
+        for wide0, high0 in {(1.0, 1.0), (a_w.shape[1] / t.shape[1], a_w.shape[0] / t.shape[0])}:
+            for size in SIZES:
+                high, wide = round(t.shape[0] * high0 * size), round(t.shape[1] * wide0 * size)
+                if high < template.shape[0] or wide < template.shape[1]:
+                    continue
+                field = _resize(t, max(t_c.shape[0], _small(high, coarse)), max(t_c.shape[1], _small(wide, coarse)))
+                steps = tuple(max(1, math.ceil((f - n + 1) / STEPS)) for f, n in zip(field.shape, t_c.shape))
+                e, y, x = _search(t_c, field, steps)
+                tried.append((e, turn, high, wide, y, x, steps))
+    if not tried:
+        raise BoxError("the second box is smaller than the middle of the first, even resized by 6 percent: "
+                       "draw the second box a little larger than the first")
+    kept, seen = [], set()
+    for e, turn, high, wide, y, x, steps in sorted(tried):
+        if (turn, high, wide) not in seen and len(kept) < KEEP:
+            seen.add((turn, high, wide))
+            kept.append((turn, high, wide, y, x, steps))
+    best = None
+    for turn, high, wide, y, x, steps in kept:
+        t = _turned(b_w, turn)
+        reach = math.ceil(max(steps) / coarse) + math.ceil(1 / coarse) + 2
+
+        def fit(w, place, near):
+            h = round(high * w / wide)
+            if h < template.shape[0] or w < template.shape[1]:
+                return (math.inf, 0, 0, None)
+            field = _resize(t, h, w)
+            return (*_search(template, field, around=place, reach=near), field)
+
+        w, here = wide, fit(wide, (round(y / coarse), round(x / coarse)), reach)
+        step = max(1, math.ceil(FINE * wide))
+        while here[3] is not None:
+            moved = False
+            for nxt in (w - step, w + step):
+                scale = nxt / w
+                there = fit(nxt, (round(here[1] * scale), round(here[2] * scale)), 2 + math.ceil(abs(nxt - w) / 2))
+                if there[0] < here[0]:
+                    w, here, moved = nxt, there, True
+                    break
+            if not moved:
+                if step == 1:
+                    break
+                step = max(1, step // 2)
+        if here[3] is None:
+            continue
+        e, fy, fx = _search(template, here[3], around=(here[1], here[2]), reach=2, share=SHARE)
+        if best is None or e < best[0]:
+            best = (e, turn, here[3], fy, fx)
+    if best is None:
+        raise BoxError("no place in the second box could hold the middle of the first: draw the second box a little "
+                       "larger than the first")
+    e, turn, field, fy, fx = best
+    th, tw = template.shape
+    window = _matched(template, field[fy:fy + th, fx:fx + tw])
+    verdict = "same" if e <= SAME else "different" if e >= DIFFERENT else "unsure"
+    t_shape = _turned(b_w, turn).shape
+    result = {"difference": round(e, 1), "verdict": verdict, "meaning": MEANING[verdict], "turn": TURNS[turn],
+              "second_resized": [round(field.shape[1] / t_shape[1], 3), round(field.shape[0] / t_shape[0], 3)],
+              "shift": [round((fx - mx) / work), round((fy - my) / work)],
+              "compared": [round(tw / work), round(th / work)]}
+    return result, template, window
+
+
+def check(first, box_a, second, box_b) -> dict:
+    """Compare part box_a of picture `first` with part box_b of picture `second` (grey arrays; boxes [x0, y0, x1, y1]
+    in pixels, or None for the whole picture). Returns difference, verdict ('same', 'unsure' or 'different'),
+    meaning, turn, second_resized ([wide, high] factors that fit the second part to the first), shift ([x, y]) and
+    compared ([wide, high] of the shared area)."""
+    a = _cut(np.asarray(first, np.float32), box_a)
+    b = _cut(np.asarray(second, np.float32), box_b)
+    return align(a, b)[0]
+
+
+def _pdf_picture(pdf: pathlib.Path, page: int, index: int):
+    try:
+        import pymupdf
+    except ImportError:
+        pymupdf = None
+    if pymupdf is not None:
+        doc = pymupdf.open(pdf)
+        if not 1 <= page <= len(doc):
+            raise BoxError(f"{pdf.name} has {len(doc)} pages, not page {page}")
+        images = doc[page - 1].get_images(full=True)
+        if not 1 <= index <= len(images):
+            raise BoxError(f"page {page} of {pdf.name} stores {len(images)} pictures, not picture {index}")
+        pix = pymupdf.Pixmap(doc, images[index - 1][0])
+        if pix.alpha:
+            pix = pymupdf.Pixmap(pix, 0)
+        if pix.colorspace is None:
+            raise BoxError(f"page {page} picture {index} of {pdf.name} is a mask, not a picture")
+        if pix.n != 1:
+            if pix.colorspace.n not in (1, 3):
+                pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+            pix = pymupdf.Pixmap(pymupdf.csGRAY, pix)
+        rows = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)
+        return rows[:, :pix.width].astype(np.float32)
+    import pypdf
+    pages = pypdf.PdfReader(str(pdf)).pages
+    if not 1 <= page <= len(pages):
+        raise BoxError(f"{pdf.name} has {len(pages)} pages, not page {page}")
+    images = list(pages[page - 1].images)
+    if not 1 <= index <= len(images):
+        raise BoxError(f"page {page} of {pdf.name} stores {len(images)} pictures, not picture {index}")
+    return np.asarray(images[index - 1].image.convert("L"), np.float32)
+
+
+def read_part(spec: str):
+    """(label, grey array) for a picture file, or for PAPER.pdf:PAGE:PICTURE."""
+    parts = spec.rsplit(":", 2)
+    if len(parts) == 3 and parts[0].lower().endswith(".pdf") and parts[1].isdigit() and parts[2].isdigit():
+        pdf, page, index = pathlib.Path(parts[0]), int(parts[1]), int(parts[2])
+        if not pdf.is_file():
+            raise BoxError(f"no file {pdf}")
+        return f"{pdf.name} page {page} picture {index}", _pdf_picture(pdf, page, index)
+    path = pathlib.Path(spec)
+    if not path.is_file():
+        raise BoxError(f"no file {path}")
+    from PIL import Image
+    with Image.open(path) as image:
+        if image.mode.startswith("I;16"):
+            return path.name, np.asarray(image, np.float32) / 257.0
+        if image.mode in ("I", "F"):
+            grey = np.asarray(image, np.float32)
+            return path.name, (grey - grey.min()) / max(1e-6, float(grey.max() - grey.min())) * 255.0
+        return path.name, np.asarray(image.convert("L"), np.float32)
+
+
+def read_box(text: str):
+    if text.strip().lower() == "all":
+        return None
+    try:
+        box = [int(round(float(v))) for v in text.split(",")]
+    except ValueError:
+        box = []
+    if len(box) != 4 or box[0] >= box[2] or box[1] >= box[3]:
+        raise BoxError(f"box {text!r} must be X0,Y0,X1,Y1 with X0 < X1 and Y0 < Y1, or all")
+    return box
+
+
+def save_difference(path: pathlib.Path, p, q, result: dict) -> None:
+    """The first part, the second part lined up, and their difference x3 (dark = differ), one under the other.
+    Small parts are enlarged by repeating pixels, which adds no detail."""
+    from PIL import Image, ImageDraw
+    times = max(1, min(6, 600 // p.shape[1]))
+    rows = [p, q, 255 - np.clip(np.abs(p - q) * 3, 0, 255)]
+    rows = [np.repeat(np.repeat(np.clip(r, 0, 255), times, 0), times, 1).astype(np.uint8) for r in rows]
+    h, w = rows[0].shape
+    picture = Image.new("L", (max(w, 560) + 20, 3 * (h + 8) + 34), 255)
+    note = (f"first, second lined up, difference x3 (dark = differ): {result['difference']} = {result['verdict']}"
+            + (f"; enlarged {times}x by repeating pixels" if times > 1 else ""))
+    ImageDraw.Draw(picture).text((10, 8), note, fill=0)
+    for n, row in enumerate(rows):
+        picture.paste(Image.fromarray(row), (10, 30 + n * (h + 8)))
+    picture.save(path)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("first", help="picture file, or PAPER.pdf:PAGE:PICTURE")
+    parser.add_argument("first_box", help="X0,Y0,X1,Y1 in pixels of that picture, or all")
+    parser.add_argument("second", help="picture file, or PAPER.pdf:PAGE:PICTURE")
+    parser.add_argument("second_box", help="X0,Y0,X1,Y1 in pixels of that picture, or all")
+    parser.add_argument("--out", type=pathlib.Path, help="save the two parts and their difference here (PNG)")
+    parser.add_argument("--json", action="store_true", help="print the result as JSON")
+    args = parser.parse_args(argv)
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        PIL = None  # noqa: N806
+    if np is None or PIL is None:
+        print("pixel_check: cannot run here: needs numpy and pillow. Compare the two parts by eye at the largest "
+              "size you have and say so in the report.", file=sys.stderr)
+        return 2
+    try:
+        label_a, first = read_part(args.first)
+        label_b, second = read_part(args.second)
+        a = _cut(first, read_box(args.first_box))
+        b = _cut(second, read_box(args.second_box))
+        result, p, q = align(a, b)
+    except (BoxError, OSError) as exc:
+        print(f"pixel_check: {exc}", file=sys.stderr)
+        return 2
+    result = {"first": label_a, "first_box": args.first_box, "second": label_b, "second_box": args.second_box,
+              **result, "limits": LIMITS}
+    if args.out and p is not None:
+        save_difference(args.out, p, q, result)
+    if args.json:
+        print(json.dumps(result, indent=1))
+        return 0
+    if result["difference"] is None:
+        print(f"{label_a} {args.first_box} and {label_b} {args.second_box}: unsure. {result['meaning']}")
+    else:
+        print(f"{label_a} {args.first_box} and {label_b} {args.second_box}: difference {result['difference']} of "
+              f"255 = {result['verdict']}. {result['meaning']}")
+        print(f"Second part {result['turn']}, resized {result['second_resized'][0]} x wide and "
+              f"{result['second_resized'][1]} x high, shifted {result['shift']}, compared {result['compared']} pixels.")
+    print("Limits: " + " ".join(LIMITS))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

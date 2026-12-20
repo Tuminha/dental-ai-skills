@@ -1845,6 +1845,188 @@ def test_figure_overlap_names_the_blot_limits() -> None:
             fail(f"{name} still says that the check skips western-blot lanes")
 
 
+PIXEL_SCRIPT = "research-critic/scripts/pixel_check.py"
+
+
+def load_pixel_check():
+    try:
+        import numpy  # noqa: F401
+        import PIL  # noqa: F401
+    except ImportError as exc:
+        raise Skip(f"needs numpy and pillow ({exc})")
+    keep = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec = importlib.util.spec_from_file_location("pixel_check_under_test", ROOT / PIXEL_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+def _on_paper(strip, top: int, left: int):
+    """A strip on white paper, and its box [x0, y0, x1, y1] grown by 5 pixels: boxes are drawn by hand, not exactly."""
+    import numpy as np
+    page = np.full((strip.shape[0] + top + 20, strip.shape[1] + left + 20), 255, np.uint8)
+    page[top:top + strip.shape[0], left:left + strip.shape[1]] = strip
+    return page, [left - 5, top - 5, left + strip.shape[1] + 5, top + strip.shape[0] + 5]
+
+
+def _squeeze(picture, wide: float):
+    """The picture made narrower by `wide`, height kept, written here apart from the script."""
+    import numpy as np
+    w = picture.shape[1]
+    xs = np.linspace(0, w - 1, int(round(w * wide)))
+    return np.array([np.interp(xs, np.arange(w), row) for row in picture.astype(float)]).astype(np.uint8)
+
+
+def test_pixel_check_calls_a_changed_copy_the_same_picture() -> None:
+    """One strip shown twice. The copy is brighter, has less contrast, is 4 percent larger, sits elsewhere in its box
+    and has fresh grain on top, as after a new JPEG save. The check calls it the same picture."""
+    import numpy as np
+    pc = load_pixel_check()
+    strip = _blot_strip(31)
+    grain = np.random.default_rng(5).normal(0, 1.5, _enlarge(strip, 1.04).shape)
+    copy = np.clip(_enlarge(strip, 1.04).astype(float) * 0.8 + 40 + grain, 0, 255).astype(np.uint8)
+    first, box_a = _on_paper(strip, 20, 30)
+    second, box_b = _on_paper(copy, 12, 18)
+    result = pc.check(first, box_a, second, box_b)
+    if result["verdict"] != "same" or result["difference"] > pc.SAME:
+        fail(f"a changed copy of one strip must be called the same picture, got {result!r}")
+
+
+def test_pixel_check_calls_different_strips_different() -> None:
+    """Two strips with other bands are called different. Two strips with the same band layout but their own grain,
+    specks and band darkness, as two blots of one experiment, are never called the same picture."""
+    pc = load_pixel_check()
+    first, box_a = _on_paper(_blot_strip(31), 20, 30)
+    other, box_b = _on_paper(_blot_strip(32), 20, 30)
+    twin, box_c = _on_paper(_blot_strip(31, texture=77), 20, 30)
+    result = pc.check(first, box_a, other, box_b)
+    if result["verdict"] != "different" or result["difference"] < pc.DIFFERENT:
+        fail(f"two strips with other bands must be called different, got {result!r}")
+    result = pc.check(first, box_a, twin, box_c)
+    if result["verdict"] == "same":
+        fail(f"two blots with one band layout but their own grain must not be called the same picture, got {result!r}")
+
+
+def test_pixel_check_finds_a_mirrored_copy_and_names_the_turn() -> None:
+    """A copy mirrored left-right is the same picture, and the result says it was mirrored."""
+    pc = load_pixel_check()
+    strip = _blot_strip(33)
+    first, box_a = _on_paper(strip, 20, 30)
+    second, box_b = _on_paper(strip[:, ::-1], 20, 30)
+    result = pc.check(first, box_a, second, box_b)
+    if result["verdict"] != "same" or result["turn"] != "mirrored left-right":
+        fail(f"a mirrored copy must be the same picture, mirrored left-right, got {result!r}")
+
+
+def test_pixel_check_fits_a_copy_printed_narrower() -> None:
+    """A copy printed 20 percent narrower, height kept, is the same picture; the result says the second part was
+    widened by about 1.25 to fit the first."""
+    pc = load_pixel_check()
+    strip = _blot_strip(34)
+    first, box_a = _on_paper(strip, 20, 30)
+    second, box_b = _on_paper(_squeeze(strip, 0.8), 20, 30)
+    result = pc.check(first, box_a, second, box_b)
+    wide, high = result["second_resized"]
+    if result["verdict"] != "same" or abs(wide - 1.25) > 0.08 or abs(high - 1.0) > 0.08:
+        fail(f"a copy printed 20 percent narrower must be the same picture, widened about 1.25, got {result!r}")
+
+
+def test_pixel_check_says_unsure_on_a_part_without_detail() -> None:
+    """Two nearly blank parts carry no detail to compare: the check says unsure, never same."""
+    import numpy as np
+    pc = load_pixel_check()
+    blank = np.full((80, 300), 250, np.uint8)
+    blank[40, 100] = 245
+    result = pc.check(blank, [10, 10, 290, 70], blank.copy(), [10, 10, 290, 70])
+    if result["verdict"] != "unsure":
+        fail(f"blank parts must give unsure, got {result!r}")
+
+
+def test_pixel_check_cli_reads_picture_files_and_saves_the_difference() -> None:
+    """End to end on two PNG files: --json prints the result and --out saves the first part, the second part and
+    their difference, one under the other."""
+    from PIL import Image
+    pc = load_pixel_check()
+    strip = _blot_strip(35)
+    first, box_a = _on_paper(strip, 20, 30)
+    second, box_b = _on_paper(strip, 25, 40)
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b, out = (pathlib.Path(tmp) / name for name in ("a.png", "b.png", "difference.png"))
+        Image.fromarray(first).save(a)
+        Image.fromarray(second).save(b)
+        done = run([sys.executable, PIXEL_SCRIPT, str(a), ",".join(map(str, box_a)), str(b),
+                    ",".join(map(str, box_b)), "--out", str(out), "--json"])
+        result = json.loads(done.stdout)
+        for key in ("difference", "verdict", "meaning", "turn", "second_resized", "shift", "compared", "first",
+                    "second", "limits"):
+            if key not in result:
+                fail(f"pixel_check --json must give {key!r}, got {sorted(result)!r}")
+        if result["verdict"] != "same" or result["difference"] > pc.SAME:
+            fail(f"the same strip in two files must be the same picture, got {result!r}")
+        if not out.exists() or Image.open(out).height < 3 * result["compared"][1]:
+            fail("--out must save the two parts and their difference, one under the other")
+
+
+def test_pixel_check_reads_a_picture_stored_in_a_pdf() -> None:
+    """PAPER.pdf:PAGE:PICTURE reads a picture the PDF stores, numbered as figure_overlap.py numbers it, also one
+    under 100 pixels high, which figure_overlap.py skips."""
+    import numpy as np
+    load_pixel_check()
+    pymupdf = _pymupdf_for_test_pdfs()
+    strip = _blot_strip(36, h=40)
+    first, box_a = _on_paper(strip, 20, 30)
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        doc = pymupdf.open()
+        for pictures in (((_tissue(3, 200, 200), (72, 72, 272, 272)), (first, (72, 300, 472, 380))),
+                         ((strip, (72, 72, 472, 112)),)):
+            page = doc.new_page()
+            for picture, rect in pictures:
+                pix = pymupdf.Pixmap(pymupdf.csGRAY, picture.shape[1], picture.shape[0],
+                                     np.ascontiguousarray(picture).tobytes(), False)
+                page.insert_image(pymupdf.Rect(*rect), pixmap=pix)
+        doc.save(pdf)
+        done = run([sys.executable, PIXEL_SCRIPT, f"{pdf}:1:2", ",".join(map(str, box_a)), f"{pdf}:2:1",
+                    f"0,0,{strip.shape[1]},{strip.shape[0]}", "--json"])
+        result = json.loads(done.stdout)
+        if result["verdict"] != "same" or result["first"] != f"{pdf.name} page 1 picture 2":
+            fail(f"page 1 picture 2 and page 2 picture 1 hold the same strip, got {result!r}")
+
+
+def test_pixel_check_refuses_a_box_outside_the_picture() -> None:
+    """A box outside the picture stops with a plain message and exit code 2, not a Python error."""
+    from PIL import Image
+    load_pixel_check()
+    first, box_a = _on_paper(_blot_strip(37), 20, 30)
+    with tempfile.TemporaryDirectory() as tmp:
+        a = pathlib.Path(tmp) / "a.png"
+        Image.fromarray(first).save(a)
+        done = subprocess.run([sys.executable, PIXEL_SCRIPT, str(a), ",".join(map(str, box_a)), str(a),
+                               "5000,5000,5100,5050"], cwd=ROOT, capture_output=True, text=True)
+        if done.returncode != 2 or "box" not in done.stderr or "Traceback" in done.stderr:
+            fail(f"a box outside the picture must exit 2 with a message about the box, got {done.returncode} "
+                 f"{done.stderr!r}")
+
+
+def test_research_critic_has_a_doubt_step() -> None:
+    """Phase 6B, the README and TESTING.md describe the doubt step: largest original picture, pixel_check.py, its
+    three words with their limits, no tool that adds detail, and the number over a model's look."""
+    pc = load_pixel_check()
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    for needed in ("scripts/pixel_check.py", "largest", "adds detail", "unsure", f"{pc.SAME:g}", f"{pc.DIFFERENT:g}",
+                   "the number decides"):
+        if needed.lower() not in phase.lower():
+            fail(f"Phase 6B must describe the doubt step with {needed!r}")
+    for name in ("README.md", "TESTING.md"):
+        if "pixel_check.py" not in (ROOT / name).read_text(encoding="utf-8"):
+            fail(f"{name} must name pixel_check.py")
+
+
 def test_iasella_example_interval() -> None:
     """The example's CI is the calculator's Welch interval, and its note states n per group, the method and df."""
     data = json.loads((ROOT / "examples" / "iasella-statistical-forensics-report-data.json").read_text(encoding="utf-8"))
@@ -3900,6 +4082,15 @@ TESTS = [
     test_figure_overlap_keeps_swapped_blot_strips_apart,
     test_figure_overlap_reports_blot_strips_in_json_and_text,
     test_figure_overlap_names_the_blot_limits,
+    test_pixel_check_calls_a_changed_copy_the_same_picture,
+    test_pixel_check_calls_different_strips_different,
+    test_pixel_check_finds_a_mirrored_copy_and_names_the_turn,
+    test_pixel_check_fits_a_copy_printed_narrower,
+    test_pixel_check_says_unsure_on_a_part_without_detail,
+    test_pixel_check_cli_reads_picture_files_and_saves_the_difference,
+    test_pixel_check_reads_a_picture_stored_in_a_pdf,
+    test_pixel_check_refuses_a_box_outside_the_picture,
+    test_research_critic_has_a_doubt_step,
 ]
 
 
