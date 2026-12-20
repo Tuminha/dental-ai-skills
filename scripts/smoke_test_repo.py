@@ -1294,6 +1294,39 @@ def test_figure_overlap_finds_a_mirrored_copy() -> None:
         fail(f"expected one left-right mirrored copy, got {found!r}")
 
 
+def _box_covers(box, truth, share: float = 0.6) -> bool:
+    x0, y0, x1, y1 = max(box[0], truth[0]), max(box[1], truth[1]), min(box[2], truth[2]), min(box[3], truth[3])
+    return max(0, x1 - x0) * max(0, y1 - y0) >= share * (truth[2] - truth[0]) * (truth[3] - truth[1])
+
+
+def _turned_copy_found(fo, turn_copy, labels) -> None:
+    """A 160 x 160 field of Figure 1a pasted into Figure 1d after `turn_copy`: one finding, right turn, right boxes."""
+    first, second = _tissue(11, 260, 300), _tissue(12, 280, 260)
+    second[60:220, 40:200] = turn_copy(first[50:210, 100:260])
+    found = fo.find_repeats([("Figure 1a", first), ("Figure 1d", second)])
+    if len(found) != 1 or found[0]["turn"] not in labels:
+        fail(f"expected one copy {labels}, got {found!r}")
+    f = found[0]
+    truth = {"Figure 1a": [100, 50, 260, 210], "Figure 1d": [40, 60, 200, 220]}
+    if not (_box_covers(f["box_a"], truth[f["a"]]) and _box_covers(f["box_b"], truth[f["b"]])):
+        fail(f"the boxes miss the copied field: {f!r}")
+
+
+def test_figure_overlap_finds_a_copy_turned_90_degrees() -> None:
+    import numpy as np
+    fo = load_figure_overlap()
+    either = ("turned 90 degrees to the left", "turned 90 degrees to the right")
+    _turned_copy_found(fo, lambda part: np.rot90(part, 1), either)
+    _turned_copy_found(fo, lambda part: np.rot90(part, 3), either)
+
+
+def test_figure_overlap_finds_a_copy_turned_90_degrees_and_mirrored() -> None:
+    import numpy as np
+    fo = load_figure_overlap()
+    _turned_copy_found(fo, lambda part: part.T.copy(), ("turned 90 degrees and mirrored",))
+    _turned_copy_found(fo, lambda part: np.rot90(part, 2).T.copy(), ("turned 90 degrees the other way and mirrored",))
+
+
 def test_figure_overlap_finds_a_repeat_inside_one_picture() -> None:
     fo = load_figure_overlap()
     panel = _tissue(5, 280, 400)
@@ -1424,6 +1457,19 @@ def test_figure_overlap_marks_graphics_apart_from_photos() -> None:
         fail(f"a repeated label must be marked graphic, got {found!r}")
     if found[0]["looks_like"] != "photo":
         fail("photos come first in the list")
+
+
+def test_figure_overlap_names_the_small_area_limit() -> None:
+    """A known-answer test missed most planted copies of a small area: the script, Phase 6B and README say so."""
+    fo = load_figure_overlap()
+    if not any("small" in line and "area" in line for line in fo.LIMITS):
+        fail("the script's Limits line must say that a small repeated area can be missed")
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for name, text in (("Phase 6B", phase), ("README", readme)):
+        if "small repeated area" not in text:
+            fail(f"{name} must name the small-area limit of the figure check")
 
 
 def test_figure_overlap_reads_a_pdf_and_names_pages() -> None:
@@ -3551,6 +3597,8 @@ TESTS = [
     test_research_critic_has_a_figure_check,
     test_figure_overlap_finds_a_crop_shown_again_at_another_magnification,
     test_figure_overlap_finds_a_mirrored_copy,
+    test_figure_overlap_finds_a_copy_turned_90_degrees,
+    test_figure_overlap_finds_a_copy_turned_90_degrees_and_mirrored,
     test_figure_overlap_finds_a_repeat_inside_one_picture,
     test_figure_overlap_stays_quiet_on_different_pictures_and_charts,
     test_figure_overlap_ignores_a_symmetric_object,
@@ -3559,6 +3607,7 @@ TESTS = [
     test_figure_overlap_drops_parts_alike_only_in_coarse_shape,
     test_figure_overlap_scores_a_true_copy_near_one,
     test_figure_overlap_marks_graphics_apart_from_photos,
+    test_figure_overlap_names_the_small_area_limit,
     test_figure_overlap_reads_a_pdf_and_names_pages,
     test_figure_overlap_text_lists_at_most_ten_candidates,
     test_figure_overlap_reads_a_pdf_with_pypdf_and_pillow,

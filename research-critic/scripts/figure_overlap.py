@@ -40,9 +40,12 @@ MIN_TILES = 10       # a candidate needs at least this many matching tiles
 SHOWN = 10           # the text output lists this many candidates; --json lists all
 TABLES, BITS, CAP = 8, 16, 200
 MIN_SIDE = 100
-TURNS = {0: "not turned", 1: "mirrored left-right", 2: "mirrored top-bottom", 3: "turned 180 degrees"}
-LIMITS = ["turns by 90 degrees are not checked",
-          "very simple patterns (straight edges, lines, stripes, plain bands, tissue edges) are skipped",
+TURNS = {0: "not turned", 1: "mirrored left-right", 2: "mirrored top-bottom", 3: "turned 180 degrees",
+         4: "turned 90 degrees to the left", 5: "turned 90 degrees to the right", 6: "turned 90 degrees and mirrored",
+         7: "turned 90 degrees the other way and mirrored"}
+UNDO = {TURNS[4]: TURNS[5], TURNS[5]: TURNS[4]}  # the turn that brings b back to a; every other turn undoes itself
+LIMITS = ["very simple patterns (straight edges, lines, stripes, plain bands, tissue edges) are skipped",
+          "a small repeated area (under about a quarter of the picture's shorter side) is often missed",
           "strong changes of contrast or colour can hide a repeat",
           f"pictures smaller than {MIN_SIDE} px are skipped",
           "figures drawn as vector graphics (most charts) are not pictures and are not checked",
@@ -105,7 +108,27 @@ def tiles(picture, step: int):
 
 
 def turned(picture, turn: int):
-    return [picture, picture[:, ::-1], picture[::-1, :], picture[::-1, ::-1]][turn]
+    if turn < 4:
+        return [picture, picture[:, ::-1], picture[::-1, :], picture[::-1, ::-1]][turn]
+    return [np.rot90(picture, 1), np.rot90(picture, 3), picture.T, picture[::-1, ::-1].T][turn - 4]
+
+
+def box_before_turn(box, turn: int, h: int, w: int):
+    """A box [x0, y0, x1, y1] in the turned picture, given back in the picture of h x w pixels before the turn."""
+    x0, y0, x1, y1 = box
+    if turn in (1, 3):
+        x0, x1 = w - x1, w - x0
+    if turn in (2, 3):
+        y0, y1 = h - y1, h - y0
+    if turn == 4:      # turned left: a turned row is an original column counted from the right
+        return [w - y1, x0, w - y0, x1]
+    if turn == 5:      # turned right: a turned column is an original row counted from the bottom
+        return [y0, h - x1, y1, h - x0]
+    if turn == 6:
+        return [y0, x0, y1, x1]
+    if turn == 7:
+        return [w - y1, h - x1, w - y0, h - x0]
+    return [x0, y0, x1, y1]
 
 
 def find_repeats(pictures: list[tuple[str, "np.ndarray"]]) -> list[dict]:
@@ -218,12 +241,8 @@ def find_repeats(pictures: list[tuple[str, "np.ndarray"]]) -> list[dict]:
 def _candidate(norm, a, b, turn, level, qis, dis, qx, qy, dx_of, dy_of, count):
     (label_a, pic_a, fa), (label_b, pic_b, fb) = norm[a], norm[b]
     h, w = pic_a.shape
-    x0, x1 = qx[qis].min(), qx[qis].max() + TILE
-    y0, y1 = qy[qis].min(), qy[qis].max() + TILE
-    if turn in (1, 3):
-        x0, x1 = w - x1, w - x0
-    if turn in (2, 3):
-        y0, y1 = h - y1, h - y0
+    x0, y0, x1, y1 = box_before_turn([qx[qis].min(), qy[qis].min(), qx[qis].max() + TILE, qy[qis].max() + TILE],
+                                     int(turn), h, w)
     scale_level = 1 / LEVELS[level]
     bx0, by0 = dx_of[dis].min(), dy_of[dis].min()
     bx1, by1 = dx_of[dis].max() + TILE * scale_level, dy_of[dis].max() + TILE * scale_level
@@ -293,11 +312,9 @@ def _overlap(one, two) -> float:
 
 def _same_finding(one, two) -> bool:
     """The same repeat is found from both sides and at neighbouring sizes: keep it once."""
-    if one["turn"] != two["turn"]:
-        return False
-    straight = (one["a"] == two["a"] and one["b"] == two["b"]
+    straight = (one["turn"] == two["turn"] and one["a"] == two["a"] and one["b"] == two["b"]
                 and _overlap(one["box_a"], two["box_a"]) > 0.3 and _overlap(one["box_b"], two["box_b"]) > 0.3)
-    crossed = (one["a"] == two["b"] and one["b"] == two["a"]
+    crossed = (UNDO.get(one["turn"], one["turn"]) == two["turn"] and one["a"] == two["b"] and one["b"] == two["a"]
                and _overlap(one["box_a"], two["box_b"]) > 0.3 and _overlap(one["box_b"], two["box_a"]) > 0.3)
     return straight or crossed
 
