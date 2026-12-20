@@ -1923,6 +1923,22 @@ def test_pixel_check_finds_a_mirrored_copy_and_names_the_turn() -> None:
         fail(f"a mirrored copy must be the same picture, mirrored left-right, got {result!r}")
 
 
+def test_pixel_check_finds_a_copy_turned_90_degrees() -> None:
+    """A tissue field pasted after a quarter turn, with or without a mirror, as figure_overlap.py reports it: the check
+    calls it the same picture and names the turn from the first part to the second with figure_overlap.py's words."""
+    import numpy as np
+    pc = load_pixel_check()
+    for turn_copy, name in ((lambda part: np.rot90(part, 1), "turned 90 degrees to the left"),
+                            (lambda part: np.rot90(part, 3), "turned 90 degrees to the right"),
+                            (lambda part: part.T.copy(), "turned 90 degrees and mirrored"),
+                            (lambda part: np.rot90(part, 2).T.copy(), "turned 90 degrees the other way and mirrored")):
+        first, second = _tissue(11, 260, 300), _tissue(12, 280, 260)
+        second[60:220, 40:200] = turn_copy(first[50:210, 100:260])
+        result = pc.check(first, [100, 50, 260, 210], second, [37, 57, 203, 223])
+        if result["verdict"] != "same" or result["turn"] != name:
+            fail(f"a copy {name} must be the same picture, {name}, got {result!r}")
+
+
 def test_pixel_check_fits_a_copy_printed_narrower() -> None:
     """A copy printed 20 percent narrower, height kept, is the same picture; the result says the second part was
     widened by about 1.25 to fit the first."""
@@ -4105,6 +4121,7 @@ TESTS = [
     test_pixel_check_calls_a_changed_copy_the_same_picture,
     test_pixel_check_calls_different_strips_different,
     test_pixel_check_finds_a_mirrored_copy_and_names_the_turn,
+    test_pixel_check_finds_a_copy_turned_90_degrees,
     test_pixel_check_fits_a_copy_printed_narrower,
     test_pixel_check_does_not_call_a_faint_different_strip_the_same,
     test_pixel_check_says_unsure_on_a_part_without_detail,

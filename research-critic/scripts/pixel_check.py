@@ -2,7 +2,7 @@
 """Are two picture parts one picture shown twice? The doubt step of the figure check.
 
 Give two parts, each a picture file or a picture stored in a PDF, with a box. The check looks for the middle of the
-first part inside the second, which may be shifted, resized, mirrored or flipped, brighter or darker. Both parts are
+first part inside the second, which may be shifted, resized, turned, mirrored or flipped, brighter or darker. Both parts are
 set to the same mean and a spread of 64 grey levels, so a faint print and a strong print give the same number. It
 gives the mean grey difference of the closest 90 percent of pixels, so box edges and a label do not decide it, with
 one of three words:
@@ -50,7 +50,10 @@ SPREAD = 64.0     # both parts are set to this spread (standard deviation, grey 
                   # so contrast does not decide it; blot strips in the figure test had spreads of 58 to 85
 FLAT = 4.0        # a part with less contrast than this (standard deviation, grey levels) has too little detail
 MIN_SIDE = 6      # a box must keep at least this many pixels each way
-TURNS = {0: "not turned", 1: "mirrored left-right", 2: "mirrored top-bottom", 3: "turned 180 degrees"}
+TURNS = {0: "not turned", 1: "mirrored left-right", 2: "mirrored top-bottom", 3: "turned 180 degrees",
+         4: "turned 90 degrees to the left", 5: "turned 90 degrees to the right", 6: "turned 90 degrees and mirrored",
+         7: "turned 90 degrees the other way and mirrored"}  # as figure_overlap.py names them
+UNDO = {4: 5, 5: 4}  # the second part is turned back onto the first; every other turn undoes itself
 MEANING = {
     "same": "One picture shown twice: after lining up, the two parts differ only by noise.",
     "unsure": "The number does not settle it. Look at the difference picture: text, labels or arrows inside a box "
@@ -71,8 +74,9 @@ LIMITS = [
     "little larger than the first.",
     "The 10 percent of pixels that differ most do not count, so a small change inside a copy (one pasted band, an "
     "erased speck) can still give same. Look at the difference picture for a dark spot.",
-    "Changes other than a shift, a resize (by up to about 9 percent, or to the size of the first box), a mirror or "
-    "flip and a straight brightness and contrast change raise the number: a turn by 90 degrees, a curve, a filter.",
+    "Changes other than a shift, a resize (by up to about 9 percent, or to the size of the first box), a turn by 90 "
+    "or 180 degrees, a mirror or flip and a straight brightness and contrast change raise the number: a turn by "
+    "another angle, a curve, a filter.",
     "A copy saved again with strong compression, or read from a small printed picture, scores higher than a clean "
     "copy: use the largest original picture you have.",
 ]
@@ -89,7 +93,9 @@ def _resize(picture, high: int, wide: int):
 
 
 def _turned(picture, turn: int):
-    return [picture, picture[:, ::-1], picture[::-1, :], picture[::-1, ::-1]][turn]
+    if turn < 4:
+        return [picture, picture[:, ::-1], picture[::-1, :], picture[::-1, ::-1]][turn]
+    return [np.rot90(picture, 1), np.rot90(picture, 3), picture.T, picture[::-1, ::-1].T][turn - 4]
 
 
 def _cut(picture, box):
@@ -214,7 +220,7 @@ def align(a, b):
     e = float(e) * SPREAD / float(template.std())
     verdict = "same" if e <= SAME else "different" if e >= DIFFERENT else "unsure"
     t_shape = _turned(b_w, turn).shape
-    result = {"difference": round(e, 1), "verdict": verdict, "meaning": MEANING[verdict], "turn": TURNS[turn],
+    result = {"difference": round(e, 1), "verdict": verdict, "meaning": MEANING[verdict], "turn": TURNS[UNDO.get(turn, turn)],
               "second_resized": [round(field.shape[1] / t_shape[1], 3), round(field.shape[0] / t_shape[0], 3)],
               "shift": [round((fx - mx) / work), round((fy - my) / work)],
               "compared": [round(tw / work), round(th / work)]}
@@ -224,8 +230,8 @@ def align(a, b):
 def check(first, box_a, second, box_b) -> dict:
     """Compare part box_a of picture `first` with part box_b of picture `second` (grey arrays; boxes [x0, y0, x1, y1]
     in pixels, or None for the whole picture). Returns difference, verdict ('same', 'unsure' or 'different'),
-    meaning, turn, second_resized ([wide, high] factors that fit the second part to the first), shift ([x, y]) and
-    compared ([wide, high] of the shared area)."""
+    meaning, turn (from the first part to the second), second_resized ([wide, high] factors that fit the second part,
+    once turned, to the first), shift ([x, y]) and compared ([wide, high] of the shared area)."""
     a = _cut(np.asarray(first, np.float32), box_a)
     b = _cut(np.asarray(second, np.float32), box_b)
     return align(a, b)[0]
