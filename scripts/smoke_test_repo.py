@@ -1744,6 +1744,51 @@ def test_figure_overlap_finds_a_blot_stored_as_its_own_picture() -> None:
                 "page 5 picture 1": [0, 0, strip.shape[1], strip.shape[0]]})
 
 
+def test_figure_overlap_survives_a_very_large_figure_and_a_thin_strip() -> None:
+    """A figure 18,000 pixels wide is shrunk about 11 times; a 14-pixel strip of a small picture shrunk to that
+    size is one row high. The check must go on and report, not stop with an error."""
+    import numpy as np
+    fo = load_figure_overlap()
+    wide = np.kron(_blot_strip(81, h=17, lane_w=375), np.ones((12, 12), np.uint8))
+    big = np.full((wide.shape[0] + 60, 18000), 255, np.uint8)
+    big[30:30 + wide.shape[0], :] = wide[:, :18000]
+    try:
+        found = fo.find_blot_repeats([("page 1 picture 1", big), ("page 2 picture 1", _blot_strip(82, h=14))])
+    except Exception as error:  # noqa: BLE001 - any error here is the failure under test
+        fail(f"a very large figure next to a thin strip must not stop the check: {type(error).__name__}: {error}")
+    if found:
+        fail(f"a one-row strip cannot be compared, so no candidate is expected, got {found!r}")
+
+
+def _side_by_side(left, right, seed: int):
+    """Two blot strips side by side in one row, a protein name on the left. Returns the picture and both boxes."""
+    import numpy as np
+    h = max(left.shape[0], right.shape[0])
+    figure = np.full((h + 120, left.shape[1] + right.shape[1] + 300), 255, np.uint8)
+    figure[40:40 + left.shape[0], 120:120 + left.shape[1]] = left
+    x = 120 + left.shape[1] + 60
+    figure[40:40 + right.shape[0], x:x + right.shape[1]] = right
+    figure[40 + h // 2 - 9:40 + h // 2 + 9, 10:110] = _glyphs(np.random.default_rng(seed), 18, 100)
+    return figure, [120, 40, 120 + left.shape[1], 40 + left.shape[0]], [x, 40, x + right.shape[1], 40 + right.shape[0]]
+
+
+def test_figure_overlap_keeps_swapped_blot_strips_apart() -> None:
+    """Two strips side by side in Figure 1 come back in the other order in Figure 2. Each copy is its own
+    candidate with boxes on the matching strips; one box around the whole row would hide which strip matches which."""
+    fo = load_figure_overlap()
+    first, left_1, right_1 = _side_by_side(_blot_strip(91), _blot_strip(92), seed=1)
+    second, left_2, right_2 = _side_by_side(_blot_strip(92), _blot_strip(91), seed=2)
+    found = fo.find_blot_repeats([("Figure 1", first), ("Figure 2", second)])
+    pairs = set()
+    for f in found:
+        in_a = [n for n, box in (("left", left_1), ("right", right_1)) if _box_covers(f["box_a"], box)]
+        in_b = [n for n, box in (("left", left_2), ("right", right_2)) if _box_covers(f["box_b"], box)]
+        if len(in_a) == 1 and len(in_b) == 1:
+            pairs.add((in_a[0], in_b[0]))
+    if len(found) != 2 or pairs != {("left", "right"), ("right", "left")}:
+        fail(f"expected two candidates, left with right and right with left, got {found!r}")
+
+
 def test_figure_overlap_reports_blot_strips_in_json_and_text() -> None:
     """End to end: a strip on page 2 shown again on page 3. The JSON keeps its old keys and adds the blot
     candidates; the text lists them as B1, B2; --no-blots switches the blot pass off."""
@@ -3851,6 +3896,8 @@ TESTS = [
     test_figure_overlap_finds_no_blot_strip_without_blots,
     test_figure_overlap_finds_a_copied_blot_on_white_paper,
     test_figure_overlap_finds_a_blot_stored_as_its_own_picture,
+    test_figure_overlap_survives_a_very_large_figure_and_a_thin_strip,
+    test_figure_overlap_keeps_swapped_blot_strips_apart,
     test_figure_overlap_reports_blot_strips_in_json_and_text,
     test_figure_overlap_names_the_blot_limits,
 ]

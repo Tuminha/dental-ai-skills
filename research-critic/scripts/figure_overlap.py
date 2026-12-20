@@ -582,6 +582,10 @@ def _blot_pass(pictures):
             # Compare at the same size in pixels of the stored pictures (they were resized by different factors).
             ratio = fa / fb
             same = resize(b, ratio) if abs(ratio - 1) > 0.005 else b
+            # Next to a very large picture a strip can shrink to a few rows. Under 6 rows or 9 columns no placement
+            # leaves _difference enough overlap, so the pair could never be reported: skip it.
+            if same.shape[0] < 6 or same.shape[1] < 9:
+                continue
             difference, turn, size, ty, tx = _strip_match(a, same)
             if difference >= BLOT_MATCH:
                 continue
@@ -600,7 +604,8 @@ def _blot_pass(pictures):
     for finding in sorted(found, key=lambda f: f["difference"]):
         for other in kept:
             if (other["a"], other["b"], other["turn"]) == (finding["a"], finding["b"], finding["turn"]) \
-                    and _same_row(other["box_a"], finding["box_a"]) and _same_row(other["box_b"], finding["box_b"]):
+                    and _same_row(other["box_a"], finding["box_a"]) and _same_row(other["box_b"], finding["box_b"]) \
+                    and _same_order(other, finding):
                 for side in ("box_a", "box_b"):
                     one, two = other[side], finding[side]
                     other[side] = [min(one[0], two[0]), min(one[1], two[1]), max(one[2], two[2]), max(one[3], two[3])]
@@ -614,6 +619,14 @@ def _same_row(one, two) -> bool:
     """Two boxes side by side at the same height (they share most of their height)."""
     shared = min(one[3], two[3]) - max(one[1], two[1])
     return shared >= 0.5 * min(one[3] - one[1], two[3] - two[1])
+
+
+def _same_order(one, two) -> bool:
+    """The two parts keep their left-right order from a to b, or swap it when b was mirrored left-right or turned
+    180 degrees. Two different strips that swap places are two copies, not one strip found in two parts."""
+    in_a = (two["box_a"][0] + two["box_a"][2]) - (one["box_a"][0] + one["box_a"][2])
+    in_b = (two["box_b"][0] + two["box_b"][2]) - (one["box_b"][0] + one["box_b"][2])
+    return in_a * in_b < 0 if one["turn"] in (TURNS[1], TURNS[3]) else in_a * in_b > 0
 
 
 def find_blot_repeats(pictures: list[tuple[str, "np.ndarray"]]) -> list[dict]:
