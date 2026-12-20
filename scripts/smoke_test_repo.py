@@ -1935,6 +1935,25 @@ def test_pixel_check_fits_a_copy_printed_narrower() -> None:
         fail(f"a copy printed 20 percent narrower must be the same picture, widened about 1.25, got {result!r}")
 
 
+def test_pixel_check_does_not_call_a_faint_different_strip_the_same() -> None:
+    """Contrast does not decide. Two different strips stay apart when one is printed faint (15 percent of its
+    contrast), in either order, and when both are."""
+    import numpy as np
+    pc = load_pixel_check()
+
+    def faint(strip):
+        strip = strip.astype(float)
+        return np.clip(strip.mean() + (strip - strip.mean()) * 0.15, 0, 255).astype(np.uint8)
+
+    first, box_a = _on_paper(faint(_blot_strip(31)), 20, 30)
+    other, box_b = _on_paper(_blot_strip(32), 20, 30)
+    both, box_c = _on_paper(faint(_blot_strip(32)), 20, 30)
+    for result in (pc.check(first, box_a, other, box_b), pc.check(other, box_b, first, box_a),
+                   pc.check(first, box_a, both, box_c)):
+        if result["verdict"] == "same":
+            fail(f"a faint strip and a different strip must not be called the same picture, got {result!r}")
+
+
 def test_pixel_check_says_unsure_on_a_part_without_detail() -> None:
     """Two nearly blank parts carry no detail to compare: the check says unsure, never same."""
     import numpy as np
@@ -4086,6 +4105,7 @@ TESTS = [
     test_pixel_check_calls_different_strips_different,
     test_pixel_check_finds_a_mirrored_copy_and_names_the_turn,
     test_pixel_check_fits_a_copy_printed_narrower,
+    test_pixel_check_does_not_call_a_faint_different_strip_the_same,
     test_pixel_check_says_unsure_on_a_part_without_detail,
     test_pixel_check_cli_reads_picture_files_and_saves_the_difference,
     test_pixel_check_reads_a_picture_stored_in_a_pdf,

@@ -2,12 +2,13 @@
 """Are two picture parts one picture shown twice? The doubt step of the figure check.
 
 Give two parts, each a picture file or a picture stored in a PDF, with a box. The check looks for the middle of the
-first part inside the second, which may be shifted, resized, mirrored or flipped, brighter or darker. It gives the mean
-grey difference (0 to 255) of the closest 90 percent of pixels, so box edges and a label do not decide it, with one
-of three words:
+first part inside the second, which may be shifted, resized, mirrored or flipped, brighter or darker. Both parts are
+set to the same mean and a spread of 64 grey levels, so a faint print and a strong print give the same number. It
+gives the mean grey difference of the closest 90 percent of pixels, so box edges and a label do not decide it, with
+one of three words:
 
-    same       up to 4: one picture shown twice; only noise differs
-    unsure     between 4 and 7: the number does not settle it; look at the difference picture
+    same       up to 5: one picture shown twice; only noise differs
+    unsure     between 5 and 7: the number does not settle it; look at the difference picture
     different  7 or more: two different pictures
 
 It adds no detail. It only moves and resizes what is there and rescales its grey levels.
@@ -33,7 +34,7 @@ try:
 except ImportError:  # the CLI prints the reason
     np = None
 
-SAME = 4.0        # a difference up to this is one picture shown twice
+SAME = 5.0        # a difference up to this is one picture shown twice
 DIFFERENT = 7.0   # a difference of this or more is two different pictures
 WORK = 600        # the first part is compared at most this many pixels on its longer side, the second at the same scale
 COARSE = 160      # the first search runs with the first part at most this many pixels on its longer side
@@ -45,6 +46,8 @@ KEEP = 4          # alignments (turn and size) carried from the first search to 
 FINE = 0.03       # the fine search walks the width up and down from there by up to this share, then one pixel
 SHARE = 0.9       # the difference is the mean of the closest 90 percent of pixels: the 10 percent that differ
                   # most (box edges, a label, a line) do not decide it
+SPREAD = 64.0     # both parts are set to this spread (standard deviation, grey levels) before the difference is taken,
+                  # so contrast does not decide it; blot strips in the figure test had spreads of 58 to 85
 FLAT = 4.0        # a part with less contrast than this (standard deviation, grey levels) has too little detail
 MIN_SIDE = 6      # a box must keep at least this many pixels each way
 TURNS = {0: "not turned", 1: "mirrored left-right", 2: "mirrored top-bottom", 3: "turned 180 degrees"}
@@ -56,9 +59,13 @@ MEANING = {
     "flat": "Too little detail to compare: a part is nearly blank.",
 }
 LIMITS = [
-    "The limits 4 and 7 were set after looking at 9 pairs from 4 papers, so they are not yet tested: 4 blot strips "
-    "shown twice scored 0.9 to 1.9, 3 pairs of different blot strips 9.4 to 15.3, a histogram shown twice with other "
-    "printed numbers 2.5, and two flow plots that overlap in part 6.5.",
+    "The limits 5 and 7 were set after looking at 9 pairs from 4 papers and 6 made-up test pairs, so they are not "
+    "yet tested: 4 blot strips shown twice scored 0.9 to 1.7, a histogram shown twice with other printed numbers 2.2, "
+    "made-up copies resized or printed narrower 4.1 and 4.2, two flow plots that overlap in part 6.6, 3 pairs of "
+    "different blot strips 7.1 to 15.0 (GAPDH, at 7.1, is close to the limit) and made-up different strips 13.3 to "
+    "19.3.",
+    "Both parts are set to one contrast first, so in a faint part the noise counts as much as the detail of a "
+    "strong one: a faint copy can score unsure.",
     "It looks for the middle of the first box (80 percent of each side) inside the second box. A repeated part "
     "inside a larger box can score as unsure or different: draw boxes on the part that may repeat, the second a "
     "little larger than the first.",
@@ -204,6 +211,7 @@ def align(a, b):
     e, turn, field, fy, fx = best
     th, tw = template.shape
     window = _matched(template, field[fy:fy + th, fx:fx + tw])
+    e = float(e) * SPREAD / float(template.std())
     verdict = "same" if e <= SAME else "different" if e >= DIFFERENT else "unsure"
     t_shape = _turned(b_w, turn).shape
     result = {"difference": round(e, 1), "verdict": verdict, "meaning": MEANING[verdict], "turn": TURNS[turn],
@@ -294,7 +302,7 @@ def save_difference(path: pathlib.Path, p, q, result: dict) -> None:
     Small parts are enlarged by repeating pixels, which adds no detail."""
     from PIL import Image, ImageDraw
     times = max(1, min(6, 600 // p.shape[1]))
-    rows = [p, q, 255 - np.clip(np.abs(p - q) * 3, 0, 255)]
+    rows = [p, q, 255 - np.clip(np.abs(p - q) * 3 * SPREAD / max(float(p.std()), 1e-6), 0, 255)]
     rows = [np.repeat(np.repeat(np.clip(r, 0, 255), times, 0), times, 1).astype(np.uint8) for r in rows]
     h, w = rows[0].shape
     picture = Image.new("L", (max(w, 560) + 20, 3 * (h + 8) + 34), 255)
