@@ -2007,6 +2007,22 @@ def test_pixel_check_cli_reads_picture_files_and_saves_the_difference() -> None:
             fail("--out must save the two parts and their difference, one under the other")
 
 
+def test_pixel_check_cli_names_the_turn_from_first_to_second() -> None:
+    """The text output says how the second part shows the first (turned 90 degrees to the left when the copy was
+    turned left) and that the second part was turned back before it was resized and shifted."""
+    import numpy as np
+    from PIL import Image
+    first, second = _tissue(11, 260, 300), _tissue(12, 280, 260)
+    second[60:220, 40:200] = np.rot90(first[50:210, 100:260], 1)
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b = pathlib.Path(tmp) / "a.png", pathlib.Path(tmp) / "b.png"
+        Image.fromarray(first).save(a)
+        Image.fromarray(second).save(b)
+        text = run([sys.executable, PIXEL_SCRIPT, str(a), "100,50,260,210", str(b), "37,57,203,223"]).stdout
+        if "shows the first part turned 90 degrees to the left" not in text or "after turning it back" not in text:
+            fail(f"the text must name the turn from the first part to the second and say it was turned back, got {text!r}")
+
+
 def test_pixel_check_reads_a_picture_stored_in_a_pdf() -> None:
     """PAPER.pdf:PAGE:PICTURE reads a picture the PDF stores, numbered as figure_overlap.py numbers it, also one
     under 100 pixels high, which figure_overlap.py skips."""
@@ -4126,6 +4142,7 @@ TESTS = [
     test_pixel_check_does_not_call_a_faint_different_strip_the_same,
     test_pixel_check_says_unsure_on_a_part_without_detail,
     test_pixel_check_cli_reads_picture_files_and_saves_the_difference,
+    test_pixel_check_cli_names_the_turn_from_first_to_second,
     test_pixel_check_reads_a_picture_stored_in_a_pdf,
     test_pixel_check_refuses_a_box_outside_the_picture,
     test_research_critic_has_a_doubt_step,

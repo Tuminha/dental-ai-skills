@@ -358,8 +358,10 @@ def main(argv=None) -> int:
     else:
         print(f"{label_a} {args.first_box} and {label_b} {args.second_box}: difference {result['difference']} of "
               f"255 = {result['verdict']}. {result['meaning']}")
-        print(f"Second part {result['turn']}, resized {result['second_resized'][0]} x wide and "
-              f"{result['second_resized'][1]} x high, shifted {result['shift']}, compared {result['compared']} pixels.")
+        back = "" if result["turn"] == TURNS[0] else " after turning it back"
+        print(f"The second part shows the first part {result['turn']}. Second part resized{back} "
+              f"{result['second_resized'][0]} x wide and {result['second_resized'][1]} x high, shifted "
+              f"{result['shift']}, compared {result['compared']} pixels.")
     print("Limits: " + " ".join(LIMITS))
     return 0
 
