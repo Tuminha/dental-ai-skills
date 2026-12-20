@@ -1515,6 +1515,7 @@ def test_figure_overlap_reads_a_pdf_with_pypdf_and_pillow() -> None:
     second[30:30 + crop.shape[0], 40:40 + crop.shape[1]] = crop
     with tempfile.TemporaryDirectory() as tmp:
         pdf = pathlib.Path(tmp) / "paper.pdf"
+        Image.init()  # Pillow 12 writes PDF pictures as JPEG but does not load its JPEG writer by itself
         Image.fromarray(first).save(pdf, save_all=True, append_images=[Image.fromarray(second)], quality=95)
         pictures, info, reused, small = fo.pictures_in(pdf, reader="pypdf")
         if sorted(row["page"] for row in info.values()) != [1, 2]:
