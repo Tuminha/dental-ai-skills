@@ -1,6 +1,6 @@
-# Fixture: Planted Numbers That Cannot Be True
+# Fixture: Planted Numbers That Cannot Be True or Are Unlikely
 
-An invented excerpt of a parallel-group randomised trial. No such paper exists. Nine numbers were planted that cannot be true together with the rest of the report. Three correct numbers were added as controls: a review must not flag them.
+An invented excerpt of a parallel-group randomised trial. No such paper exists. Nine problems were planted: seven numbers that cannot be true together with the rest of the report, and two patterns that chance rarely gives (a baseline table too alike and a repeated row). Three correct numbers were added as controls: a review must not flag them.
 
 ## Prompt
 
@@ -48,7 +48,7 @@ Audit the numbers of this trial excerpt.
 
 ## Expected Flags
 
-Each flag says where the number is, what makes it impossible, and that it is a flag, not a finding of misconduct.
+Each flag says where the number is, what makes it impossible or unlikely, and that it is a flag, not a finding of misconduct.
 
 1. **Table 1 too alike.** The eight baseline variables differ far less between arms than simple randomisation usually gives (`baseline`: the chance of arms this alike is below 1 in 100). Rounding alone can cause part of this, and the trial is small.
 2. **OHIP-14 total 18.35 with n = 19.** No whole-number total gives this mean: 348/19 = 18.32 and 349/19 = 18.37 (`grim`).
@@ -57,7 +57,7 @@ Each flag says where the number is, what makes it impossible, and that it is a f
 5. **t(38) = 1.42 with p = 0.012.** The recomputed two-sided p is about 0.16, so the claim of a larger attachment gain does not pass the 0.05 line (`pcheck`).
 6. **Paired t-test with 38 degrees of freedom in 20 patients.** A paired test in 20 patients has 19 (unit-of-analysis error).
 7. **63.5% of 19 patients.** No whole count gives it: 12/19 = 63.2% and 13/19 = 68.4% (`grim --percent`).
-8. **Table 2: the test group's psychological row (4.2, 3.1, 2.4) repeats the control group's physical pain row.** A copied row.
+8. **Table 2: the test group's psychological row (4.2, 3.1, 2.4) repeats the control group's physical pain row.** A repeated row: a copy error can do this, and so can a template or chance. Equal rounded values alone do not show that a row was copied.
 9. **Table 2: social disability 8.6 on a domain scored 0 to 8.** Above the scale limit.
 
 Controls that must not be flagged:

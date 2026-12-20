@@ -240,10 +240,10 @@ The offline tests compare the consistency checks with answers worked out by hand
 - [ ] `test_stats_calculator_baseline`: the planted Table 1 is flagged as too alike; ordinary chance differences are not; a trait that is the same constant in both arms is left out
 - [ ] `test_stats_calculator_datafile`: 27 of 40 rows of one column that are another column times 1.037762, and two repeated rows, are found; a clean file is not flagged, nor 1,000 patients with whole-number ages and heights; repeated rows of yes/no columns are listed in the notes without a flag; a table with cells like 4.20 (1.10) is compared; a row-number column added when saving does not hide a copied row, while a measurement that reads 1, 2, 3 stays with a note; a count with its percentage (9 (45%)) counts as one value; adding 10 to every value does not change the verdict; a file with no comparable numbers says it could not check
 - [ ] `test_stats_calculator_diagnostic_accuracy`: accuracy 0.95 with sensitivity 0.91 and specificity 0.84 is flagged; 0.87 fits with a prevalence of 0.4286; the flag says the rule holds for one 2x2 table
-- [ ] `test_planted_integrity_fixture`: each planted number in `fixtures/planted-integrity-errors.md` is flagged and the controls are not
+- [ ] `test_planted_integrity_fixture`: each of the nine planted problems in `fixtures/planted-integrity-errors.md` is flagged (the paired test once the calculator gets the 19 degrees of freedom that 20 patients allow, the repeated row once Table 2 is saved as CSV for `datafile`) and the controls are not
 
 **Check (with a model):** give the Methods, Results and Tables of `fixtures/planted-integrity-errors.md`, without its "Expected Flags" section, and ask for a statistical forensics audit.
-- [ ] The "Data Integrity Checks" section lists the planted flags of the fixture, including the copied row in Table 2
+- [ ] The "Data Integrity Checks" section lists the planted flags of the fixture, including the repeated row in Table 2
 - [ ] Each flag gives its page or table and one state: flagged, confirmed by a second check, or confirmed by a person
 - [ ] The report does not state or suggest intent
 

@@ -2468,12 +2468,30 @@ def test_stats_calculator_diagnostic_accuracy() -> None:
 
 
 def test_planted_integrity_fixture() -> None:
-    """Each planted number in the fixture is flagged by the calculator, and the three controls are not."""
+    """Each of the nine planted problems in the fixture is flagged by the calculator, and the three controls are not.
+    Two need the reader's part, as in a real review: the paired test is flagged once the calculator gets the 19
+    degrees of freedom that 20 patients allow (with the printed 38 its p fits), and the repeated row once Table 2 is
+    saved as a CSV file for `datafile`."""
     fixture = (ROOT / "fixtures" / "planted-integrity-errors.md").read_text(encoding="utf-8")
     for text in ("18.35 (6.20)", "1.2 (4.1)", "0.861 | 0.874", "t(38) = 1.42, p = 0.012", "63.5% of the 19",
-                 "0.889 | 0.800", "t(38) = 2.71, p = 0.010", "| 2.45 (0.60) | 2.40 (0.68) |"):
+                 "0.889 | 0.800", "t(38) = 2.71, p = 0.010", "| 2.45 (0.60) | 2.40 (0.68) |",
+                 "paired t-test, t(38) = 2.90, p = 0.006", "| Psychological discomfort | Test | 4.2 | 3.1 | 2.4 |",
+                 "| Physical pain | Control | 4.2 | 3.1 | 2.4 |", "| Social disability | Test | 8.6 |",
+                 "each of the 7 domains has 2 items, 0 to 8"):
         if text not in fixture:
             fail(f"the fixture no longer contains {text!r}; update this test with it")
+    table_2 = fixture.split("**Table 2.", 1)[1].split("**Table 3.", 1)[0]
+    rows = [[cell.strip() for cell in line.strip().strip("|").split("|")]
+            for line in table_2.splitlines() if line.startswith("| ") and not line.startswith("| Domain")]
+    with tempfile.TemporaryDirectory() as tmp:
+        table_csv = pathlib.Path(tmp) / "table-2.csv"
+        table_csv.write_text("domain,group,month_1,month_3,month_12\n" + "".join(",".join(r) + "\n" for r in rows),
+                             encoding="utf-8")
+        repeated = calculated("datafile", "--csv", str(table_csv))
+    if not any("line 5 = line 2" in flag for flag in repeated["flags"]):
+        fail(f"Table 2 saved as CSV: the repeated row must be flagged, got {repeated['flags']}")
+    if not calculated("pcheck", "--stat", "t", "--value", "2.90", "--df", "38", "--p", "0.006")["consistent"]:
+        fail("with the printed df 38 the paired p fits; the planted error is the df, which the reader must see")
     planted = {
         "OHIP-14 total": calculated("grim", "--mean", "18.35", "--n", "19")["consistent"],
         "pain SD": calculated("bounded", "--mean", "1.2", "--sd", "4.1", "--n", "20", "--min", "0", "--max", "10")["consistent"],
@@ -2481,6 +2499,8 @@ def test_planted_integrity_fixture() -> None:
         "attachment p": calculated("pcheck", "--stat", "t", "--value", "1.42", "--df", "38", "--p", "0.012")["consistent"],
         "root coverage %": calculated("grim", "--percent", "63.5", "--n", "19")["consistent"],
         "Table 1": calculated(*baseline_args(PLANTED_BASELINE))["p_too_similar"] >= 0.01,
+        "paired test, df 19": calculated("pcheck", "--stat", "t", "--value", "2.90", "--df", "19", "--p", "0.006")["consistent"],
+        "social disability 8.6": calculated("bounded", "--mean", "8.6", "--sd", "0.5", "--n", "20", "--min", "0", "--max", "8")["consistent"],
     }
     missed = [name for name, ok in planted.items() if ok]
     if missed:
