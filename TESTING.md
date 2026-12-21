@@ -18,6 +18,7 @@ The default output is the short report (Test 0). Tests 1 to 6 check the full rep
 - [ ] Each "Where" has a page number. Open three of them: the quote or the numbers are on that page
 - [ ] The first points are about the main conclusion. Points about a missing detail come last
 - [ ] Each number in a "Check" has its own source (page or table, group, unit, time point)
+- [ ] Each "Check" names every PDF page it needs beyond the page under "Where". Take one point that compares two places: with only the named pages open, you can repeat the check
 - [ ] A paper with fewer than ten confirmed problems gets fewer than ten points
 - [ ] The lines under the verdict state what was read and not read, the retraction status with source and date, the bias tool with its own result (stars for Newcastle-Ottawa, items for JBI, no added "high risk"), the funding, and the interests that the paper declares
 - [ ] A table or detail in a supplement that was not supplied is named as not read. It is not one of the points

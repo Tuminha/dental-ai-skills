@@ -1247,6 +1247,18 @@ def test_forensics_compares_only_like_intervals() -> None:
             fail(f"Step 3 of the statistics skill does not say {needed!r}")
 
 
+def test_short_report_check_names_every_page_it_needs() -> None:
+    """A reader can verify a point only when the check names each page it uses, also the pages beyond "Where"."""
+    skill = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    row = next(line for line in skill.splitlines() if line.startswith("| **Check** |"))
+    if "In each check, name every additional PDF page needed to verify the finding." not in row:
+        fail("the Check row does not ask for every additional PDF page")
+    template = skill.split("### Short report (default)", 1)[1].split("```", 2)[1]
+    line = next(line for line in template.splitlines() if line.startswith("- **Check:**"))
+    if "every additional PDF page" not in line:
+        fail(f"the short report template has no place for the additional pages: {line!r}")
+
+
 def test_short_report_carries_declared_interests() -> None:
     """The short report shows what the paper itself declares, and the register count when a register was made."""
     skill = (ROOT / "research-critic/SKILL.md").read_text(encoding="utf-8")
@@ -2769,6 +2781,7 @@ TESTS = [
     test_stats_calculator_documented_arguments,
     test_readme_names_reference_folders,
     test_forensics_compares_only_like_intervals,
+    test_short_report_check_names_every_page_it_needs,
     test_short_report_carries_declared_interests,
     test_stats_calculator_diagnostic_explains_null_ratios,
     test_fixtures,
