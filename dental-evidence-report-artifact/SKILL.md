@@ -17,7 +17,7 @@ You are a dental evidence report designer. Your job is to convert already-comple
 
 Use this skill after one or more of these skills have produced analysis:
 
-- `research-critic`
+- `research-critic` (its short report fills the verdict, the flags and the sources; ask for its full report when the page should show the extraction tables, the claim map or the score)
 - `clinical-evidence-reviewer`
 - `dental-evidence-retriever`
 - `dental-statistical-forensics`
@@ -105,9 +105,10 @@ When asked to create an artifact, provide:
 
 ## Methodology Review Date
 
-**Last methodology review:** 2026-12-10
+**Last methodology review:** 2026-12-16
 
 Re-review this skill when the JSON shape read by `scripts/render_evidence_report.py` changes, when the template changes, or when one of the analysis skills changes the output it hands over.
 
 **Dated changes:**
+- 2026-12-16: Reviewed because `research-critic` now gives a short report by default. The scope says which of its reports to use. The JSON shape and the template did not change.
 - 2026-12-10: The renderer reads four Markdown-lite marks (`**bold**`, `*emphasis*`, `` `code` ``, `[text](https://...)`), links a citation's optional `url`, `PMID 12345678`, `doi:10.xxxx/...` and `doi.org` addresses in the sources table, and fills the template in one pass. Before, the script printed all text as typed and the sources had no links. Since 2026-12-11 the query of a `doi.org` address (`https://doi.org/10.xxxx/...?utm_source=...`) stays a query in the link. Before, its `?` was encoded as a character of the DOI, so the link asked doi.org for another DOI.

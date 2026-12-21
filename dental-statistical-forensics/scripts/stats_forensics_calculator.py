@@ -286,6 +286,18 @@ def diagnostic(args: argparse.Namespace) -> dict[str, Any]:
     dor = None if lr_pos is None or lr_neg is None else safe_div(lr_pos, lr_neg)
     flags: list[str] = []
 
+    # A ratio shown as null has no finite value. Say which kind: no upper limit, or 0/0.
+    if fpr == 0 and args.sensitivity == 0:
+        flags.append("Sensitivity is 0 and specificity is 1, so LR+ and the diagnostic odds ratio are 0/0 and have no value; they are shown as null.")
+    elif fpr == 0:
+        flags.append("Specificity is 1, so LR+ and the diagnostic odds ratio have no upper limit (division by zero); they are shown as null.")
+    if args.specificity == 0 and fnr == 0:
+        flags.append("Sensitivity is 1 and specificity is 0, so LR- and the diagnostic odds ratio are 0/0 and have no value; they are shown as null.")
+    elif args.specificity == 0:
+        flags.append("Specificity is 0, so LR- has no upper limit (division by zero); it and the diagnostic odds ratio are shown as null.")
+    elif fnr == 0 and fpr != 0:
+        flags.append("Sensitivity is 1, so LR- is 0 and the diagnostic odds ratio has no upper limit (division by zero); it is shown as null.")
+
     if args.sensitivity < 0.8 or args.specificity < 0.8:
         flags.append("Sensitivity or specificity below 0.80; clinical role depends heavily on context and consequences.")
     if lr_pos is not None and lr_pos < 5:

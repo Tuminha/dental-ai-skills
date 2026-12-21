@@ -57,9 +57,50 @@ Appraise the full text, not the abstract.
 
 ---
 
+## The report: ten points first
+
+Work through Phases 0 to 9 for every paper. The report then opens with the points that matter most to a reader.
+
+| Request | Report |
+|---|---|
+| Any request to appraise a paper | **Short report**: Quick Verdict, the ten points, what holds, before you apply it, bottom line |
+| An appraisal plus extra parts, for example a PICO, author relationships, discussion questions or a one-page summary | Short report, then each extra part below it, under its own heading |
+| One part only, for example "just the claim-to-evidence map" | The "Read" lines, then only that part |
+| The full report, the tables or the score | Short report, then the **full report** below it. If the short report was already given, only the full report |
+| Any of these, and the paper is retracted | First line: "RETRACTED", with the retraction notice. The verdict says "not usable evidence". The points explain what went wrong. "What holds" and "Before you apply it" are left out, and the bottom line says that the paper must not be used as evidence |
+
+Use the headings and labels of "Output Format" as they are written, also when the request sets its own number of points. A result of a hand-off goes into the Check of a point. The register of `dental-author-disclosures` is an extra part.
+
+### Choosing the points
+
+1. List every problem found in Phases 0 to 9. A detail that may stand in a part you did not read (a supplement, or the full text behind an abstract) is not a problem of the paper: name the unread part in the "Read" line.
+2. Join two entries when they describe the same problem in the same place. Two different problems stay two entries.
+3. Put each problem in the first group that fits:
+   - **A.** It can reverse the main conclusion, or it leaves the main conclusion without support.
+   - **B.** It can change the size or the certainty of the main result.
+   - **C.** It limits the patients, sites, operators or follow-up the result applies to.
+   - **D.** A missing detail stops a reader from checking something in A, B or C.
+4. Order the list A, B, C, D. Inside a group, the larger effect on the conclusion comes first. The group sets the order; the severity tag is shown beside it.
+5. Open the page again for each of the first ten and confirm the quote and the numbers. A point that cannot be confirmed leaves the list, and the next one takes its place.
+6. Report up to ten. The list ends where the confirmed problems end.
+
+### Parts of each point
+
+One or two sentences for each part.
+
+| Part | Content |
+|---|---|
+| **Problem** | One sentence that names one problem |
+| **Where** | Page number of the PDF, and the section, table or figure. Write "no page numbers in the supplied text" when there are none |
+| **The paper says** | The words or numbers from that place. For something missing: "not reported", and the sections that were searched |
+| **Check** | The calculation or comparison a reader can repeat. A result of `dental-statistical-forensics` or its calculator goes here, with the inputs. Each number carries its own source: page or table, group, unit and time point. In each check, name every additional PDF page needed to verify the finding. |
+| **Effect** | What changes in the main conclusion |
+
+---
+
 ## Phase 0: Structured Extraction (Mandatory — Before Any Critique)
 
-Before writing a single evaluative word, extract and present these elements verbatim (or as close to verbatim as the paper allows). If an element is missing, write **"NOT REPORTED"** — that itself becomes a finding in later phases.
+Before judging anything, extract these elements verbatim (or as close to verbatim as the paper allows). They are working notes for the short report; the full report shows them as tables. If an element is missing, write **"NOT REPORTED"** — that itself becomes a finding in later phases.
 
 ### 0A. PICO Framework
 
@@ -147,6 +188,9 @@ Select the correct risk-of-bias instrument based on the study type and design st
 - Does the study comply with the relevant reporting guideline? (CONSORT for RCTs, STROBE for observational, PRISMA for systematic reviews, STARD for diagnostic accuracy, ARRIVE for animal, CRIS for in-vitro dental.)
 - Is registration reported? (ClinicalTrials.gov, ISRCTN, EUDRA-CT for trials; PROSPERO for systematic reviews.)
 - Does the unit of analysis match the unit of randomization or sampling? Flag mismatches.
+- **Reason for the study:** Does the introduction say what earlier studies or reviews left unanswered?
+- **Comparison:** Which group would separate the effect from its other explanations? Is that group in the study?
+- **What each group received:** For each group: material and its composition, dose, number of applications, operator, and the dates of the visits. What differed between the groups apart from the intervention?
 
 ---
 
@@ -170,6 +214,7 @@ Select the correct risk-of-bias instrument based on the study type and design st
 - Effect sizes reported? Clinical significance discussed separately from statistical significance?
 - Standard deviations, IQRs, and ranges plausible and clinically interpretable? SD > mean in a strictly positive measure is a **dispersion / skew / predictability red flag**, not automatically a data-integrity problem.
 - Missing-data handling described? Sensitivity analyses performed?
+- Analysis set named (intention-to-treat or per-protocol)? One-sided or two-sided tests stated?
 - **Clustering accounted for**: split-mouth, multiple implants per patient, multiple sites per tooth → require paired analyses, GEE, or mixed-effects models. Standard t-tests or chi-square on clustered data inflate Type I error.
 
 ## Phase 4B: Statistical Forensics Triage (Mandatory for Quantitative Papers)
@@ -292,6 +337,7 @@ Rules:
 - Outcome the study was not powered for → mark **"UNDERPOWERED"**.
 - Clinical meaningfulness must reference accepted thresholds where they exist. The 0.5 mm marginal bone level change often quoted for implant studies and the about 1 mm CAL gain often quoted for periodontal regenerative outcomes are contextual benchmarks, not validated MCIDs. Name the source of any threshold you apply (a validation study, a guideline, or the paper's own stated threshold) and label a threshold with no source as contextual. See `dental-statistical-forensics/references/clinical-thresholds-and-mcid.md`.
 - Flag any claim that extrapolates beyond the study population, follow-up duration, or intervention parameters.
+- Check the Discussion: does it explain the results or only repeat them? Does each study it cites as an example show what the sentence says?
 
 ---
 
@@ -349,115 +395,50 @@ Pass this payload:
 
 ## Output Format
 
+### Short report (default)
+
 ```
 # Research Critique: [Paper Title]
 
 ## Quick Verdict
-[1–2 sentence summary: How credible is this single study on its own terms? What is the single most important caveat?]
+[2 sentences: how far the main conclusion can be trusted, and the most important reason.]
+[Read: full text / partial / abstract only, via [source]. Not read: [supplement or other part, or "nothing"]. Retraction status: [status, source, date].]
+[Bias tool: [tool, and its result in the tool's own terms, see below]. Funding: [as stated / not reported / not in the supplied text]. Declared interests: [as the paper states them / none declared / not reported / not in the supplied text]. Only when a `dental-author-disclosures` register was made, add: Register: [n] externally documented rows.]
 
-**Study Credibility Rating:** [High / Moderate / Low / Very Low]
-**Bias Assessment Tool Used:** [RoB 2 / RoB 2 cluster / RoB 2 crossover / ROBINS-I / Newcastle-Ottawa / JBI / QUADAS-3 (or QUADAS-2 with rationale) / AMSTAR 2 / ARRIVE + SYRCLE / CRIS]
+## The points that matter most
+### 1. [Problem in one sentence] [🔴 / 🟡 / 🟢]
+- **Where:** p. [n], [section, table or figure]
+- **The paper says:** [quote or numbers]
+- **Check:** [calculation or comparison, with the source of each number and every additional PDF page needed]
+- **Effect:** [what changes in the main conclusion]
+### 2. [...]
+[up to 10, in the order of "Choosing the points"]
 
----
+## What holds
+[1 to 3 results or methods that stood up to the checks, each with its page]
 
-## Phase 0 — Extraction
-### PICO
-[completed table]
-### Study Classification
-[completed table, including randomization structure for RCTs]
-### Design Essentials Checklist
-[completed checklist]
-### Source Text
-[completed table 0D: full text read (yes / partial / abstract only), source, license, supplements read, retraction status]
+## Before you apply it
+[1 to 3 lines: how the patients, setting, operators or follow-up of this study differ from a clinician's own, each with its page]
 
----
-
-## Bias Assessment ([Tool Name])
-[Domain-by-domain judgments using the tool's NATIVE categories]
-[For AMSTAR 2: overall confidence — High / Moderate / Low / Critically low — with critical-domain weaknesses listed]
-[For Newcastle-Ottawa: star count per Selection / Comparability / Outcome]
-[For QUADAS-3: separate risk-of-bias and applicability judgments per domain]
-
-## Study Design
-[bullet points with severity emoji]
-
-## Methodology
-[bullet points with severity emoji]
-
-## Statistics
-[bullet points with severity emoji]
-
-## Statistical Forensics Triage
-[completed triage table: outcome type, unit of analysis, effect estimate, precision, dispersion, clinical threshold, individual predictability, sample size, missing data, multiplicity, model appropriateness, claim discipline]
-[State whether `dental-statistical-forensics` hand-off is required and why]
-
-## Unit-of-Analysis Audit
-[explicit identification of levels present; flag mismatches]
-
-## Dental-Specific Red Flags
-[bullet points with severity emoji — only flags that apply]
-
-## Funding and Relationships
-[descriptive block, no score: funding source; funder's role as stated (design, data collection, analysis, writing, decision to publish); author relationships as declared; register relationships not found in the supplied disclosure, with the register's status word, confirmed rows and unresolved leads listed separately; whether the limitations section discusses sponsor influence]
-[one sentence: how the funding and relationship record (paper and register) changed, or did not change, the risk-of-bias judgments; name each domain it changed]
-
-## Citation Quality
-[bullet points with severity emoji]
-
----
-
-## Claim-to-Evidence Map
-[completed table]
-
----
-
-## Fatal Flaws Identified (maximum 5)
-1.
-2.
-3.
-4.
-5.
-(List only flaws that genuinely apply. If fewer than 5, stop — do not invent flaws to fill the list.)
-
-## Top Fixable Issues (maximum 5)
-1.
-2.
-3.
-4.
-5.
-
-## What Would Be Needed to Trust This
-1.
-2.
-3.
-
----
-
-## Study Credibility Domain Scores
-| Domain | Score (0–3) | Key Issue |
-|---|---|---|
-| Design | | |
-| Methods | | |
-| Statistics | | |
-| Bias | | |
-| Citations | | |
-| **Total** | **/15** | |
-
-## Summary Table
-| Category | Critical 🔴 | Moderate 🟡 | Minor 🟢 |
-|---|---|---|---|
-| Design | | | |
-| Methods | | | |
-| Stats | | | |
-| Bias | | | |
-| Funding and disclosure reporting | | | |
-| Citations | | | |
-
-[The "Funding and disclosure reporting" row counts two things only: funding source or funder role not reported, and no disclosure statement in the paper. A register row not found in the supplied disclosure is not counted. The row does not change the score. Funding reporting reaches the score only through a native tool item, such as AMSTAR 2 items 10 and 16.]
-
-## Bottom Line
-[2–3 sentences. State internal credibility, the most important caveat, and whether the user should escalate to clinical-evidence-reviewer for a body-of-evidence question.]
+## Bottom line
+[2 sentences for a clinician: what this paper can be used for, and what it cannot.]
+[One line: One paper does not justify a change of practice. `clinical-evidence-reviewer` answers that question from the whole evidence.]
+[One line: The full report has the extraction tables, the bias tool item by item, the numbers audit, funding and relationships, the claim map and the Study Credibility score. Ask for it by name.]
 ```
+
+The bias tool line gives the result that the tool itself gives, and nothing more:
+
+| Tool | Result in the line |
+|---|---|
+| RoB 2, ROBINS-I, AMSTAR 2 | The overall judgment |
+| Newcastle-Ottawa | The stars, with the maximum of the form used |
+| JBI, CRIS, ARRIVE | The number of items met, of all items |
+| SYRCLE, QUADAS-2 | The judgment of each domain |
+| QUADAS-3 | Risk of bias and applicability, for each accuracy estimate |
+
+### Full report (on request, below the short report)
+
+Use the template in `references/full-report-template.md`. If that file is not available, say so and give these parts in this order: extraction tables of Phase 0, bias tool item by item, design, methodology, statistics, statistical forensics triage, unit-of-analysis audit, dental red flags, funding and relationships, citations, claim-to-evidence map, fatal flaws, fixable issues, what would be needed to trust the study, Study Credibility score, bottom line.
 
 ---
 
@@ -496,6 +477,9 @@ This skill must be re-reviewed when any of the following changes materially:
 - Cochrane Handbook guidance on funding and conflicts of interest (chapter 7, section 7.8).
 
 **Dated changes:**
+- 2026-12-15 (report shape): New section "The report: ten points first". The default is a short report: Quick Verdict, up to ten ranked points with page and check, what holds, before you apply it, bottom line. The earlier long format is the full report, given on request. Phases 2, 4 and 9 gained five questions that human reviewers raised and the earlier version missed. Basis: round 2 of the with/without test (30 reviews of 10 papers with the skills). The median review had about 3,300 words, its ranked list started after about 2,600 words, and its first ten findings held no more reviewer flaws than a review without the skills (21.0 and 20.1 of 100). No appraisal tool was re-reviewed for this change.
+- 2026-12-16 (review of the report shape): One rule for each kind of request, also for extra parts, a single part and a retracted paper. A detail in an unread part is no longer a flaw of the paper. The bias tool line uses the tool's own result: in a test of 14 papers, 9 of 14 Gemini 4 Neon reports had added a label such as "high risk of bias" to a Newcastle-Ottawa or JBI result. The "Read" lines name the unread parts and the funding, the bottom line names `clinical-evidence-reviewer`, and each part of a point has one or two sentences. Round 3 of the with/without test used the text before these changes. GPT-6.3 Astra follows the headings when the request itself asks for them (1 of 1 review); the sentence in this file alone was not enough (0 of 2). The lines under the verdict also give the interests that the paper declares, and the register count when a register was made. No appraisal tool was re-reviewed for this change.
+- 2026-12-21 (pages in the check): The Check of each point now names every additional PDF page that a reader needs to verify the finding, not only the page under "Where". This is a rule for traceability. Its effect on this report format is not tested. No appraisal tool was re-reviewed for this change.
 - 2026-12-10 (radiographic standardization): The red-flag row no longer lists CBCT as an equal third option for bone-level measurement. It now names standardized intraoral radiography as the method for mesial and distal bone level and gives the limits of CBCT near implants (metal artefacts, blooming, dose range), each with its PubMed record. Sources were read as PubMed abstracts on 2026-12-10; the full texts were not read.
 - 2026-12-10 (thresholds): Each numeric threshold now carries its source or the words "rule of thumb". The Newcastle-Ottawa row no longer gives a 10-star cross-sectional form: the official scale covers cohort and case-control studies, and NOS-xs is named as one peer-reviewed adaptation with 9 stars (PMID 40293188). Kappa and ICC benchmarks cite Landis and Koch 1977 (PMID 843571) and Koo and Li 2016 (PMID 27330520). The success criteria no longer list Misch 2008 and the ICOI Pisa consensus as two sources (PMID 18332753). The follow-up bands in the red-flag table no longer overlap; since 2026-12-11 the Time horizon row of table 0A gives the same bands (medium-term is 3 to under 5 years, so a follow-up of exactly 5 years is long-term). PubMed records read on 2026-12-10. For Landis and Koch the benchmark labels are in the body of the paper, not in its abstract, and the body was not re-read for this change.
 - 2026-12-10 (retractions): Table 0D has a new row, "Retraction status", with the source and date of the check. A retracted paper is named as such in the first line and in the Quick Verdict and is not usable evidence, whatever its score; an expression of concern is stated in the Quick Verdict. Phase 8 asks whether the paper cites retracted publications (Theis-Mahon and Bakker 2020, PMID 32843870, PubMed record read on 2026-12-10). The appraisal tools were not re-reviewed for this change.
