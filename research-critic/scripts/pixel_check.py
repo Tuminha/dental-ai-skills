@@ -3,13 +3,16 @@
 
 Give two parts, each a picture file or a picture stored in a PDF, with a box. The check looks for the middle of the
 first part inside the second, which may be shifted, resized, turned, mirrored or flipped, brighter or darker. Both parts are
-set to the same mean and a spread of 64 grey levels, so a faint print and a strong print give the same number. It
+set to the same mean and a spread of 64 grey levels, so contrast does not decide the number. It
 gives the mean grey difference of the closest 90 percent of pixels, so box edges and a label do not decide it, with
 one of three words:
 
     same       up to 5: one picture shown twice; only noise differs
     unsure     between 5 and 7: the number does not settle it; look at the difference picture
     different  7 or more: two different pictures
+
+When one of the two parts is faint (its grey levels spread by less than 15 of 255), noise decides the number: the check
+gives the number and always says unsure.
 
 It adds no detail. It only moves and resizes what is there and rescales its grey levels.
 
@@ -49,6 +52,7 @@ SHARE = 0.9       # the difference is the mean of the closest 90 percent of pixe
 SPREAD = 64.0     # both parts are set to this spread (standard deviation, grey levels) before the difference is taken,
                   # so contrast does not decide it; blot strips in the figure test had spreads of 58 to 85
 FLAT = 4.0        # a part with less contrast than this (standard deviation, grey levels) has too little detail
+FAINT = 15.0      # when the compared area of a part has less contrast than this, noise decides the number: always unsure
 MIN_SIDE = 6      # a box must keep at least this many pixels each way
 TURNS = {0: "not turned", 1: "mirrored left-right", 2: "mirrored top-bottom", 3: "turned 180 degrees",
          4: "turned 90 degrees to the left", 5: "turned 90 degrees to the right", 6: "turned 90 degrees and mirrored",
@@ -59,16 +63,25 @@ MEANING = {
     "unsure": "The number does not settle it. Look at the difference picture: text, labels or arrows inside a box "
               "raise the number, so draw boxes without them and run again.",
     "different": "Two different pictures: the parts differ in their detail, not only in noise.",
+    "faint": "At least one part is faint, so noise decides the number: it does not show a copy, and it does not show two "
+             "different pictures. Look at the difference picture and at the largest original you can get.",
     "flat": "Too little detail to compare: a part is nearly blank.",
 }
 LIMITS = [
-    "The limits 5 and 7 were set after looking at 9 pairs from 4 papers and 6 made-up test pairs, so they are not "
-    "yet tested: 4 blot strips shown twice scored 0.9 to 1.7, a histogram shown twice with other printed numbers 2.2, "
+    "The limits 5 and 7 were set after looking at 9 pairs from 4 papers and 6 made-up test pairs: 4 blot "
+    "strips shown twice scored 0.9 to 1.7, a histogram shown twice with other printed numbers 2.2, "
     "made-up copies resized or printed narrower 4.1 and 4.2, two flow plots that overlap in part 6.6, 3 pairs of "
     "different blot strips 7.1 to 15.0 (GAPDH, at 7.1, is close to the limit) and made-up different strips 13.3 to "
     "19.3.",
+    "A first test on 30 other pairs from 3 retracted papers did not confirm them: of 3 pairs that a retraction "
+    "notice names as copies, 1 scored same and 2 faint ones scored different (10.2 and 25.0). None of 8 pairs taken "
+    "from two different papers scored same.",
     "Both parts are set to one contrast first, so in a faint part the noise counts as much as the detail of a "
-    "strong one: a faint copy can score unsure.",
+    "strong one. Below a spread of 15 grey levels the word is always unsure. That limit was set after looking at "
+    "those 30 pairs and is not yet tested on others.",
+    "One smooth band has little detail, so its shape decides the number: 2 pairs of neighbour lanes in one strip "
+    "scored same (3.8 and 4.7) and the notice does not name them. On a single band, same is not a sign of a copy: compare "
+    "the whole strip, or look for the same specks and marks around the band.",
     "It looks for the middle of the first box (80 percent of each side) inside the second box. A repeated part "
     "inside a larger box can score as unsure or different: draw boxes on the part that may repeat, the second a "
     "little larger than the first.",
@@ -219,8 +232,11 @@ def align(a, b):
     window = _matched(template, field[fy:fy + th, fx:fx + tw])
     e = float(e) * SPREAD / float(template.std())
     verdict = "same" if e <= SAME else "different" if e >= DIFFERENT else "unsure"
+    meaning = MEANING[verdict]
+    if min(float(template.std()), float(field[fy:fy + th, fx:fx + tw].std())) < FAINT:
+        verdict, meaning = "unsure", MEANING["faint"]
     t_shape = _turned(b_w, turn).shape
-    result = {"difference": round(e, 1), "verdict": verdict, "meaning": MEANING[verdict], "turn": TURNS[UNDO.get(turn, turn)],
+    result = {"difference": round(e, 1), "verdict": verdict, "meaning": meaning, "turn": TURNS[UNDO.get(turn, turn)],
               "second_resized": [round(field.shape[1] / t_shape[1], 3), round(field.shape[0] / t_shape[0], 3)],
               "shift": [round((fx - mx) / work), round((fy - my) / work)],
               "compared": [round(tw / work), round(th / work)]}

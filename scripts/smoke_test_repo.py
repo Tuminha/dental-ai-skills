@@ -1971,6 +1971,29 @@ def test_pixel_check_does_not_call_a_faint_different_strip_the_same() -> None:
             fail(f"a faint strip and a different strip must not be called the same picture, got {result!r}")
 
 
+def test_pixel_check_says_unsure_on_a_faint_part() -> None:
+    """In a faint part (a spread under 15 grey levels) noise decides the number, so the check gives the number but
+    no "same" and no "different": not for a copy, not for a different strip, whichever of the two parts is faint."""
+    import numpy as np
+    pc = load_pixel_check()
+
+    def printed(strip, spread, noise_seed):
+        strip = strip.astype(float)
+        noise = np.random.default_rng(noise_seed).normal(0, 1.5, strip.shape)
+        return np.clip(235 + (strip - strip.mean()) * spread / strip.std() + noise, 0, 255).astype(np.uint8)
+
+    faint, box_a = _on_paper(printed(_blot_strip(31), 8, 1), 20, 30)
+    faint_copy, box_b = _on_paper(printed(_blot_strip(31), 8, 2), 20, 30)
+    faint_other, box_c = _on_paper(printed(_blot_strip(32), 8, 3), 20, 30)
+    strong, box_d = _on_paper(_blot_strip(31), 20, 30)
+    for name, result in (("two faint copies", pc.check(faint, box_a, faint_copy, box_b)),
+                         ("two faint different strips", pc.check(faint, box_a, faint_other, box_c)),
+                         ("a faint and a strong copy", pc.check(faint, box_a, strong, box_d)),
+                         ("a strong and a faint different strip", pc.check(strong, box_d, faint_other, box_c))):
+        if result["verdict"] != "unsure" or "faint" not in result["meaning"] or result["difference"] is None:
+            fail(f"{name}: a faint part must give a number, unsure and the reason, got {result!r}")
+
+
 def test_pixel_check_says_unsure_on_a_part_without_detail() -> None:
     """Two nearly blank parts carry no detail to compare: the check says unsure, never same."""
     import numpy as np
@@ -4140,6 +4163,7 @@ TESTS = [
     test_pixel_check_finds_a_copy_turned_90_degrees,
     test_pixel_check_fits_a_copy_printed_narrower,
     test_pixel_check_does_not_call_a_faint_different_strip_the_same,
+    test_pixel_check_says_unsure_on_a_faint_part,
     test_pixel_check_says_unsure_on_a_part_without_detail,
     test_pixel_check_cli_reads_picture_files_and_saves_the_difference,
     test_pixel_check_cli_names_the_turn_from_first_to_second,
