@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import decimal
 import http.client
 import http.server
 import importlib.util
@@ -2376,6 +2377,14 @@ def test_stats_calculator_datafile() -> None:
             f"{i},{pick.randint(0, 10):.2f},{pick.randint(0, 10):.2f}\n" for i in range(1000)), encoding="utf-8")
         if calculated("datafile", "--csv", str(pain))["flags"]:
             fail("0-10 pain scores written as 3.00 are whole numbers: 1,000 patients repeat rows by chance")
+        for moved in ("0", "0.5", "0.1", "-7.3"):  # the same scale, read from another zero
+            origin = pathlib.Path(tmp) / "origin.csv"
+            origin.write_text("a,b\n" + "".join(
+                f"{decimal.Decimal(x) + decimal.Decimal(moved):.2f},{decimal.Decimal(y) + decimal.Decimal(moved):.2f}\n"
+                for x, y in ((6, 6), (0, 4), (8, 7), (6, 6))), encoding="utf-8")
+            result = calculated("datafile", "--csv", str(origin))
+            if result["flags"] or result["duplicate_rows"] != [{"row": 5, "same_as": 2}]:
+                fail(f"whole-point values moved by {moved} are the same scale: list the repeat, do not flag it, got {result['flags']}")
         bulk = pathlib.Path(tmp) / "bulk.csv"
         base = [f"{i * 2.53 % 25:.1f},{i * 1.91 % 25:.1f}" for i in range(100)]  # chance alone gives about 800 repeats
         bulk.write_text("a,b\n" + "\n".join(base * 100) + "\n", encoding="utf-8")

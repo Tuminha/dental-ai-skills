@@ -822,18 +822,20 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
     token = r"(?<![\d.])[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?"  # a sign only where it starts a number: 3.1-5.0 is a range
 
     def step_of(values: list[str]) -> float:
-        """The real step of a column: the coarsest printed step, or a coarser one that every value is a multiple
-        of. A 0-10 score written as 3.00 moves in whole points, not hundredths."""
+        """The real step of a column: the coarsest printed step, or a coarser one that every distance from the
+        lowest value is a multiple of. A 0-10 score written as 3.00 moves in whole points, not hundredths, and so
+        does one that starts at 0.50."""
         printed = max(10.0 ** Decimal(text).as_tuple().exponent for text in values)
-        numbers = [Decimal(text) for text in values]
-        largest = max(abs(x) for x in numbers)
+        lowest = min(Decimal(text) for text in values)
+        distances = [Decimal(text) - lowest for text in values]
+        largest = max(distances)
         if largest == 0:
             return printed
         for power in range(math.floor(math.log10(largest)), -13, -1):
             for step in (Decimal(10) ** power, 5 * Decimal(10) ** (power - 1)):
                 if float(step) < printed * (1 - 1e-9):
                     return printed
-                if all(x % step == 0 for x in numbers):
+                if all(x % step == 0 for x in distances):
                     return float(step)
         return printed
 
