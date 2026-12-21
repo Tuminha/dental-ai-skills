@@ -14,6 +14,7 @@ import http.client
 import http.server
 import importlib.util
 import io
+import itertools
 import json
 import os
 import pathlib
@@ -1214,6 +1215,26 @@ def test_iasella_example_interval() -> None:
         fail("the note still describes the old z-based screen")
 
 
+def test_consistency_checks_text() -> None:
+    """The texts keep three things apart: numbers that cannot all be true, rare patterns, and what was not judged."""
+    skill = (ROOT / "dental-statistical-forensics/SKILL.md").read_text(encoding="utf-8")
+    step = skill.split("### Step 3B: Consistency Checks", 1)[1].split("\n### ", 1)[0]
+    for needed in ("one-tailed", "adjusted p", "as independent", "only when the script lists it in `flags`",
+                   "One run reads one file", "not checked between tables"):
+        if needed not in step:
+            fail(f"Step 3B does not say {needed!r}")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    line = next(line for line in readme.splitlines() if line.startswith("- **Consistency checks**"))
+    if "honest data" not in line:
+        fail("the README must say that honest data can show the rare patterns too")
+    critic = (ROOT / "research-critic/SKILL.md").read_text(encoding="utf-8")
+    if "Raw data published: yes / no / not reported / not checked" not in critic:
+        fail("the raw-data field has no answer for a paper whose raw-data status is unknown")
+    testing = (ROOT / "TESTING.md").read_text(encoding="utf-8")
+    if "integrity signals" not in testing.split("### Test 0:", 1)[1].split("### Test 0b:", 1)[0]:
+        fail("Test 0 does not check the integrity signals line of the short report")
+
+
 def test_stats_calculator_documented_arguments() -> None:
     """The calculator table in the skill names each command with the arguments the script takes."""
     skill = (ROOT / "dental-statistical-forensics/SKILL.md").read_text(encoding="utf-8")
@@ -2156,6 +2177,21 @@ def test_stats_calculator_grimmer_sd() -> None:
             fail(f"{mean} ({sd}) with n = 20 is possible and must not be flagged")
     if calculated("grim", "--mean", "2.50", "--n", "40", "--sd", "0.00")["sd_consistent"] is not False:
         fail("40 whole numbers with mean 2.50 have an SD of at least 0.506 (twenty 2s and twenty 3s), so 0.00 is impossible")
+    for n, mean, sd in (("2", "3.00", "2.00"), ("3", "3.00", "1.41"), ("4", "0.00", "3.055")):
+        # 2 values: the SD is 1.414 x a whole number. 3 values: the squares add up to 31, which no three values
+        # with total 9 give. 4 values with total 0: the squares would add up to 28, which none give.
+        found = calculated("grim", "--mean", mean, "--n", n, "--sd", sd)
+        if found["sd_consistent"] is not False or not any("GRIMMER" in flag for flag in found["flags"]):
+            fail(f"no {n} whole numbers have mean {mean} and SD {sd}: the right parity alone is not enough")
+    if calculated("grim", "--mean", "3.00", "--n", "2", "--sd", "1.41")["sd_consistent"] is not True:
+        fail("2 and 4 have mean 3.00 and SD 1.41, so it is possible")
+    exist = load_stats_calculator().whole_numbers_exist
+    for n in range(2, 7):  # every set of n whole numbers from -5 to 5: complete for sums of squares up to 25
+        real = {(sum(v), sum(x * x for x in v)) for v in itertools.combinations_with_replacement(range(-5, 6), n)}
+        for total in range(-4, 10):
+            for squares in range(26):
+                if exist(n, total, squares) != ((total, squares) in real):
+                    fail(f"{n} whole numbers with total {total} and sum of squares {squares}: wrong answer")
     averaged = calculated("grim", "--mean", "2.17", "--n", "6", "--items", "2", "--sd", "0.40")
     if averaged["sd_consistent"] is not None:
         fail("the SD test only holds for one whole number per patient; with items it must be skipped (null)")
@@ -2222,6 +2258,14 @@ def test_stats_calculator_pcheck_flags() -> None:
     one_tail = calculated("pcheck", "--stat", "t", "--value", "1.80", "--df", "20", "--p", "0.043")
     if one_tail["consistent"] is not False or not any("one-tailed" in flag for flag in one_tail["flags"]):
         fail(f"t(20) = 1.80 gives p = 0.087 two-tailed; 0.043 matches a one-tailed test and must say so, got {one_tail}")
+    if any("cannot all be right" in flag for flag in one_tail["flags"]):
+        fail("if the test was one-tailed, every printed number can be right: the flag must not say they cannot")
+    for value, impossible in (("0.00", ">1"), ("8.000", "<0"), ("8.000", "<0.000")):
+        beyond = calculated("pcheck", "--stat", "z", "--value", value, "--p", impossible)
+        if beyond["consistent"] is not False or not any("No test gives" in flag for flag in beyond["flags"]):
+            fail(f"p {impossible} is impossible for every test and must be flagged as such, got {beyond}")
+    if calculated("pcheck", "--stat", "z", "--value", "0.00", "--p", ">=1")["consistent"] is not True:
+        fail("z = 0.00 gives p = 1, so p >= 1 fits")
     welch = calculated("pcheck", "--stat", "t", "--value", "2.42", "--df", "2.78", "--p", "0.100")
     if welch["consistent"] is not True:
         fail(f"t = 2.424 with df 2.784 gives p = 0.1005: printed as t(2.78) = 2.42, p = 0.100 it must fit, got {welch}")
@@ -2245,6 +2289,8 @@ def test_stats_calculator_baseline() -> None:
         fail(f"the planted Table 1 is far too alike for chance (wanted p_too_similar < 0.01), got {planted}")
     if planted["rows_with_equal_means"] != 2:
         fail(f"two planted rows have equal rounded means (Plaque Index, keratinised tissue), got {planted['rows_with_equal_means']}")
+    if not any("rows are taken as independent" in line for line in planted["assumptions"]):
+        fail("the combined p of the baseline rows must say that it takes them as independent")
     spread = calculated(*baseline_args(["5.00,1.00,20,5.06,1.00,20", "5.00,1.00,20,5.19,1.00,20",
                                         "5.00,1.00,20,5.32,1.00,20", "5.00,1.00,20,5.47,1.00,20",
                                         "5.00,1.00,20,5.11,1.00,20", "5.00,1.00,20,5.27,1.00,20"]))
@@ -2385,6 +2431,17 @@ def test_stats_calculator_datafile() -> None:
             result = calculated("datafile", "--csv", str(origin))
             if result["flags"] or result["duplicate_rows"] != [{"row": 5, "same_as": 2}]:
                 fail(f"whole-point values moved by {moved} are the same scale: list the repeat, do not flag it, got {result['flags']}")
+        for moved in (0, 10):
+            origin.write_text("a,b\n" + "".join(f"{x + moved},{y + moved}\n" for x, y in ((0, 0), (100, 200), (0, 0))),
+                              encoding="utf-8")
+            if calculated("datafile", "--csv", str(origin))["flags"]:
+                fail(f"0 and 100 moved by {moved}: the same steps, so the repeat must stay a note")
+        tables = pathlib.Path(tmp) / "tables.csv"  # two tables in one file, with a column that names the table
+        tables.write_text("table,group,pd,cal,bop\nTable 2,test,4.21,3.17,24.3\nTable 2,control,5.13,3.46,22.8\n"
+                          "Table 3,test,3.92,2.88,19.1\nTable 3,control,4.21,3.17,24.3\n", encoding="utf-8")
+        across = calculated("datafile", "--csv", str(tables))
+        if across["duplicate_rows"] != [{"row": 5, "same_as": 2}] or not across["flags"]:
+            fail(f"a row of Table 2 that comes back in Table 3 must be found and flagged, got {across}")
         bulk = pathlib.Path(tmp) / "bulk.csv"
         base = [f"{i * 2.53 % 25:.1f},{i * 1.91 % 25:.1f}" for i in range(100)]  # chance alone gives about 800 repeats
         bulk.write_text("a,b\n" + "\n".join(base * 100) + "\n", encoding="utf-8")
@@ -2409,6 +2466,17 @@ def test_stats_calculator_datafile() -> None:
         percent.write_text("a,b\n" + "".join(f"{x} ({x * 5}%),{y} ({y * 5}%)\n" for x, y in counts), encoding="utf-8")
         if bool(calculated("datafile", "--csv", str(plain))["flags"]) != bool(calculated("datafile", "--csv", str(percent))["flags"]):
             fail("a count and its percentage in one cell (9 (45%)) are one fact: adding the percentage must not change the verdict")
+        thirds = {"a,b": "{0} ({1:.2f}%)", "test n (%),control No. (%)": "{0} ({1:.2f})", "a%,b%": "{1:.2f}% ({0})"}
+        for head, form in thirds.items():  # thirds print as 33.33: more decimals, no more information than the count
+            percent.write_text(head + "\n" + "".join(
+                ",".join(form.format(x, 100 * x / 3) for x in row) + "\n" for row in ((0, 0), (1, 2), (2, 1), (0, 0))),
+                encoding="utf-8")
+            if calculated("datafile", "--csv", str(percent))["flags"]:
+                fail(f"0 (0.00%), 1 (33.33%) and 2 (66.67%) are the counts 0, 1 and 2: the repeat must stay a note ({head})")
+        spread = pathlib.Path(tmp) / "spread.csv"
+        spread.write_text("pd,cal\n4 (1.13),3 (0.87)\n5 (1.42),4 (1.21)\n6 (0.98),5 (1.06)\n4 (1.13),3 (0.87)\n", encoding="utf-8")
+        if not calculated("datafile", "--csv", str(spread))["flags"]:
+            fail("a mean and its SD are two facts: a copied row of means and SDs must still be flagged")
         signed = pathlib.Path(tmp) / "signed.csv"
         pick = random.Random(1)
         pairs = [f"{pick.gauss(0, 1):.1f},{pick.gauss(0, 1):.1f}" for _ in range(100)]
@@ -3230,6 +3298,7 @@ TESTS = [
     test_paper_fetch_download_guards,
     test_paper_fetch_cut_download,
     test_paper_fetch_redirect_stays_on_the_web,
+    test_consistency_checks_text,
     test_stats_calculator_documented_arguments,
     test_readme_names_reference_folders,
     test_forensics_compares_only_like_intervals,

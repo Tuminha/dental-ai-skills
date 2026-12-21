@@ -417,6 +417,28 @@ def round_half_up(value: float, decimals: int) -> float:
     return float(Decimal(repr(value)).quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP))
 
 
+def whole_numbers_exist(n: int, total: int, square_sum: int) -> bool:
+    """Whether some n whole numbers (n of 2 or more) have this total and this sum of squares."""
+    if (square_sum - total) % 2:  # x and x squared are both odd or both even
+        return False
+    share, extra = divmod(total, n)  # the most even split: values share and share + 1
+    if square_sum < n * share * share + extra * (2 * share + 1):
+        return False
+    if n == 2:  # the two values differ by the root of this number
+        gap = 2 * square_sum - total * total
+        return math.isqrt(gap) ** 2 == gap
+    if n == 3:  # try each first value; the other two must then exist
+        reach = math.isqrt(square_sum - total * total // 3) + 1
+        return any(2 * (square_sum - x * x) >= (total - x) ** 2 and whole_numbers_exist(2, total - x, square_sum - x * x)
+                   for x in range(share - reach, share + reach + 2))
+    if n == 4 and total % 2 == 0:  # possible when this rest is a sum of three squares (Legendre)
+        rest = square_sum - (total // 2) ** 2
+        while rest and rest % 4 == 0:
+            rest //= 4
+        return rest % 8 != 7
+    return True  # 4 values with an odd total, and 5 values or more: parity and the most even split are enough
+
+
 def grim(args: argparse.Namespace) -> dict[str, Any]:
     is_percent = args.percent is not None
     target: Printed = args.percent if is_percent else args.mean
@@ -461,13 +483,9 @@ def grim(args: argparse.Namespace) -> dict[str, Any]:
         for total in window:
             low = (units - 1) * max(s - hs, 0.0) ** 2 + total * total / units
             high = (units - 1) * (s + hs) ** 2 + total * total / units
-            share, extra = divmod(total, units)  # the most even split: values share and share + 1
-            least = units * share * share + extra * (2 * share + 1)  # smallest sum of squares whole numbers allow
-            for square_sum in range(max(math.ceil(low - 1e-9), least), math.floor(high + 1e-9) + 1):
-                if square_sum % 2 == total % 2:  # x and x squared are both odd or both even
-                    sd_consistent = True
-                    break
-            if sd_consistent:
+            if any(whole_numbers_exist(units, total, square_sum)
+                   for square_sum in range(math.ceil(low - 1e-9), math.floor(high + 1e-9) + 1)):
+                sd_consistent = True
                 break
         if not sd_consistent:
             flags.append(
@@ -664,21 +682,35 @@ def pcheck(args: argparse.Namespace) -> dict[str, Any]:
     else:
         consistent = p_high > reported.value - 1e-12
         reported_significant = False if reported.value >= 0.05 else None
+    beyond = (sign == "<" and reported.value == 0) or (sign == ">" and reported.value == 1)  # below 0 or above 1
+    if beyond:
+        consistent = False
+    one_tailed = (sign == "=" and stat in ("t", "z", "r") and not consistent
+                  and reported.value - reported.half_unit <= p_high / 2 + 1e-12
+                  and reported.value + reported.half_unit >= p_low / 2 - 1e-12)
     decision_error = (not consistent and reported_significant is not None
                       and ((reported_significant and p_low > 0.05) or (not reported_significant and p_high <= 0.05)))
     df_text = ",".join(f"{x:g}" for x in df) if df else "none"
     flags: list[str] = []
-    if not consistent:
+    recomputed = f"the recomputed p is {centre:.4f} ({p_low:.4f} to {p_high:.4f} for the rounding of the test value)"
+    if beyond:
+        flags.append(f"No test gives p {sign} {reported.text}: a p value lies between 0 and 1. For {stat} = {value.text} with "
+                     f"df {df_text} {recomputed}. Software prints a very small p as .000, and p < 0.001 is then meant. "
+                     f"{NOT_A_FINDING}")
+    elif one_tailed:
+        flags.append(f"The printed p ({sign} {reported.text}) does not fit a two-sided test of {stat} = {value.text} with df "
+                     f"{df_text}: {recomputed}. It is half of that, so it matches a one-tailed test, and then every printed "
+                     f"number can be right. Check whether the paper says the test was one-tailed and why. This is a flag, "
+                     f"not a finding.")
+    elif not consistent:
         flags.append(f"The printed p ({sign} {reported.text}) cannot come from {stat} = {value.text} with df {df_text}: "
-                     f"the recomputed p is {centre:.4f} ({p_low:.4f} to {p_high:.4f} for the rounding of the test value). "
-                     f"A typo in the test value, the df or the p, or a corrected p, can explain it. {NOT_A_FINDING}")
-        if sign == "=" and stat in ("t", "z", "r") and reported.value - reported.half_unit <= p_high / 2 + 1e-12 \
-                and reported.value + reported.half_unit >= p_low / 2 - 1e-12:
-            flags.append("The printed p is half the two-sided p: it matches a one-tailed test. Check whether the paper "
-                         "says the test was one-tailed and why.")
+                     f"{recomputed}. A typo in the test value, the df or the p, a one-tailed test or a corrected p can "
+                     f"explain it. {NOT_A_FINDING}")
     if decision_error:
         flags.append("The printed p and the recomputed p fall on different sides of 0.05, so the conclusion drawn from "
-                     "this test changes.")
+                     "this test changes." if not one_tailed else
+                     "The one-tailed and the two-sided p fall on different sides of 0.05, so the conclusion depends on that "
+                     "choice.")
     return {
         "recomputed_p": round(centre, 6),
         "p_range": [round(p_low, 6), round(p_high, 6)],
@@ -736,16 +768,19 @@ def baseline(args: argparse.Namespace) -> dict[str, Any]:
     enough = len(tested) >= 5
     if enough and too_similar is not None and too_similar < 0.01:
         flags.append(f"The baseline means are more alike between the arms than chance usually gives (chance of arms "
-                     f"this alike: {too_similar:.2g}). Rounding of the printed means, stratified or minimised "
+                     f"this alike, if the rows were unrelated: {too_similar:.2g}). Rounding of the printed means, stratified or minimised "
                      f"randomisation, few or related variables can cause it (Bolland 2019). {RARE_NOT_A_FINDING}")
     if enough and too_different is not None and too_different < 0.01:
         flags.append(f"The baseline means differ between the arms more than chance usually gives (chance of arms this "
-                     f"different: {too_different:.2g}). Check the randomisation and allocation concealment. {RARE_NOT_A_FINDING}")
+                     f"different, if the rows were unrelated: {too_different:.2g}). Check the randomisation and allocation concealment. {RARE_NOT_A_FINDING}")
     assumptions = [
         "Two independent randomised arms. Not for split-mouth, crossover or cluster designs, where the arms are not "
         "separate groups of patients, and not for non-randomised studies.",
         "Continuous variables, each compared with Student's t-test; p values combined with Stouffer's method "
         "(Carlisle 2017). p values of 0 or 1 are counted as 0.0001 or 0.9999.",
+        "The rows are taken as independent. Related rows (probing depth and attachment level, age and years of smoking) "
+        "tend to agree, so a small combined p is then more common than it says. Report this limit and do not read the "
+        "combined p as an exact chance.",
         "Rows with equal rounded means give p = 1; rounding alone can make arms look too alike (Bolland 2019), so "
         "p_too_similar_without_equal_rows leaves those rows out.",
     ]
@@ -857,7 +892,13 @@ def datafile(args: argparse.Namespace) -> dict[str, Any]:
         cells = [compared(cell(row, col)) for row in body if cell(row, col)]
         tokens = [re.findall(token, cell(row, col)) for row in body]
         floors = []
-        for place in range(max((len(found) for found in tokens), default=0)):
+        places = list(range(max((len(found) for found in tokens), default=0)))
+        # A percentage follows from the count beside it, and its printed decimals add no information: leave it out.
+        shares = {place for text in (cell(row, col) for row in body)
+                  for place, found in enumerate(re.finditer(token, text)) if re.match(r"\s*%", text[found.end():])}
+        if not shares and len(places) == 2 and re.search(r"\b(n|no\.?|number|count)\b[^%]*%", header[col], re.IGNORECASE):
+            shares = {1}  # "n (%)" in the column name, and cells such as 9 (45)
+        for place in [place for place in places if place not in shares] or places:
             values = [found[place] for found in tokens if len(found) > place]
             unit = step_of(values)
             spread = max(float(text) for text in values) - min(float(text) for text in values)
