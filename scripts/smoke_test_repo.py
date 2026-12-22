@@ -1505,8 +1505,56 @@ def test_figure_overlap_reads_a_pdf_and_names_pages() -> None:
             fail(f"expected one finding on pages 2 and 3, got {report!r}")
         if report["pictures_checked"] != 2:
             fail(f"two pictures were in the PDF, the script checked {report['pictures_checked']}")
-        if not list((pathlib.Path(tmp) / "crops").glob("*.png")):
+        if not list((pathlib.Path(tmp) / "crops").glob("candidate-*.png")):
             fail("--crops must save the matching parts side by side for a person to look at")
+
+
+def test_figure_overlap_saves_a_very_small_picture_to_open_first() -> None:
+    """In Claude's code container an opened picture comes back as text, about one token per character. A very small
+    picture shows this before a large one fills the memory. The script saves it with --crops, also without a candidate."""
+    import numpy as np
+    load_figure_overlap()
+    pymupdf = _pymupdf_for_test_pdfs()
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("one-picture", "no-picture"):
+            pdf, crops = pathlib.Path(tmp) / f"{name}.pdf", pathlib.Path(tmp) / name
+            doc = pymupdf.open()
+            page = doc.new_page()
+            page.insert_text((72, 60), "Methods text")
+            if name == "one-picture":
+                picture = _tissue(21, 300, 300)
+                page.insert_image(pymupdf.Rect(72, 72, 372, 372), pixmap=pymupdf.Pixmap(
+                    pymupdf.csGRAY, 300, 300, np.ascontiguousarray(picture).tobytes(), False))
+            doc.save(pdf)
+            text = run([sys.executable, FIGURE_SCRIPT, str(pdf), "--crops", str(crops)]).stdout
+            first = crops / "open-first.png"
+            if not first.exists() or first.stat().st_size > 400:
+                fail(f"{name}: --crops must save open-first.png, 400 bytes at most")
+            lines = text.splitlines()
+            if str(first) not in lines[0] or "letters and digits" not in lines[0] or "open no picture file" not in lines[0]:
+                fail(f"{name}: the first line must say to open {first.name} first and what to do when text comes back, got {lines[0]!r}")
+            report = json.loads(run([sys.executable, FIGURE_SCRIPT, str(pdf), "--json", "--crops", str(crops)]).stdout)
+            if report.get("open_first") != str(first):
+                fail(f"{name}: the JSON must name the first picture to open, got {report.get('open_first')!r}")
+            if "open-first" in run([sys.executable, FIGURE_SCRIPT, str(pdf)]).stdout:
+                fail(f"{name}: without --crops no picture is saved, so none must be named")
+
+
+def test_research_critic_says_what_to_do_when_pictures_come_back_as_text() -> None:
+    """Two paid reviews broke off on 22 Dec 2026: opened pictures came back as text and filled the memory. The rule
+    must stand before the first request to open a picture, and hold in every phase."""
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    phase = " ".join(critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")].split())
+    for needed in ("Before you open any picture file, in any phase", "`open-first.png`", "a long run of letters and digits",
+                   "open no picture file", "read tables from its text", "needs no look", "not seen"):
+        if needed not in phase:
+            fail(f"Phase 6B must contain {needed!r}")
+    if phase.index("`open-first.png`") > phase.index("Open every"):
+        fail("the rule must stand before the first request to open a picture")
+    testing = (ROOT / "TESTING.md").read_text(encoding="utf-8")
+    for needed in ("open-first.png", "`open_first`"):
+        if needed not in testing:
+            fail(f"TESTING.md must name {needed}")
 
 
 def test_figure_overlap_reads_a_pdf_with_pypdf_and_pillow() -> None:
@@ -5063,6 +5111,8 @@ TESTS = [
     test_pixel_check_sees_transparent_parts_as_white,
     test_pixel_check_says_when_no_difference_picture_was_saved,
     test_the_figure_check_hands_every_message_to_the_reader,
+    test_figure_overlap_saves_a_very_small_picture_to_open_first,
+    test_research_critic_says_what_to_do_when_pictures_come_back_as_text,
     test_only_a_missing_library_is_a_reason_to_skip,
     test_research_critic_has_a_doubt_step,
     test_different_never_closes_a_case,
