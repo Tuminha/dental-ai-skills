@@ -1190,6 +1190,12 @@ class Skip(Exception):
     """A test that cannot run here, for a stated reason. Printed as SKIP, never as OK."""
 
 
+def missing_library(exc, find=importlib.util.find_spec):
+    """The library of the figure check that this computer lacks, when that is what stopped a test; otherwise None."""
+    name = (getattr(exc, "name", None) or "").split(".")[0] if isinstance(exc, ModuleNotFoundError) else ""
+    return name if name in ("numpy", "PIL", "pymupdf", "pypdf") and find(name) is None else None
+
+
 def load_figure_overlap():
     try:
         import numpy  # noqa: F401
@@ -2647,6 +2653,7 @@ def test_pixel_check_says_when_a_stored_picture_is_damaged() -> None:
     """A half-read picture is named and always gives "unsure": two different pictures that lost the same part would
     score "same". A blank one is refused. The JSON stays clean, and a page that cannot be listed gives a message."""
     import zlib
+    import numpy as np
     first, second = _tissue(6, 200, 200), _tissue(8, 200, 200)
     cut = [zlib.compress(picture.tobytes()) for picture in (first, second)]
     packed = GREY + " /Filter /FlateDecode"
@@ -2673,10 +2680,115 @@ def test_pixel_check_says_when_a_stored_picture_is_damaged() -> None:
         if "pypdf" in _figure_readers():
             _raw_pdf(pdf, [[good]], drawing=b"q 9 0 0 9 9 9 cm BI /W 9 /H 9 /BPC 8 /CS /G ID abc")
             with _only_reader("pypdf"):
-                try:
-                    pc.read_part(f"{pdf}:1:1")
-                except pc.BoxError:
-                    pass
+                for number in (1, 2):  # the sound picture and the damaged one written inside the page
+                    try:
+                        _, read, odd = pc.read_part(f"{pdf}:1:{number}")
+                    except pc.BoxError:
+                        continue  # pypdf cannot list the pictures of this page: said in plain words
+                    if number == 2 and not odd or number == 1 and not np.array_equal(read, first):
+                        fail(f"picture {number} of a page with a damaged picture must be read right, marked or refused")
+
+
+def test_a_very_thin_picture_does_not_stop_the_search() -> None:
+    """A stored strip of 100 x 20000 pixels becomes 3 pixels high for the search: it is left out, the rest is searched."""
+    fo = load_figure_overlap()
+    first, second = _tissue(3, 260, 260), _tissue(4, 260, 260)
+    second[40:200, 50:210] = first[70:230, 30:190]
+    for shape in ((100, 20000), (20000, 100)):
+        found = fo.find_repeats([("Figure 1a", first), ("thin", _tissue(9, *shape)), ("Figure 1d", second)])
+        if [sorted((f["a"], f["b"])) for f in found] != [["Figure 1a", "Figure 1d"]]:
+            fail(f"a {shape} picture must not hide the repeat in Figure 1, got {found!r}")
+
+
+def test_pixel_check_keeps_the_grey_scale_of_a_file() -> None:
+    """A faint picture stays "unsure" in every file type: nothing stretches its greys first. A file whose grey scale is
+    not known (numbers below 0, or above 16 bits) is always "unsure"."""
+    pc = load_pixel_check()
+    import numpy as np
+    from PIL import Image
+    tissue = _tissue(5, 260, 260).astype(np.float32)
+    faint = 230 + (tissue - tissue.mean()) / tissue.std() * 7
+    cases = (("faint.png", faint.astype(np.uint8), "unsure"), ("faint-f.tif", faint, "unsure"),
+             ("faint-i.tif", faint.astype(np.int32), "unsure"), ("clear-f.tif", tissue, "same"),
+             ("clear-0-to-1.tif", tissue / 255, "same"), ("clear-i.tif", tissue.astype(np.int32), "same"),
+             ("clear-16-bit.tif", (tissue * 257).astype(np.int32), "same"), ("below-0.tif", tissue - 100, "unsure"),
+             ("above-16-bit.tif", tissue * 1000, "unsure"))
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, picture, verdict in cases:
+            path = pathlib.Path(tmp) / name
+            Image.fromarray(picture).save(path)
+            result = json.loads(run([sys.executable, PIXEL_SCRIPT, str(path), "40,40,200,200", str(path), "30,30,210,210",
+                                     "--json"]).stdout)
+            if result["verdict"] != verdict:
+                fail(f"{name} compared with itself must give {verdict}, got {result['difference']} {result['verdict']}")
+        if pc.read_part(str(pathlib.Path(tmp) / "clear-0-to-1.tif"))[1].max() < 200:
+            fail("a picture with greys from 0 to 1 must come out on the scale 0 to 255")
+
+
+def test_pixel_check_sees_transparent_parts_as_white() -> None:
+    """Two files with the same hidden pixels that show different halves do not show the same picture."""
+    pc = load_pixel_check()
+    import numpy as np
+    from PIL import Image
+    tissue, left = _tissue(6, 260, 260), np.zeros((260, 260), np.uint8)
+    left[:, :130] = 255
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b, whole = (pathlib.Path(tmp) / name for name in ("a.png", "b.png", "whole.png"))
+        for path, mask in ((a, left), (b, 255 - left), (whole, np.full_like(left, 255))):
+            Image.fromarray(np.dstack([tissue, tissue, tissue, mask])).save(path)
+        grey = Image.fromarray(np.dstack([tissue, left]))
+        grey.save(pathlib.Path(tmp) / "la.png")
+        palette = Image.fromarray(np.where(left, tissue // 2, 255).astype(np.uint8)).convert("P")
+        palette.save(pathlib.Path(tmp) / "p.png", transparency=255)
+        for name in ("a.png", "la.png", "p.png"):
+            read = pc.read_part(str(pathlib.Path(tmp) / name))[1]
+            if read[:, 131:].min() != 255 or read[:, :129].std() < 10:
+                fail(f"{name}: the transparent half must be read as white and the other half as it is")
+        if not np.array_equal(pc.read_part(str(whole))[1], tissue):
+            fail("a file without transparent parts must be read as before")
+        result = json.loads(run([sys.executable, PIXEL_SCRIPT, str(a), "40,40,220,220", str(b), "30,30,230,230", "--json"]).stdout)
+        if result["verdict"] == "same":
+            fail(f"different visible halves must not be the same picture, got {result['difference']} {result['verdict']}")
+
+
+def test_pixel_check_says_when_no_difference_picture_was_saved() -> None:
+    """With too little detail nothing is saved: the script says so, because an older file can lie at that place."""
+    load_pixel_check()
+    import numpy as np
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as tmp:
+        plain, out = pathlib.Path(tmp) / "plain.png", pathlib.Path(tmp) / "difference.png"
+        Image.fromarray(np.full((200, 200), 128, np.uint8)).save(plain)
+        done = subprocess.run([sys.executable, PIXEL_SCRIPT, str(plain), "20,20,180,180", str(plain), "all", "--out", str(out),
+                               "--json"], capture_output=True, text=True, cwd=ROOT)
+        if done.returncode != 0 or json.loads(done.stdout)["verdict"] != "unsure" or out.exists():
+            fail(f"a plain part must give unsure and no picture, got {done.returncode} {done.stdout[:200]!r}")
+        if "no difference picture was saved" not in done.stderr:
+            fail(f"the script must say that no difference picture was saved, got {done.stderr!r}")
+
+
+def test_the_figure_check_hands_every_message_to_the_reader() -> None:
+    """Phase 6B says what to do with each message of the script: a picture drawn twice, a page that is too early, and
+    pictures of an earlier run in the same folder."""
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    for needed in ("a new folder for each paper", "the same picture object is drawn", "read both legends", "look on the pages after it"):
+        if needed not in phase:
+            fail(f"Phase 6B must contain {needed!r}")
+    if "Read both legends" not in (ROOT / FIGURE_SCRIPT).read_text(encoding="utf-8"):
+        fail("the note on a picture drawn twice must tell the reader to read both legends")
+
+
+def test_only_a_missing_library_is_a_reason_to_skip() -> None:
+    """A test that needs a library this computer lacks prints SKIP. Any other import error is a failure."""
+    lacks = {"numpy", "PIL"}
+    find = lambda name: None if name in lacks else object()  # noqa: E731
+    for exc, expected in ((ModuleNotFoundError("x", name="numpy"), "numpy"), (ModuleNotFoundError("x", name="PIL.Image"), "PIL"),
+                          (ModuleNotFoundError("x", name="pypdf"), None), (ModuleNotFoundError("x", name="figure_overlap"), None),
+                          (ImportError("x"), None), (ValueError("x"), None)):
+        got = missing_library(exc, find)
+        if got != expected:
+            fail(f"{exc!r} of {getattr(exc, 'name', None)!r} must give {expected!r}, got {got!r}")
 
 
 def test_pixel_check_refuses_a_box_outside_the_picture() -> None:
@@ -4835,6 +4947,12 @@ TESTS = [
     test_a_mask_of_another_shape_needs_little_memory,
     test_pixel_check_shows_no_copy_in_words_unless_the_word_is_same,
     test_pixel_check_refuses_a_box_outside_the_picture,
+    test_a_very_thin_picture_does_not_stop_the_search,
+    test_pixel_check_keeps_the_grey_scale_of_a_file,
+    test_pixel_check_sees_transparent_parts_as_white,
+    test_pixel_check_says_when_no_difference_picture_was_saved,
+    test_the_figure_check_hands_every_message_to_the_reader,
+    test_only_a_missing_library_is_a_reason_to_skip,
     test_research_critic_has_a_doubt_step,
     test_different_never_closes_a_case,
 ]
@@ -4849,6 +4967,9 @@ def main() -> int:
         except Skip as why:
             print(f"SKIP: {test.__name__}: {why}")
         except Exception as exc:  # noqa: BLE001 - smoke test should report all failures clearly
+            if missing_library(exc):
+                print(f"SKIP: {test.__name__}: needs {missing_library(exc)} ({exc})")
+                continue
             failed = True
             print(f"FAIL: {test.__name__}: {exc}", file=sys.stderr)
     return 1 if failed else 0

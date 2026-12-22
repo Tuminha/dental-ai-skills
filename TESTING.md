@@ -133,6 +133,7 @@ Run the three prompts in separate chats.
 **Check:**
 - [ ] The Quick Verdict has a "Figure check:" line that names the method: script, by eye, or no photos, radiographs or micrographs
 - [ ] With a PDF file the code can open, the review runs `scripts/figure_overlap.py` and opens the side-by-side pictures it saves
+- [ ] When the script notes that the same picture object is drawn twice, the review opens both places, reads both legends, and reports a repeat unless the legend explains it
 - [ ] For a paper with western blots or gels, the review also opens the blot pairs it saves (`blot-candidate-N.png`) and keeps a pair only when the band shapes and the specks of the background match
 - [ ] `figure_overlap.py PAPER.pdf --json` keeps the keys `pictures_checked`, `skipped_small`, `same_picture_object_on_two_pages`, `findings` and `limits`, and adds `blot_check` ("on"), `blot_strips_checked` and `blot_findings`; with `--no-blots`, `blot_check` is "off" and there is no `blot_findings`
 - [ ] When pictures were left out, could not be read in full, may be read wrongly or had too little detail for the search, the JSON has `coverage` ("partial", or "not_checked" when no picture was compared), `small_picture_pages`, `unreadable_picture_pages` and `low_detail_picture_pages`; the review opens those pages, and its "Figure check:" line names the figures that were not compared

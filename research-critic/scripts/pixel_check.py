@@ -319,6 +319,18 @@ def _stored_picture(pdf: pathlib.Path, page: int, index: int):
     return fo.grey_by_pypdf(images, index - 1)
 
 
+def _known_scale(grey):
+    """(grey levels 0 to 255, whether the scale is a guess) of a file that holds plain numbers. The scale is taken from
+    the largest number: 0 to 1, 0 to 255 or 16 bits. Any other file is stretched to 0 to 255, which makes a faint
+    picture look clear, so its scale counts as a guess."""
+    low, high = float(grey.min()), float(grey.max())
+    for top in (1.0, 255.0, 65535.0):
+        if 0 <= low and high <= top:
+            return grey * (255.0 / top), False
+    grey = np.nan_to_num(grey)
+    return (grey - grey.min()) / max(1e-6, float(grey.max() - grey.min())) * 255.0, True
+
+
 def read_part(spec: str):
     """(label, grey array, whether it could be read only in part) for a picture file, or for PAPER.pdf:PAGE:PICTURE."""
     parts = spec.rsplit(":", 2)
@@ -335,8 +347,10 @@ def read_part(spec: str):
         if image.mode.startswith("I;16"):
             return path.name, np.asarray(image, np.float32) / 257.0, False
         if image.mode in ("I", "F"):
-            grey = np.asarray(image, np.float32)
-            return path.name, (grey - grey.min()) / max(1e-6, float(grey.max() - grey.min())) * 255.0, False
+            return path.name, *_known_scale(np.asarray(image, np.float32))
+        if "A" in image.getbands() or "transparency" in image.info:  # shown on white, as a page shows it
+            seen = image.convert("RGBA")
+            image = Image.alpha_composite(Image.new("RGBA", seen.size, "white"), seen)
         return path.name, np.asarray(image.convert("L"), np.float32), False
 
 
@@ -402,6 +416,8 @@ def main(argv=None) -> int:
               **result, "limits": LIMITS}
     if args.out and p is not None:
         save_difference(args.out, p, q, result)
+    elif args.out:
+        print(f"pixel_check: no difference picture was saved, so a file at {args.out} is from an earlier run.", file=sys.stderr)
     if args.json:
         print(json.dumps(result, indent=1))
         return 0

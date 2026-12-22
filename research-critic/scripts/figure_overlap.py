@@ -106,11 +106,12 @@ def resize(picture, factor: float):
 def tiles(picture, step: int):
     """Tile descriptors: 8 x 8 block means, centred and scaled to length 1. Flat tiles are left out.
     Returns (descriptors, x, y) with x and y the top-left corner of each tile, in pixels of `picture`."""
-    # A light blur, so a copy one pixel off the block grid still gives the same tile.
-    picture = _blur(np.asarray(picture, np.float32), 3)
+    picture = np.asarray(picture, np.float32)
     h, w = (picture.shape[0] // BLOCK) * BLOCK, (picture.shape[1] // BLOCK) * BLOCK
-    if h < TILE or w < TILE:
+    if h < TILE or w < TILE:  # before the blur, which cannot take an empty picture
         return np.zeros((0, GRID * GRID), np.float32), np.zeros(0, int), np.zeros(0, int)
+    # A light blur, so a copy one pixel off the block grid still gives the same tile.
+    picture = _blur(picture, 3)
     blocks = picture[:h, :w].reshape(h // BLOCK, BLOCK, w // BLOCK, BLOCK).mean(axis=(1, 3))
     windows = np.lib.stride_tricks.sliding_window_view(blocks, (GRID, GRID))[::step, ::step]
     rows, cols = windows.shape[:2]
@@ -1189,7 +1190,8 @@ def main(argv=None) -> int:
     for row in reused:
         print("Note: the same picture object is drawn " + (
             f"twice on page {row['page']}." if row["first_page"] == row["page"] else
-            f"on page {row['first_page']} and page {row['page']}."))
+            f"on page {row['first_page']} and page {row['page']}.")
+              + " Read both legends: one picture for two samples, groups or time points is a repeat.")
     print("Limits: " + "; ".join(LIMITS) + ".")
     return 0
 
