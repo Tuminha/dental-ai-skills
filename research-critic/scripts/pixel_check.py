@@ -69,8 +69,8 @@ MEANING = {
     "faint": "At least one part is faint, so noise decides the number: it does not show a copy, and it does not show two "
              "different pictures. Look at the difference picture and at the largest original you can get.",
     "flat": "Too little detail to compare: a part is nearly blank.",
-    "damaged": "{} could not be read in full. What is missing can make the number too low or too high: use the journal's "
-               "figure file.",
+    "damaged": "{} could not be read in full, or may be read wrongly. That can make the number too low or too high: use "
+               "the journal's figure file.",
 }
 LIMITS = [
     "The limits 5 and 7 were set after looking at 9 pairs from 4 papers and 6 made-up test pairs: 4 blot "
@@ -99,8 +99,9 @@ LIMITS = [
     "Changes other than a shift, a resize (by up to about 9 percent, or to the size of the first box), a turn by 90 "
     "or 180 degrees, a mirror or flip and a straight brightness and contrast change raise the number: a turn by "
     "another angle, a curve, a filter.",
-    "A picture in a PDF is compared as it is stored. The page can cut off, cover or turn a part of it: check that both "
-    "boxes show what the page shows.",
+    "A picture in a PDF is compared as it is stored. The page can cut off, cover or turn a part of it, a one-bit picture "
+    "is taken as black on white, and a damaged picture can come out wrong without a message (a JPEG; with pypdf a fax "
+    "picture too): check that both boxes show what the page shows.",
     "A copy saved again with strong compression, or read from a small printed picture, scores higher than a clean "
     "copy: use the largest original picture you have.",
 ]
