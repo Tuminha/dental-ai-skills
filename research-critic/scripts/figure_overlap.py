@@ -800,12 +800,13 @@ def _cut_short(stored) -> bool:
 
 
 def _packing_known(stored, bits: int) -> bool:
-    """False for ways of packing that some versions of pypdf unpack wrongly."""
+    """False for ways of packing that some versions of pypdf unpack wrongly. A JPEG 2000 picture keeps its number of bits
+    and its own mask inside, where pypdf does not tell them."""
     packed, keys = _pypdf_filter(stored), _held(stored.get("/DecodeParms", stored.get("/DP")))
     keys = _held(keys[-1]) if isinstance(keys, list) and keys else keys
     keys = {name: _held(value) for name, value in keys.items()} if isinstance(keys, dict) else {}
     row_filter = keys.get("/Predictor", 1)
-    return (packed != "/JBIG2Decode" and keys.get("/ColorTransform", 1) == 1
+    return (packed not in ("/JBIG2Decode", "/JPXDecode") and keys.get("/ColorTransform", 1) == 1
             and not any(keys.get(name) == True for name in ("/BlackIs1", "/EncodedByteAlign"))  # noqa: E712 - pypdf's type
             and (row_filter == 1 or (row_filter >= 10 and bits == 8 and packed == "/FlateDecode")))
 
@@ -824,7 +825,7 @@ def _known_to_pypdf(stored) -> bool:
         table = _held(space[3])
         levels = table.get_data() if hasattr(table, "get_data") else getattr(table, "original_bytes", table)
         packed = _pypdf_filter(stored)
-        return (base in KNOWN and (packed == "/FlateDecode" or each == 1 and packed != "/JPXDecode")
+        return (base in KNOWN and (packed == "/FlateDecode" or each == 1)
                 and decode in ([], [0, 2 ** bits - 1]) and len(levels) >= (_held(space[2]) + 1) * each)
     if name in INKS:
         inks = _held(space[1])
@@ -863,7 +864,7 @@ def grey_by_pypdf(images, place: int):
         image = picture.image
         opacity = np.asarray(image.getchannel("A")) if "A" in image.getbands() else None
         grey = np.asarray(image.convert("L"), np.uint8)
-        doubt = not stored or image.mode not in ("1", "L", "LA", "P", "RGB", "RGBA", "CMYK")
+        doubt = not stored
         if stored:
             parts = [stored] + ([_held(stored["/SMask"])] if "/SMask" in stored else [])
             doubt = "/Mask" in stored or any(_cut_short(part) or not _known_to_pypdf(part) for part in parts)
@@ -910,14 +911,14 @@ def pictures_in(pdf: pathlib.Path, reader: str | None = None):
     for page, (rows, lost, small) in enumerate(pages, 1):
         left_out["unreadable"] += [page] * lost
         left_out["small"] += [page] * small
-        listed = {key: times for key, times, _ in rows if key is not None}  # a page can list a picture under two names
+        listed = {key: times for key, times, _ in rows}  # a page can list a picture under two names
         for key, times in listed.items():
             if times and drawn_on.setdefault(key, page) != page:
                 reused.append({"first_page": drawn_on[key], "page": page})
             if times > 1 and key in large:
                 reused.append({"first_page": page, "page": page})
         for index, (key, times, read) in enumerate(rows, 1):
-            if key is not None and key in seen:
+            if key in seen:
                 continue
             seen.add(key)
             grey, damaged = read()
@@ -951,26 +952,36 @@ def _pages_by_pymupdf(pdf):
     pymupdf.TOOLS.mupdf_display_errors(False)
     pymupdf.TOOLS.mupdf_display_warnings(False)
     doc = pymupdf.open(pdf)
+    marks = {}  # for each stored picture the digest of its pixels: pymupdf names a drawn picture only by that
     for page in doc:
         _messages(pymupdf)
         try:
-            drawn = page.get_image_info(xrefs=True)
+            drawn = page.get_image_info(hashes=True)
         except Exception:  # noqa: BLE001 - the pictures in the page's list are still read
             drawn = []
         missing = sum("XObject" in line for line in _messages(pymupdf))
-        inside = [row for row in drawn if row["xref"] == 0]
-        if inside and any(what == "fill-shade" for what, *_ in page.get_bboxlog()):
-            # pymupdf gives a colour gradient as a picture with one pixel for each point of the page
-            inside = [row for row in inside if row["transform"][:4] != (row["width"], 0, 0, row["height"])]
-        sides = {row["digest"]: min(row["width"], row["height"]) for row in inside}.values()
-        times = collections.Counter(row["xref"] for row in drawn)
-        listed = page.get_images(full=True)
+        listed, owners = page.get_images(full=True), collections.defaultdict(set)
         for row in listed:
-            # pymupdf takes two pictures with the same pixels for one, also when their masks differ. When one of them seems
-            # not to be drawn, "twice" can mean one of each.
-            if times[row[0]] > 1 and any(not times[other[0]] and other[2:4] == row[2:4] and pymupdf.Pixmap(
-                    doc, other[0]).digest == pymupdf.Pixmap(doc, row[0]).digest for other in listed):
-                times[row[0]] = 1
+            if row[0] not in marks:
+                try:
+                    marks[row[0]] = pymupdf.Pixmap(doc, row[0]).digest
+                except Exception:  # noqa: BLE001 - grey_by_pymupdf names it
+                    marks[row[0]] = None
+            owners[marks[row[0]]].add(row[0])
+        times, inside = collections.Counter(), {}
+        for row in drawn:
+            same = owners.get(row["digest"])
+            if same:
+                # Of two stored pictures with the same pixels, also when their masks differ, one gets the drawing: "twice"
+                # can mean one of each.
+                times[max(same)] = times[max(same)] + 1 if len(same) == 1 else 1
+            else:
+                inside[row["digest"]] = row
+        if inside and any(what == "fill-shade" for what, *_ in page.get_bboxlog()):
+            # pymupdf gives a colour gradient as an RGB picture with one pixel for each point of the page
+            inside = {mark: row for mark, row in inside.items() if row["size"] != 3 * row["width"] * row["height"]
+                      or row["transform"][:4] != (row["width"], 0, 0, row["height"])}
+        sides = [min(row["width"], row["height"]) for row in inside.values()]
         large = sum(side >= MIN_SIDE for side in sides)
         yield [(row[0], times[row[0]], lambda row=row: grey_by_pymupdf(pymupdf, doc, row)) for row in listed], (
             large + missing), len(sides) - large
@@ -1014,29 +1025,30 @@ def _drawn_by_pypdf(holder, content, reader, forms: dict, outer=None):
 
 
 def _pages_by_pypdf(pdf):
-    """As _pages_by_pymupdf. pypdf lists the pictures written inside the page's text itself, but not those in a form."""
+    """As _pages_by_pymupdf. pypdf lists the pictures written inside the page's text itself, but not those in a form. It
+    can list one such picture again for each form of the page, under the same name."""
     import collections
     import pypdf
     reader = pypdf.PdfReader(str(pdf))
     forms = {}
-    for page in reader.pages:
+    for number, page in enumerate(reader.pages):
         try:
             images = page.images
-            count = len(images)
+            names = images.keys()
         except Exception:  # noqa: BLE001 - a page whose pictures cannot be listed counts as one unreadable picture
             yield [], 1, 0
             continue
         try:
             drawn = _drawn_by_pypdf(page, page.get_contents(), reader, forms)
-        except Exception:  # noqa: BLE001 - its pictures are still compared, and the page is named
+        except Exception:  # noqa: BLE001 - the pictures listed above are still compared, and the page is named
             drawn = collections.Counter(lost=1)
         rows = []
-        for place in range(count):
+        for place, name in enumerate(names):
             try:
                 ref = getattr(images[place], "indirect_reference", None)
             except Exception:  # noqa: BLE001 - the picture is counted as unreadable when it is read
                 ref = None
-            key = (ref.idnum, ref.generation) if ref is not None else None
+            key = (ref.idnum, ref.generation) if ref is not None else (number, str(name))
             rows.append((key, drawn[key], lambda images=images, place=place: grey_by_pypdf(images, place)))
         yield rows, drawn["lost"], drawn["small"]
 

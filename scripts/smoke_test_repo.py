@@ -1762,7 +1762,7 @@ def test_stored_pictures_are_read_as_drawn() -> None:
         for reader in _figure_readers():
             large, _, _, left_out = fo.pictures_in(pdf, reader)
             read = dict(large)
-            if len(left_out["unreadable"]) != (reader == "pypdf"):  # pypdf does not apply the see-through ground
+            if len(left_out["unreadable"]) != 2 * (reader == "pypdf"):  # the see-through ground and JPEG 2000 with pypdf
                 fail(f"these pictures are sound, {reader} names {len(left_out['unreadable'])}")
             for place, (name, (_, _, drawn)) in enumerate(pictures.items(), 1):
                 with _only_reader(reader):
@@ -2385,12 +2385,13 @@ def test_a_picture_that_is_not_read_as_drawn_is_never_same_or_different() -> Non
     one_bit = np.packbits(first > 128, axis=1)
     filtered = np.hstack([np.ones((200, 1), np.uint8), one_bit[:, :1], one_bit[:, 1:] - one_bit[:, :-1]])
     black_white = (200, 200, np.where(first > 128, 255, 0).astype(np.uint8).tobytes(), GREY)
-    tiff, deep = io.BytesIO(), io.BytesIO()
+    tiff, deep, deep_too = io.BytesIO(), io.BytesIO(), io.BytesIO()
     Image.fromarray(first > 128).save(tiff, "TIFF", compression="group4", tiffinfo={278: 200})
     strip = Image.open(tiff)
     fax = tiff.getvalue()[strip.tag_v2[273][0]:][:strip.tag_v2[279][0]]
     fax_keys = "/BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 200 /Rows 200"
-    Image.fromarray(first.astype(np.uint16) * 257).save(deep, "JPEG2000")
+    for picture, file in ((first, deep), (other, deep_too)):  # two photos with one outline on black
+        Image.fromarray(np.where(ground, np.maximum(picture, 1), 0).astype(np.uint16) * 257).save(file, "JPEG2000")
     grey = "".join(f"{level:02x}" * 3 for level in range(256))
     curve = (200, 200, np.round(255 * (first / 255) ** (1 / 2.2)).astype(np.uint8).tobytes(), GREY)
     cases = {
@@ -2433,8 +2434,9 @@ def test_a_picture_that_is_not_read_as_drawn_is_never_same_or_different() -> Non
         "a fax picture where black is 1": (
             [(200, 200, fax, f"{fax_keys} /BlackIs1 true >>"), (200, 200, fax, f"{fax_keys} >>")], {"different"},
             {"unsure"}),
-        "a JPEG 2000 picture with 16 bits": (
-            [(200, 200, deep.getvalue(), "/ColorSpace /DeviceGray /Filter /JPXDecode"), plain], {"same"}, {"unsure"}),
+        "two JPEG 2000 pictures with 16 bits": (
+            [(200, 200, file.getvalue(), "/ColorSpace /DeviceGray /Filter /JPXDecode") for file in (deep, deep_too)],
+            {"different"}, {"unsure"}),
         "a grey scale with its own brightness curve": (
             [(200, 200, first.tobytes(), "/BitsPerComponent 8 /ColorSpace [/CalGray << /WhitePoint [0.95 1 1.09] >>]"),
              curve], {"same"}, {"unsure"}),
@@ -2517,6 +2519,7 @@ def test_figure_overlap_reads_what_the_page_draws() -> None:
     once, twice = b"q 90 0 0 90 0 0 cm /I0 Do Q ", b"q 90 0 0 90 200 0 cm /I0 Do Q "
     large, small = (b"q 90 0 0 90 300 0 cm BI /W %d /H %d /BPC 8 /CS /G /F /AHx ID %s> EI Q" % (
         side, side, _tissue(8, side, side).tobytes().hex().encode()) for side in (120, 60))
+    full_size = large.replace(b"q 90 0 0 90 ", b"q 120 0 0 120 ")  # one pixel for each point of the page, as in a gradient
     gradient = b"<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 300 300] /Extend [true true] /Function << /FunctionType 2 " \
                b"/Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>"
     shaded = b"<< /Type /XObject /Subtype /Form /BBox [0 0 600 800] /Resources << /Shading << /S %s >> >> /Length 116 >>" \
@@ -2539,10 +2542,16 @@ def test_figure_overlap_reads_what_the_page_draws() -> None:
                 ("a form that calls itself", once + b"/F Do", b"/F 7 0 R", [form(b"/F Do", b"/F 7 0 R")], [], clean),
                 ("a large picture inside the text", once + large, b"", [], [],
                  {"pymupdf": lost, "pypdf": (2, "partial", [1], [])}),
+                ("a picture inside the text beside two forms", once + large + b"/F Do /G Do", b"/F 7 0 R /G 8 0 R",
+                 [form(b"0 0 9 9 re f"), form(b"0 0 8 9 re f")], [], {"pymupdf": lost, "pypdf": (2, "partial", [1], [])}),
                 ("a small picture inside the text", once + small, b"", [], [], (1, "partial", [], [1])),
+                ("a picture inside the text beside two colour gradients", once + full_size + b"/F Do", b"/F 7 0 R", [shaded], [],
+                 {"pymupdf": lost, "pypdf": (2, "partial", [1], [])}),
                 ("two colour gradients", once + b"/F Do", b"/F 7 0 R", [shaded], [], clean),
                 ("a form with a small picture, drawn 3 times", once + 3 * b"/F Do ", b"/F 7 0 R", [form(small)], [],
                  (1, "partial", [], [1])),
+                ("a picture drawn twice beside a damaged form", once + twice + b"/F Do", b"/F 7 0 R", [form(b"q ) Q")], again,
+                 {"pymupdf": clean, "pypdf": lost}),
                 ("a form that is damaged", once + b"/F Do", b"/F 7 0 R", [form(b"q ) Q")], [],
                  {"pymupdf": clean, "pypdf": lost}),
                 ("a large picture inside a form's text", once + b"/F Do", b"/F 7 0 R", [form(large)], [], lost),
@@ -2579,11 +2588,16 @@ def test_figure_overlap_notes_a_reused_picture_only_where_it_is_drawn() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         pdf = pathlib.Path(tmp) / "paper.pdf"
         for first, second, wanted in ((b"q Q", a + a, [(2, 2)]), (a, b, []), (a + b, a + b, [(1, 2), (1, 2)]),
-                                      (a, a + a, [(1, 2), (2, 2)])):
-            _raw_pdf(pdf, [pictures, []], profile=first, drawing=second, more_names=b"/A 5 0 R /B 6 0 R")
+                                      (a, a + a, [(1, 2), (2, 2)]), (a, a + b"/C Do ", [(1, 2)])):
+            damaged = b"<< /Type /XObject /Subtype /Image /Width 200 /Height 200 /Filter /JPXDecode /Length 1 >>\nstream\nx\nendstream"
+            _raw_pdf(pdf, [pictures, []], profile=first, drawing=second, shared=[damaged],
+                     more_names=b"/A 5 0 R /B 6 0 R /C 9 0 R")
             pdf.write_bytes(pdf.read_bytes().replace(b"/Contents 4 0 R", b"/Contents 3 0 R", 1))
             for reader in _figure_readers():
-                notes = [(note["first_page"], note["page"]) for note in fo.pictures_in(pdf, reader)[2]]
+                _, _, reused, left_out = fo.pictures_in(pdf, reader)
+                if left_out["unreadable"] not in ([1], [1, 2]):  # pypdf before 7 does not tell that it is one picture
+                    fail(f"{reader} must name the damaged picture once for a page that lists it, got {left_out}")
+                notes = [(note["first_page"], note["page"]) for note in reused]
                 if notes != wanted:
                     fail(f"page 1 draws {first!r} and page 2 {second!r}, {reader} notes {notes}, not {wanted}")
 
