@@ -1742,20 +1742,22 @@ def test_stored_pictures_are_read_as_drawn() -> None:
         "a picture stored as black ink": ((255 - first).tobytes(), INK, first),
         "a JPEG stored as black ink": (jpeg.getvalue(), INK + " /Filter /DCTDecode", 255 - stored),
         "a JPEG stored as black ink, turned round": (jpeg.getvalue(), INK + " /Filter /DCTDecode /Decode [1 0]", stored),
-        "a picture with a soft mask": (first.tobytes(), GREY + " /SMask 14 0 R",
+        "a picture with a soft mask": (first.tobytes(), GREY + " /SMask 15 0 R",
                                        255 - (255 - first) * opacity / 255),
         "a picture with a see-through ground": (see_through.tobytes(), GREY + " /Mask [255 255]", see_through),
         "a JPEG 2000 picture with its own mask": (jpeg_2000.getvalue(), "/Filter /JPXDecode /SMaskInData 1",
                                                   255 - (255 - first) * opacity / 255),
-        "a JPEG whose keys are stored apart": (jpeg.getvalue(), "/BitsPerComponent 8 /ColorSpace 16 0 R "
-                                               "/Filter 17 0 R /Decode 18 0 R", 255 - stored),
+        "a picture whose colour table is a text stored apart": (
+            first.tobytes(), "/BitsPerComponent 8 /ColorSpace [/Indexed /DeviceGray 255 20 0 R]", 255 - first.astype(int)),
+        "a JPEG whose keys are stored apart": (jpeg.getvalue(), "/BitsPerComponent 8 /ColorSpace 17 0 R "
+                                               "/Filter 18 0 R /Decode 19 0 R", 255 - stored),
         "a picture stored as ink, not as a JPEG, turned round": (
             zlib.compress(first.tobytes()), INK.replace("/Separation /Black", "/DeviceN [/Black]") + " /Filter /FlateDecode "
             "/Decode [1 0]", first),
         "the soft mask": (opacity.astype(np.uint8).tobytes(), GREY, opacity)}
     with tempfile.TemporaryDirectory() as tmp:
         pdf = pathlib.Path(tmp) / "paper.pdf"
-        apart = [INK[INK.index("["):].encode(), b"[/DCTDecode]", b"[0 1]"]
+        apart = [INK[INK.index("["):].encode(), b"[/DCTDecode]", b"[0 1]", b"<%s>" % bytes(range(255, -1, -1)).hex().encode()]
         _raw_pdf(pdf, [[(200, 200, data, more) for data, more, _ in pictures.values()]], shared=apart)
         for reader in _figure_readers():
             large, _, _, left_out = fo.pictures_in(pdf, reader)
@@ -2359,6 +2361,7 @@ def test_a_picture_that_is_not_read_as_drawn_is_never_same_or_different() -> Non
     """Where a reader cannot give what the page shows (a picture, its mask or its table cut short, a mask, a table or a
     kind of picture it does not apply), the word is "unsure". Two parts of one photo that share nothing on the page are
     not "same"."""
+    import zlib
     import numpy as np
     from PIL import Image
     pc = load_pixel_check()
@@ -2379,6 +2382,15 @@ def test_a_picture_that_is_not_read_as_drawn_is_never_same_or_different() -> Non
     blended = np.round(first * (opacity / 255)).astype(np.uint8)
     half_table = (200, 200, first.tobytes(), indexed + "7 0 R]")
     bits = np.packbits(np.repeat(first > 128, 3, axis=1), axis=1).tobytes()
+    one_bit = np.packbits(first > 128, axis=1)
+    filtered = np.hstack([np.ones((200, 1), np.uint8), one_bit[:, :1], one_bit[:, 1:] - one_bit[:, :-1]])
+    black_white = (200, 200, np.where(first > 128, 255, 0).astype(np.uint8).tobytes(), GREY)
+    tiff, deep = io.BytesIO(), io.BytesIO()
+    Image.fromarray(first > 128).save(tiff, "TIFF", compression="group4", tiffinfo={278: 200})
+    strip = Image.open(tiff)
+    fax = tiff.getvalue()[strip.tag_v2[273][0]:][:strip.tag_v2[279][0]]
+    fax_keys = "/BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 200 /Rows 200"
+    Image.fromarray(first.astype(np.uint16) * 257).save(deep, "JPEG2000")
     grey = "".join(f"{level:02x}" * 3 for level in range(256))
     curve = (200, 200, np.round(255 * (first / 255) ** (1 / 2.2)).astype(np.uint8).tobytes(), GREY)
     cases = {
@@ -2404,13 +2416,25 @@ def test_a_picture_that_is_not_read_as_drawn_is_never_same_or_different() -> Non
              (200, 200, opacity.tobytes(), GREY + " /Matte [0]")], {"unsure"}, {"unsure"}),
         "a colour picture with one bit for each colour": (
             [(200, 200, bits, "/BitsPerComponent 1 /ColorSpace /DeviceRGB"),
-             (200, 200, np.where(first > 128, 255, 0).astype(np.uint8).tobytes(), GREY)], {"same"}, {"unsure"}),
+             black_white], {"same"}, {"unsure"}),
         "a colour table under a soft mask": (
             [(200, 200, first.tobytes(), f"/BitsPerComponent 8 /ColorSpace [/Indexed /DeviceRGB 255 <{grey}>] /SMask 7 0 R"),
              soft, (200, 200, opacity.tobytes(), GREY)], {"same"}, {"unsure"}),
         "a JPEG in print colours, turned round": (
             [(200, 200, four.getvalue(), "/BitsPerComponent 8 /ColorSpace /DeviceCMYK /Filter /DCTDecode "
-              "/Decode [1 0 1 0 1 0 1 0]"), plain], {"same", "unsure", "different"}, {"unsure"}),
+              "/Decode [1 0 1 0 1 0 1 0]"), plain], {"same", "unsure", "different"}, {"unsure", "code 2"}),
+        "a photo in a colour space that is not known": (
+            [(200, 200, np.dstack([first] * 3).tobytes(), "/BitsPerComponent 8 /ColorSpace [/CalRGB << /WhitePoint "
+              "[0.95 1 1.09] >>]"), plain], {"same", "unsure", "different"}, {"unsure"}),
+        "a one-bit picture packed with a row filter": (
+            [(200, 200, zlib.compress(filtered.tobytes()), "/BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /FlateDecode "
+              "/DecodeParms << /Predictor 15 /Colors 1 /BitsPerComponent 1 /Columns 200 >>"), black_white],
+            {"same"}, {"unsure"}),
+        "a fax picture where black is 1": (
+            [(200, 200, fax, f"{fax_keys} /BlackIs1 true >>"), (200, 200, fax, f"{fax_keys} >>")], {"different"},
+            {"unsure"}),
+        "a JPEG 2000 picture with 16 bits": (
+            [(200, 200, deep.getvalue(), "/ColorSpace /DeviceGray /Filter /JPXDecode"), plain], {"same"}, {"unsure"}),
         "a grey scale with its own brightness curve": (
             [(200, 200, first.tobytes(), "/BitsPerComponent 8 /ColorSpace [/CalGray << /WhitePoint [0.95 1 1.09] >>]"),
              curve], {"same"}, {"unsure"}),
@@ -2486,11 +2510,17 @@ def test_figure_overlap_reads_what_the_page_draws() -> None:
     first, half = _tissue(6, 200, 200), bytes([255] * 100 + [0] * 100) * 200
     good = (200, 200, first.tobytes(), GREY)
     masked = [(200, 200, first.tobytes(), f"{GREY} /SMask {number} 0 R") for number in (8, 9)]
+    masks, other = [half, half[::-1]], _tissue(9, 200, 200).tobytes()
     masks = [b"<< /Type /XObject /Subtype /Image /Width 200 /Height 200 %s /Length 40000 >>\nstream\n%s\nendstream" % (
-        GREY.encode(), data) for data in (half, half[::-1])]
+        GREY.encode(), data) for data in masks]
+    beside = [masks[0].replace(half, other)]
     once, twice = b"q 90 0 0 90 0 0 cm /I0 Do Q ", b"q 90 0 0 90 200 0 cm /I0 Do Q "
-    large, small, dot = (b"q 90 0 0 90 300 0 cm BI /W %d /H %d /BPC 8 /CS /G /F /AHx ID %s> EI Q" % (
-        side, side, _tissue(8, side, side).tobytes().hex().encode()) for side in (120, 60, 2))
+    large, small = (b"q 90 0 0 90 300 0 cm BI /W %d /H %d /BPC 8 /CS /G /F /AHx ID %s> EI Q" % (
+        side, side, _tissue(8, side, side).tobytes().hex().encode()) for side in (120, 60))
+    gradient = b"<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 300 300] /Extend [true true] /Function << /FunctionType 2 " \
+               b"/Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>"
+    shaded = b"<< /Type /XObject /Subtype /Form /BBox [0 0 600 800] /Resources << /Shading << /S %s >> >> /Length 116 >>" \
+             b"\nstream\n%s\nendstream" % (gradient, b"q 10 10 300 300 re W n /S sh Q q 400 400 30 30 re W n /S sh Q".ljust(116))
 
     def form(content, names=b""):
         return b"<< /Type /XObject /Subtype /Form /BBox [0 0 600 800] /Resources << /XObject << %s >> >> /Length %d >>" \
@@ -2502,13 +2532,19 @@ def test_figure_overlap_reads_what_the_page_draws() -> None:
         for name, drawing, more, shared, reused, wanted in (
                 ("a picture drawn once", once, b"", [], [], clean),
                 ("a picture drawn twice", once + twice, b"", [], again, clean),
+                ("a picture drawn twice, another of its size not", once + twice, b"/J 7 0 R", beside, again,
+                 (2, None, None, None)),
                 ("a picture with two names, drawn once", once, b"/B 5 0 R", [], [], clean),
                 ("a form with a picture, drawn twice", b"/F Do /F Do", b"/F 7 0 R", [form(once, b"/I0 5 0 R")], again, clean),
                 ("a form that calls itself", once + b"/F Do", b"/F 7 0 R", [form(b"/F Do", b"/F 7 0 R")], [], clean),
-                ("a large picture inside the text", once + large, b"", [], [], None),
+                ("a large picture inside the text", once + large, b"", [], [],
+                 {"pymupdf": lost, "pypdf": (2, "partial", [1], [])}),
                 ("a small picture inside the text", once + small, b"", [], [], (1, "partial", [], [1])),
-                ("dots inside the text", once + 9 * dot, b"", [], [], clean),
-                ("dots inside a form's text", once + b"/F Do", b"/F 7 0 R", [form(9 * dot)], [], clean),
+                ("two colour gradients", once + b"/F Do", b"/F 7 0 R", [shaded], [], clean),
+                ("a form with a small picture, drawn 3 times", once + 3 * b"/F Do ", b"/F 7 0 R", [form(small)], [],
+                 (1, "partial", [], [1])),
+                ("a form that is damaged", once + b"/F Do", b"/F 7 0 R", [form(b"q ) Q")], [],
+                 {"pymupdf": clean, "pypdf": lost}),
                 ("a large picture inside a form's text", once + b"/F Do", b"/F 7 0 R", [form(large)], [], lost),
                 ("a small picture inside a form's text", once + b"/F Do", b"/F 7 0 R", [form(small)], [],
                  (1, "partial", [], [1])),
@@ -2524,12 +2560,32 @@ def test_figure_overlap_reads_what_the_page_draws() -> None:
                 report = _figure_report(fo, pdf, reader, "--json")
                 got = (report["pictures_checked"], report.get("coverage"), report.get("unreadable_picture_pages"),
                        report.get("small_picture_pages"))
-                if got != (wanted or (lost if reader == "pymupdf" else (2, "partial", [1], []))):
+                if got != (wanted[reader] if isinstance(wanted, dict) else wanted):
                     fail(f"{name} with {reader}: wanted {wanted}, got {got}")
+                if report["skipped_small"] != bool(report.get("small_picture_pages")):
+                    fail(f"{name} with {reader}: a small picture counts once, got {report['skipped_small']}")
                 if report["same_picture_object_on_two_pages"] != reused:
                     fail(f"{name} with {reader}: wanted {reused}, got {report['same_picture_object_on_two_pages']}")
                 if reused and "drawn twice on page 1" not in _figure_report(fo, pdf, reader):
                     fail(f"{name} with {reader}: the text must say that it is drawn twice on page 1")
+
+
+def test_figure_overlap_notes_a_reused_picture_only_where_it_is_drawn() -> None:
+    """The pages of a PDF often share one list of pictures. The note names the pages that draw the picture, not those that
+    only list it, and each reused picture gives a note of its own."""
+    fo = load_figure_overlap()
+    pictures = [(200, 200, _tissue(seed, 200, 200).tobytes(), GREY) for seed in (6, 9)]
+    a, b = b"q 90 0 0 90 0 0 cm /A Do Q ", b"q 90 0 0 90 200 0 cm /B Do Q "
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        for first, second, wanted in ((b"q Q", a + a, [(2, 2)]), (a, b, []), (a + b, a + b, [(1, 2), (1, 2)]),
+                                      (a, a + a, [(1, 2), (2, 2)])):
+            _raw_pdf(pdf, [pictures, []], profile=first, drawing=second, more_names=b"/A 5 0 R /B 6 0 R")
+            pdf.write_bytes(pdf.read_bytes().replace(b"/Contents 4 0 R", b"/Contents 3 0 R", 1))
+            for reader in _figure_readers():
+                notes = [(note["first_page"], note["page"]) for note in fo.pictures_in(pdf, reader)[2]]
+                if notes != wanted:
+                    fail(f"page 1 draws {first!r} and page 2 {second!r}, {reader} notes {notes}, not {wanted}")
 
 
 def test_a_mask_of_another_shape_needs_little_memory() -> None:
@@ -4761,6 +4817,7 @@ TESTS = [
     test_a_picture_that_is_not_read_as_drawn_is_never_same_or_different,
     test_figure_overlap_names_pictures_without_enough_detail,
     test_figure_overlap_reads_what_the_page_draws,
+    test_figure_overlap_notes_a_reused_picture_only_where_it_is_drawn,
     test_a_mask_of_another_shape_needs_little_memory,
     test_pixel_check_shows_no_copy_in_words_unless_the_word_is_same,
     test_pixel_check_refuses_a_box_outside_the_picture,

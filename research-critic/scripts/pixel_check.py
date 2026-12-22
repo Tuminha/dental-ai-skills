@@ -316,11 +316,7 @@ def _stored_picture(pdf: pathlib.Path, page: int, index: int):
                        "file") from None
     if not 1 <= index <= count:
         raise BoxError(f"page {page} of {pdf.name} stores {count} pictures, not picture {index}")
-    try:
-        picture = images[index - 1]
-    except Exception:  # noqa: BLE001 - pypdf and pillow raise many kinds of error for a damaged picture
-        return None, True
-    return fo.grey_by_pypdf(picture)
+    return fo.grey_by_pypdf(images, index - 1)
 
 
 def read_part(spec: str):
