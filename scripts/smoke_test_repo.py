@@ -1634,6 +1634,114 @@ def test_figure_overlap_names_pictures_it_could_not_read() -> None:
             fail(f"--json must print only JSON, got {printed[:120]!r}")
 
 
+def _raw_pdf(path, pages, profile: bytes = b"", drawing: bytes = b"") -> None:
+    """A PDF written by hand, so that a stored picture can be damaged in a chosen way. Each page is a list of
+    (width, height, stored bytes, more keys); `profile` is object 3, a colour profile; `drawing` is object 4, what
+    every page draws."""
+    objects = [b"", b"", b"<< /N 1 /Length %d >>\nstream\n%s\nendstream" % (len(profile), profile),
+               b"<< /Length %d >>\nstream\n%s\nendstream" % (len(drawing), drawing)]
+    kids = []
+    for pictures in pages:
+        names = b""
+        for place, (width, height, data, more) in enumerate(pictures):
+            objects.append(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d %s /Length %d >>\nstream\n%s\nendstream"
+                           % (width, height, more.encode(), len(data), data))
+            names += b"/I%d %d 0 R " % (place, len(objects))
+        objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R "
+                       b"/Resources << /XObject << %s >> >> >>" % names)
+        kids.append(len(objects))
+    objects[0] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    objects[1] = b"<< /Type /Pages /Count %d /Kids [%s] >>" % (len(kids), b" ".join(b"%d 0 R" % kid for kid in kids))
+    out, starts = b"%PDF-1.7\n", []
+    for number, body in enumerate(objects, 1):
+        starts.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    table = b"".join(b"%010d 00000 n \n" % start for start in starts)
+    out += b"xref\n0 %d\n0000000000 65535 f \n%strailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objects) + 1, table, len(objects) + 1, len(out))
+    pathlib.Path(path).write_bytes(out)
+
+
+@contextlib.contextmanager
+def _only_reader(reader: str):
+    """Let pixel_check.py find only this PDF reader."""
+    before = sys.modules.get("pymupdf")
+    if reader == "pypdf":
+        sys.modules["pymupdf"] = None
+    try:
+        yield
+    finally:
+        sys.modules.pop("pymupdf", None)
+        if before is not None:
+            sys.modules["pymupdf"] = before
+
+
+GREY = "/BitsPerComponent 8 /ColorSpace /DeviceGray"
+INK = ("/BitsPerComponent 8 /ColorSpace [/Separation /Black /DeviceGray << /FunctionType 2 /Domain [0 1] /C0 [1] "
+       "/C1 [0] /N 1 >>]")
+
+
+def test_figure_overlap_tells_damaged_from_sound_pictures() -> None:
+    """A picture cut in half, or read as one plain grey, is named with its page. A sound picture is not blamed: not
+    for a broken colour profile, not for a damaged small picture on the page before, and a one-bit picture is read."""
+    import zlib
+    import numpy as np
+    fo = load_figure_overlap()
+    first, second, small = _tissue(6, 200, 200), _tissue(8, 200, 200), _tissue(9, 60, 60)
+    packed = zlib.compress(first.tobytes())
+    good = (200, 200, zlib.compress(second.tobytes()), GREY + " /Filter /FlateDecode")
+    half = (200, 200, packed[:len(packed) // 2], GREY + " /Filter /FlateDecode")
+    plain = (200, 200, bytes(40000), GREY)
+    profile = (200, 200, first.tobytes(), "/BitsPerComponent 8 /ColorSpace [/ICCBased 3 0 R]")
+    short, large_short = (60, 60, small.tobytes()[:900], GREY), (200, 200, first.tobytes()[:20000], GREY)
+    one_bit = (200, 200, np.packbits(first > 128, axis=1).tobytes(), "/ImageMask true /BitsPerComponent 1")
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        for reader in _figure_readers():
+            read = reader == "pymupdf"  # pymupdf gives what it could read of a cut picture, pypdf gives nothing
+            for name, pages, checked, damaged in (
+                    ("a picture cut in half", [[half], [good]], 1 + read, [1]),
+                    ("a plain picture", [[plain], [good]], 1, [1]),
+                    ("a broken colour profile", [[profile], [good]], 2, []),
+                    ("two damaged small pictures on page 1", [[short, short], [good]], 1, None),
+                    ("a small damaged picture before a large one", [[short], [large_short]], read, [2] if read else [1, 2]),
+                    ("a damaged picture before a good one on one page", [[half, good]], 1 + read, [1]),
+                    ("a one-bit picture", [[one_bit], [good]], 2, [])):
+                _raw_pdf(pdf, pages, b"x" * 200)
+                report = _figure_report(fo, pdf, reader, "--json", "--no-blots")
+                pages_named = report.get("unreadable_picture_pages", [])
+                if report["pictures_checked"] != checked or (2 in pages_named if damaged is None else pages_named != damaged):
+                    fail(f"{name} with {reader}: wanted {checked} checked and pages {damaged}, got "
+                         f"{report['pictures_checked']} and {pages_named}")
+
+
+def test_stored_pictures_are_read_as_drawn() -> None:
+    """Both scripts give the picture as the page shows it, with both readers: a one-bit picture black on white, a
+    picture stored as black ink not as a negative, and a see-through ground white."""
+    import numpy as np
+    fo, pc = load_figure_overlap(), load_pixel_check()
+    first = _tissue(6, 200, 200)
+    see_through = first.copy()
+    see_through[:60, :60] = 255
+    see_through[60:, 60:] = np.minimum(first[60:, 60:], 254)
+    pictures = {
+        "a one-bit picture": (np.packbits(first > 128, axis=1).tobytes(), "/ImageMask true /BitsPerComponent 1",
+                              np.where(first > 128, 255, 0)),
+        "a picture stored as black ink": ((255 - first).tobytes(), INK, first),
+        "a picture with a see-through ground": (see_through.tobytes(), GREY + " /Mask [255 255]", see_through)}
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        _raw_pdf(pdf, [[(200, 200, data, more) for data, more, _ in pictures.values()]])
+        for reader in _figure_readers():
+            read = dict(fo.pictures_in(pdf, reader)[0])
+            for place, (name, (_, _, drawn)) in enumerate(pictures.items(), 1):
+                with _only_reader(reader):
+                    part = pc.read_part(f"{pdf}:1:{place}")[1]
+                for script, grey in (("figure_overlap.py", read[f"page 1 picture {place}"]), ("pixel_check.py", part)):
+                    if np.abs(grey.astype(int) - drawn.astype(int)).max() > 2:
+                        fail(f"{script} with {reader} must read {name} as it is drawn")
+
+
 def test_figure_check_names_what_was_not_compared() -> None:
     """Phase 6B, the README and Test 8b say what to do with skipped pictures, so that no gap reads as a clean result."""
     critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
@@ -2217,6 +2325,42 @@ def test_pixel_check_reads_a_picture_stored_in_a_pdf() -> None:
         result = json.loads(done.stdout)
         if result["verdict"] != "same" or result["first"] != f"{pdf.name} page 1 picture 2":
             fail(f"page 1 picture 2 and page 2 picture 1 hold the same strip, got {result!r}")
+
+
+def test_pixel_check_says_when_a_stored_picture_is_damaged() -> None:
+    """A half-read picture is named and always gives "unsure": two different pictures that lost the same part would
+    score "same". A blank one is refused. The JSON stays clean, and a page that cannot be listed gives a message."""
+    import zlib
+    first, second = _tissue(6, 200, 200), _tissue(8, 200, 200)
+    cut = [zlib.compress(picture.tobytes()) for picture in (first, second)]
+    packed = GREY + " /Filter /FlateDecode"
+    good, half, other = (200, 200, cut[0], packed), (200, 200, cut[0][:len(cut[0]) // 4], packed), (
+        200, 200, cut[1][:len(cut[1]) // 4], packed)
+    broken = (200, 200, b"damaged", GREY + " /Filter /DCTDecode")
+    pc, reads = load_pixel_check(), _figure_readers()[0] == "pymupdf"
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        _raw_pdf(pdf, [[good, half, other, broken]])
+        for pair, verdict in (((1, 1), "same"), ((1, 2), "unsure"), ((2, 3), "unsure"), ((1, 4), None)):
+            done = subprocess.run([sys.executable, PIXEL_SCRIPT, f"{pdf}:1:{pair[0]}", "20,20,180,180",
+                                   f"{pdf}:1:{pair[1]}", "15,15,185,185", "--json"],
+                                  capture_output=True, text=True, cwd=ROOT)
+            if verdict is None or (verdict == "unsure" and not reads):
+                if done.returncode != 2 or done.stdout or "could not be read" not in done.stderr or "Traceback" in done.stderr:
+                    fail(f"pictures {pair} must be refused, got {done.returncode} {done.stdout[:200]!r} {done.stderr[-300:]!r}")
+                continue
+            result = json.loads(done.stdout)
+            if done.returncode != 0 or result["verdict"] != verdict:
+                fail(f"pictures {pair} must give {verdict}, got {result['difference']} {result['verdict']}")
+            if (verdict == "unsure") != (f"picture {pair[1]} could not be read in full" in result["meaning"]):
+                fail(f"the meaning must name picture {pair[1]} only when it is damaged, got {result['meaning']!r}")
+        if "pypdf" in _figure_readers():
+            _raw_pdf(pdf, [[good]], drawing=b"q 9 0 0 9 9 9 cm BI /W 9 /H 9 /BPC 8 /CS /G ID abc")
+            with _only_reader("pypdf"):
+                try:
+                    pc.read_part(f"{pdf}:1:1")
+                except pc.BoxError:
+                    pass
 
 
 def test_pixel_check_refuses_a_box_outside_the_picture() -> None:
@@ -4215,7 +4359,16 @@ def test_paper_fetch_redirect_stays_on_the_web() -> None:
         fail(f"a redirect to ftp:// must be refused with a clear error, got {refusal!r}")
 
 
+def test_every_test_is_in_the_list() -> None:
+    """A test that is written but missing from TESTS never runs, and nobody sees it."""
+    missing = [name for name, value in globals().items()
+               if name.startswith("test_") and callable(value) and value not in TESTS]
+    if missing:
+        fail(f"add to TESTS: {missing}")
+
+
 TESTS = [
+    test_every_test_is_in_the_list,
     test_required_skills_present,
     test_skill_frontmatter_validator,
     test_protocol_versions,
@@ -4329,6 +4482,8 @@ TESTS = [
     test_figure_overlap_says_when_no_picture_was_checked,
     test_figure_overlap_names_the_pages_of_skipped_pictures,
     test_figure_overlap_names_pictures_it_could_not_read,
+    test_figure_overlap_tells_damaged_from_sound_pictures,
+    test_stored_pictures_are_read_as_drawn,
     test_figure_check_names_what_was_not_compared,
     test_figure_overlap_memory_does_not_grow_with_each_picture,
     test_figure_overlap_text_lists_at_most_ten_candidates,
@@ -4356,6 +4511,7 @@ TESTS = [
     test_pixel_check_cli_reads_picture_files_and_saves_the_difference,
     test_pixel_check_cli_names_the_turn_from_first_to_second,
     test_pixel_check_reads_a_picture_stored_in_a_pdf,
+    test_pixel_check_says_when_a_stored_picture_is_damaged,
     test_pixel_check_refuses_a_box_outside_the_picture,
     test_research_critic_has_a_doubt_step,
     test_different_never_closes_a_case,

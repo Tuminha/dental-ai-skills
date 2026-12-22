@@ -69,6 +69,8 @@ MEANING = {
     "faint": "At least one part is faint, so noise decides the number: it does not show a copy, and it does not show two "
              "different pictures. Look at the difference picture and at the largest original you can get.",
     "flat": "Too little detail to compare: a part is nearly blank.",
+    "damaged": "{} could not be read in full. What is missing can make the number too low or too high: use the journal's "
+               "figure file.",
 }
 LIMITS = [
     "The limits 5 and 7 were set after looking at 9 pairs from 4 papers and 6 made-up test pairs: 4 blot "
@@ -260,58 +262,97 @@ def check(first, box_a, second, box_b) -> dict:
     return align(a, b)[0]
 
 
+def _damaged(pymupdf) -> bool:
+    """True when pymupdf had a message since the last call that is not about a colour profile. For most damaged
+    pictures it gives a black or half-filled picture and a message, not an error. Reading the messages also clears
+    them, with one that MuPDF still holds back; reset_mupdf_warnings() leaves that one for the next picture."""
+    return any(line.strip() and not any(sound in line for sound in ("ICC", "lcms:", "cmsOpenProfile", "... repeated"))
+               for line in pymupdf.TOOLS.mupdf_warnings().splitlines())
+
+
+def _as_drawn(pymupdf, pix):
+    """Grey levels as the page shows them on white paper. pymupdf gives a picture stored as black ink as amounts of
+    ink, so as a negative, and it leaves see-through parts black."""
+    ink = pix.colorspace is not None and pix.colorspace.name.startswith(("Separation", "DeviceN"))
+    if pix.colorspace is not None and (ink or pix.n - pix.alpha != 1):
+        if pix.colorspace.n not in (1, 3):
+            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+        pix = pymupdf.Pixmap(pymupdf.csGRAY, pix)
+    values = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width * pix.n]
+    if not pix.alpha:
+        return values.copy()
+    white = 255 - values[:, pix.n - 1::pix.n]
+    return white if pix.colorspace is None else np.maximum(values[:, ::pix.n], white)
+
+
 def _pdf_picture(pdf: pathlib.Path, page: int, index: int):
+    """(grey picture, whether it could be read only in part) for what figure_overlap.py calls "page P picture N". One
+    that cannot be read, or that came out as one plain grey, is refused."""
+    name = f"page {page} picture {index} of {pdf.name}"
+    grey, damaged = _stored_picture(pdf, page, index)
+    if grey is None or grey.min() == grey.max():
+        raise BoxError(f"{name} could not be read, or is one plain grey: use the journal's figure file")
+    return grey, damaged
+
+
+def _stored_picture(pdf: pathlib.Path, page: int, index: int):
+    """(grey picture or None, whether it is damaged)."""
     try:
         import pymupdf
     except ImportError:
         pymupdf = None
     if pymupdf is not None:
+        pymupdf.TOOLS.mupdf_display_errors(False)  # MuPDF's messages would land in the --json output
+        pymupdf.TOOLS.mupdf_display_warnings(False)
         doc = pymupdf.open(pdf)
         if not 1 <= page <= len(doc):
             raise BoxError(f"{pdf.name} has {len(doc)} pages, not page {page}")
         images = doc[page - 1].get_images(full=True)
         if not 1 <= index <= len(images):
             raise BoxError(f"page {page} of {pdf.name} stores {len(images)} pictures, not picture {index}")
-        pix = pymupdf.Pixmap(doc, images[index - 1][0])
-        if pix.alpha:
-            pix = pymupdf.Pixmap(pix, 0)
-        if pix.colorspace is None:
-            raise BoxError(f"page {page} picture {index} of {pdf.name} is a mask, not a picture")
-        if pix.n != 1:
-            if pix.colorspace.n not in (1, 3):
-                pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-            pix = pymupdf.Pixmap(pymupdf.csGRAY, pix)
-        rows = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)
-        return rows[:, :pix.width].astype(np.float32)
+        _damaged(pymupdf)
+        try:
+            grey = _as_drawn(pymupdf, pymupdf.Pixmap(doc, images[index - 1][0])).astype(np.float32)
+        except Exception:  # noqa: BLE001 - pymupdf raises many kinds of error for a damaged picture
+            return None, True
+        return grey, _damaged(pymupdf)
     import pypdf
     pages = pypdf.PdfReader(str(pdf)).pages
     if not 1 <= page <= len(pages):
         raise BoxError(f"{pdf.name} has {len(pages)} pages, not page {page}")
-    images = list(pages[page - 1].images)
-    if not 1 <= index <= len(images):
-        raise BoxError(f"page {page} of {pdf.name} stores {len(images)} pictures, not picture {index}")
-    return np.asarray(images[index - 1].image.convert("L"), np.float32)
+    try:
+        images = pages[page - 1].images
+        count = len(images)
+    except Exception:  # noqa: BLE001 - pypdf raises many kinds of error for a damaged page
+        raise BoxError(f"the pictures of page {page} of {pdf.name} could not be read: use the journal's figure "
+                       "file") from None
+    if not 1 <= index <= count:
+        raise BoxError(f"page {page} of {pdf.name} stores {count} pictures, not picture {index}")
+    try:
+        return np.asarray(images[index - 1].image.convert("L"), np.float32), False
+    except Exception:  # noqa: BLE001 - pypdf and pillow raise many kinds of error for a damaged picture
+        return None, True
 
 
 def read_part(spec: str):
-    """(label, grey array) for a picture file, or for PAPER.pdf:PAGE:PICTURE."""
+    """(label, grey array, whether it could be read only in part) for a picture file, or for PAPER.pdf:PAGE:PICTURE."""
     parts = spec.rsplit(":", 2)
     if len(parts) == 3 and parts[0].lower().endswith(".pdf") and parts[1].isdigit() and parts[2].isdigit():
         pdf, page, index = pathlib.Path(parts[0]), int(parts[1]), int(parts[2])
         if not pdf.is_file():
             raise BoxError(f"no file {pdf}")
-        return f"{pdf.name} page {page} picture {index}", _pdf_picture(pdf, page, index)
+        return f"{pdf.name} page {page} picture {index}", *_pdf_picture(pdf, page, index)
     path = pathlib.Path(spec)
     if not path.is_file():
         raise BoxError(f"no file {path}")
     from PIL import Image
     with Image.open(path) as image:
         if image.mode.startswith("I;16"):
-            return path.name, np.asarray(image, np.float32) / 257.0
+            return path.name, np.asarray(image, np.float32) / 257.0, False
         if image.mode in ("I", "F"):
             grey = np.asarray(image, np.float32)
-            return path.name, (grey - grey.min()) / max(1e-6, float(grey.max() - grey.min())) * 255.0
-        return path.name, np.asarray(image.convert("L"), np.float32)
+            return path.name, (grey - grey.min()) / max(1e-6, float(grey.max() - grey.min())) * 255.0, False
+        return path.name, np.asarray(image.convert("L"), np.float32), False
 
 
 def read_box(text: str):
@@ -361,14 +402,17 @@ def main(argv=None) -> int:
               "size you have and say so in the report.", file=sys.stderr)
         return 2
     try:
-        label_a, first = read_part(args.first)
-        label_b, second = read_part(args.second)
+        label_a, first, damaged_a = read_part(args.first)
+        label_b, second, damaged_b = read_part(args.second)
         a = _cut(first, read_box(args.first_box))
         b = _cut(second, read_box(args.second_box))
         result, p, q = align(a, b)
     except (BoxError, OSError) as exc:
         print(f"pixel_check: {exc}", file=sys.stderr)
         return 2
+    damaged = [label for label, yes in ((label_a, damaged_a), (label_b, damaged_b)) if yes]
+    if damaged:
+        result["verdict"], result["meaning"] = "unsure", MEANING["damaged"].format(" and ".join(dict.fromkeys(damaged)))
     result = {"first": label_a, "first_box": args.first_box, "second": label_b, "second_box": args.second_box,
               **result, "limits": LIMITS}
     if args.out and p is not None:

@@ -79,6 +79,8 @@ LIMITS = ["very simple patterns (straight edges, lines, stripes, plain bands, ti
           "6 percent are missed",
           f"pictures smaller than {MIN_SIDE} px are skipped",
           "figures drawn as vector graphics (most charts) are not pictures and are not checked",
+          "a damaged picture can come out wrong without a message (a JPEG; with pypdf a fax picture too), so a checked "
+          "picture was not always read right",
           "a picture stored inside the text of a page can be missed, and when the pages of a PDF share one list of "
           "pictures, the page named here can be too early",
           "no candidate does not prove that the figures are clean"]
@@ -678,17 +680,40 @@ def reader_available():
         return None
 
 
+def _damaged(pymupdf) -> bool:
+    """True when pymupdf had a message since the last call that is not about a colour profile. For most damaged
+    pictures it gives a black or half-filled picture and a message, not an error. Reading the messages also clears
+    them, with one that MuPDF still holds back; reset_mupdf_warnings() leaves that one for the next picture."""
+    return any(line.strip() and not any(sound in line for sound in ("ICC", "lcms:", "cmsOpenProfile", "... repeated"))
+               for line in pymupdf.TOOLS.mupdf_warnings().splitlines())
+
+
+def _as_drawn(pymupdf, pix):
+    """Grey levels as the page shows them on white paper. pymupdf gives a picture stored as black ink as amounts of
+    ink, so as a negative, and it leaves see-through parts black."""
+    ink = pix.colorspace is not None and pix.colorspace.name.startswith(("Separation", "DeviceN"))
+    if pix.colorspace is not None and (ink or pix.n - pix.alpha != 1):
+        if pix.colorspace.n not in (1, 3):
+            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+        pix = pymupdf.Pixmap(pymupdf.csGRAY, pix)
+    values = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width * pix.n]
+    if not pix.alpha:
+        return values.copy()
+    white = 255 - values[:, pix.n - 1::pix.n]
+    return white if pix.colorspace is None else np.maximum(values[:, ::pix.n], white)
+
+
 def pictures_in(pdf: pathlib.Path, reader: str | None = None):
     """Grey arrays of the pictures stored in the PDF, with their page. A picture object drawn on several
     pages is read once and listed in `reused`. The last value holds the page numbers of the pictures that were
     left out, one per picture: {"small": [...], "unreadable": [...]}. "unreadable" also counts a picture that
-    could be read only in part; what was read of it is still compared. `reader` is 'pymupdf' or 'pypdf'; by
+    came out as one plain grey, and one that could be read only in part; pymupdf still gives what it could read of
+    it, and that is compared. `reader` is 'pymupdf' or 'pypdf'; by
     default the first one installed."""
     if (reader or reader_available()) == "pypdf":
         return _pictures_pypdf(pdf)
     import pymupdf
-    # For most damaged pictures pymupdf gives a black or half-filled picture and a message, not an error. Its
-    # messages would also land in the --json output.
+    # MuPDF's messages would land in the --json output.
     pymupdf.TOOLS.mupdf_display_errors(False)
     pymupdf.TOOLS.mupdf_display_warnings(False)
     doc = pymupdf.open(pdf)
@@ -701,31 +726,23 @@ def pictures_in(pdf: pathlib.Path, reader: str | None = None):
                 reused.append({"first_page": seen[xref], "page": page_number})
                 continue
             seen[xref] = page_number
-            pymupdf.TOOLS.reset_mupdf_warnings()
+            _damaged(pymupdf)  # clears the messages of the picture before
             try:
-                pix = pymupdf.Pixmap(doc, xref)
-                if pix.alpha:
-                    pix = pymupdf.Pixmap(pix, 0)
-                if pix.colorspace is None:
-                    continue
-                if pix.n != 1:
-                    if pix.colorspace.n not in (1, 3):
-                        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-                    pix = pymupdf.Pixmap(pymupdf.csGRAY, pix)
+                grey = _as_drawn(pymupdf, pymupdf.Pixmap(doc, xref))
             except Exception:  # noqa: BLE001 - an unreadable picture is left out, the others are still checked
                 left_out["unreadable"].append(page_number)
                 continue
-            if min(pix.width, pix.height) < MIN_SIDE:
+            if min(grey.shape) < MIN_SIDE:
                 left_out["small"].append(page_number)
                 continue
-            grey = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width].copy()
-            if pymupdf.TOOLS.mupdf_warnings():
+            plain = grey.min() == grey.max()
+            if _damaged(pymupdf) or plain:
                 left_out["unreadable"].append(page_number)
-                if grey.min() == grey.max():
-                    continue
+            if plain:
+                continue
             label = f"page {page_number} picture {index}"
             pictures.append((label, grey))
-            info[label] = {"page": page_number, "picture": index, "size": [pix.width, pix.height]}
+            info[label] = {"page": page_number, "picture": index, "size": [grey.shape[1], grey.shape[0]]}
     return pictures, info, reused, left_out
 
 
@@ -735,11 +752,17 @@ def _pictures_pypdf(pdf: pathlib.Path):
     left_out = {"small": [], "unreadable": []}
     for page_number, page in enumerate(pypdf.PdfReader(str(pdf)).pages, 1):
         try:
-            images = list(page.images)
+            images = page.images
+            count = len(images)
         except Exception:  # noqa: BLE001 - a page whose pictures cannot be listed counts as one unreadable picture
             left_out["unreadable"].append(page_number)
             continue
-        for index, image_file in enumerate(images, 1):
+        for index in range(1, count + 1):
+            try:
+                image_file = images[index - 1]
+            except Exception:  # noqa: BLE001 - an unreadable picture is left out, the others are still checked
+                left_out["unreadable"].append(page_number)
+                continue
             ref = getattr(image_file, "indirect_reference", None)
             key = (ref.idnum, ref.generation) if ref is not None else None
             if key is not None and key in seen:
@@ -754,6 +777,9 @@ def _pictures_pypdf(pdf: pathlib.Path):
                 continue
             if min(grey.shape) < MIN_SIDE:
                 left_out["small"].append(page_number)
+                continue
+            if grey.min() == grey.max():
+                left_out["unreadable"].append(page_number)
                 continue
             label = f"page {page_number} picture {index}"
             pictures.append((label, grey.copy()))
@@ -850,8 +876,8 @@ def main(argv=None) -> int:
         print(f"The small pictures were not compared. Look by eye for figure panels among them (many are logos, "
               f"dates or pieces of a chart), first listed on {_pages(small)}.")
     if unreadable:
-        print(f"{len(unreadable)} picture{'s' * (len(unreadable) > 1)} could not be read in full. "
-              f"Compare every figure by eye on {_pages(unreadable)}.")
+        print(f"{len(unreadable)} picture{'s' * (len(unreadable) > 1)} could not be read in full, or came out as one "
+              f"plain grey. Compare every figure by eye on {_pages(unreadable)}.")
     if pictures:
         print(f"Candidates to look at by eye: {len(findings)}, photos first, most matching tiles first")
     for number, f in enumerate(findings[:SHOWN], 1):
