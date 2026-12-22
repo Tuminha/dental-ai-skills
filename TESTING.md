@@ -136,13 +136,13 @@ Run the three prompts in separate chats.
 - [ ] For a paper with western blots or gels, the review also opens the blot pairs it saves (`blot-candidate-N.png`) and keeps a pair only when the band shapes and the specks of the background match
 - [ ] `figure_overlap.py PAPER.pdf --json` keeps the keys `pictures_checked`, `skipped_small`, `same_picture_object_on_two_pages`, `findings` and `limits`, and adds `blot_check` ("on"), `blot_strips_checked` and `blot_findings`; with `--no-blots`, `blot_check` is "off" and there is no `blot_findings`
 - [ ] When pictures were left out or could not be read in full, the JSON has `unreadable_pictures` above 0 or `skipped_small` above 0, and `coverage` ("partial", or "not_checked" when no picture was compared), `small_picture_pages` and `unreadable_picture_pages`; the review opens those pages, and its "Figure check:" line names the figures that were not compared
-- [ ] When a pair is in doubt, the review runs `scripts/pixel_check.py` on the largest original pictures, reports the number and the word (same, unsure or different), lets the number decide over its own look, and uses no AI upscaling
+- [ ] When a pair is in doubt, the review runs `scripts/pixel_check.py` on the largest original pictures, reports the number and the word (same, unsure or different), keeps the pair open when its own look and the word disagree, and uses no AI upscaling. "Different" never closes a case: unless the legend explains the pair, or the tissue or the bands themselves differ, the "Figure check" line names it as not settled. An added arrow or label is no reason to drop it
 - [ ] A faint part gives `unsure` with its number, for a copy and for a different picture, and the review does not present "same" on a single band as a sign of a copy
 - [ ] `pixel_check.py FIRST BOX SECOND BOX --json` gives the keys `first`, `first_box`, `second`, `second_box`, `difference`, `verdict`, `meaning`, `turn`, `second_resized`, `shift`, `compared` and `limits`
 - [ ] Prompt 1: the repeat is a point, with both pages and panels, the legend of each panel and what matches
 - [ ] Candidates that are text, scale bars, arrows, software windows or the same implant outline are dropped, not reported
 - [ ] No sentence states or suggests intent
-- [ ] Prompt 2: "no repeated picture part found", never "the figures are genuine"
+- [ ] Prompt 2: "no repeated picture part found" when no pair stays open, otherwise "not settled" with both panels; never "the figures are genuine"
 
 ---
 

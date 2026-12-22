@@ -9,7 +9,8 @@ one of three words:
 
     same       up to 5: one picture shown twice; only noise differs
     unsure     between 5 and 7: the number does not settle it; look at the difference picture
-    different  7 or more: two different pictures
+    different  7 or more: no match found between the two boxes. "Different" never closes a case: real copies get
+               this word too, above all in microscope pictures
 
 When one of the two parts is faint (its grey levels spread by less than 15 of 255), noise decides the number: the check
 gives the number and always says unsure.
@@ -38,7 +39,7 @@ except ImportError:  # the CLI prints the reason
     np = None
 
 SAME = 5.0        # a difference up to this is one picture shown twice
-DIFFERENT = 7.0   # a difference of this or more is two different pictures
+DIFFERENT = 7.0   # a difference of this or more is no match between the two boxes
 WORK = 600        # the first part is compared at most this many pixels on its longer side, the second at the same scale
 COARSE = 160      # the first search runs with the first part at most this many pixels on its longer side
 STEPS = 41        # the first search tries at most this many shifts along each side
@@ -62,7 +63,9 @@ MEANING = {
     "same": "One picture shown twice: after lining up, the two parts differ only by noise.",
     "unsure": "The number does not settle it. Look at the difference picture: text, labels or arrows inside a box "
               "raise the number, so draw boxes without them and run again.",
-    "different": "Two different pictures: the parts differ in their detail, not only in noise.",
+    "different": "No match found between the two boxes. This does not rule out a copy, and the difference picture may "
+                 "line them up at the wrong place: drop the pair only when the legend explains it, or when the tissue "
+                 "or the bands themselves differ and you can name how.",
     "faint": "At least one part is faint, so noise decides the number: it does not show a copy, and it does not show two "
              "different pictures. Look at the difference picture and at the largest original you can get.",
     "flat": "Too little detail to compare: a part is nearly blank.",
@@ -76,6 +79,10 @@ LIMITS = [
     "A first test on 30 other pairs from 3 retracted papers did not confirm them: of 3 pairs that a retraction "
     "notice names as copies, 1 scored same and 2 faint ones scored different (10.2 and 25.0). None of 8 pairs taken "
     "from two different papers scored same.",
+    "Different never rules out a copy. On BioFors, a public set of pictures from biomedical papers with marked "
+    "repeats, and with the marked boxes given, the word was different for 224 of 370 microscope pairs marked as "
+    "repeats (and 262 of 370 without a mark) and for 68 of 474 blot pairs marked as repeats (and 386 of 474 without "
+    "a mark).",
     "Both parts are set to one contrast first, so in a faint part the noise counts as much as the detail of a "
     "strong one. Below a spread of 15 grey levels the word is always unsure. That limit was set after looking at "
     "those 30 pairs and is not yet tested on others.",

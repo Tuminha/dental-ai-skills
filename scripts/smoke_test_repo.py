@@ -2236,17 +2236,53 @@ def test_pixel_check_refuses_a_box_outside_the_picture() -> None:
 
 def test_research_critic_has_a_doubt_step() -> None:
     """Phase 6B, the README and TESTING.md describe the doubt step: largest original picture, pixel_check.py, its
-    three words with their limits, no tool that adds detail, and the number over a model's look."""
+    three words with their limits, no tool that adds detail, and an open pair when a look and the word disagree."""
     pc = load_pixel_check()
     critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
     phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
     for needed in ("scripts/pixel_check.py", "largest", "adds detail", "unsure", f"{pc.SAME:g}", f"{pc.DIFFERENT:g}",
-                   "the number decides"):
+                   "look and the word disagree, the pair stays open"):
         if needed.lower() not in phase.lower():
             fail(f"Phase 6B must describe the doubt step with {needed!r}")
     for name in ("README.md", "TESTING.md"):
         if "pixel_check.py" not in (ROOT / name).read_text(encoding="utf-8"):
             fail(f"{name} must name pixel_check.py")
+
+
+def test_different_never_closes_a_case() -> None:
+    """On marked repeats of a public image set the check says "different" for 61 of 100 microscope pairs, so the word
+    may not drop a pair: the skill, the README, TESTING.md and the script's own output say so, and the report names
+    a pair that stays open."""
+    pc = load_pixel_check()
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    rule = '"different" never closes a case'
+    for name, text in (("Phase 6B", phase), ("README.md", (ROOT / "README.md").read_text(encoding="utf-8")),
+                       ("TESTING.md", (ROOT / "TESTING.md").read_text(encoding="utf-8")), ("pixel_check.py", pc.__doc__)):
+        if rule not in " ".join(text.lower().split()):
+            fail(f"{name} must say: {rule}")
+    for name, text in (("Phase 6B", phase), ("the limits of pixel_check.py", " ".join(pc.LIMITS))):
+        for number in ("224 of 370", "68 of 474"):
+            if number not in text:
+                fail(f"{name} must give the measured {number}")
+    if "the number decides" in phase.lower():
+        fail("Phase 6B must not let the number decide alone")
+    for needed in ("a pair you can neither drop nor confirm stays open", "drop it only when the legend", 'when the word is not "same" and',
+                   "a label, an arrow, other printed numbers", "nothing is found and no pair is open"):
+        if needed not in phase.lower():
+            fail(f"Phase 6B must say {needed!r}")
+    line = next(row for row in critic.splitlines() if row.startswith("[Figure check: "))
+    full = (ROOT / "research-critic" / "references" / "full-report-template.md").read_text(encoding="utf-8")
+    full = full[full.index("## Figure Check"):full.index("## Funding and Relationships")]
+    for name, text in (("the Figure check line", line), ("the Figure Check part of the full report", full)):
+        for needed in ("not settled", "only when no pair stays open", "not compared"):
+            if needed not in text:
+                fail(f"{name} must have {needed!r}, so a pair that stays open is not hidden")
+    first, box_a = _on_paper(_blot_strip(31), 20, 30)
+    other, box_b = _on_paper(_blot_strip(32), 20, 30)
+    result = pc.check(first, box_a, other, box_b)
+    if result["verdict"] != "different" or "does not rule out a copy" not in result["meaning"]:
+        fail(f"the meaning of different must say that it does not rule out a copy, got {result!r}")
 
 
 def test_iasella_example_interval() -> None:
@@ -4322,6 +4358,7 @@ TESTS = [
     test_pixel_check_reads_a_picture_stored_in_a_pdf,
     test_pixel_check_refuses_a_box_outside_the_picture,
     test_research_critic_has_a_doubt_step,
+    test_different_never_closes_a_case,
 ]
 
 

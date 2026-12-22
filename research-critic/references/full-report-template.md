@@ -51,7 +51,7 @@ For `research-critic`. Use it when the user asks for the full report, the tables
 [bullet points with severity emoji — only flags that apply]
 
 ## Figure Check
-[method: script, by eye, or no photos, radiographs or micrographs; each repeat that stayed after a look, with both pages and panels and what matches; or "no repeated picture part found"]
+[method: script, by eye, or no photos, radiographs or micrographs; each repeat that stayed after a look, with both pages and panels and what matches; each pair that stays open, as "not settled", with the number and the word of `pixel_check.py` when it ran; the figures that were not compared, as "not compared"; "no repeated picture part found" only when no pair stays open and none became a point]
 
 ## Funding and Relationships
 [descriptive block, no score: funding source; funder's role as stated (design, data collection, analysis, writing, decision to publish); author relationships as declared; register relationships not found in the supplied disclosure, with the register's status word, confirmed rows and unresolved leads listed separately; whether the limitations section discusses sponsor influence]
