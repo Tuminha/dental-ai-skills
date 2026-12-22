@@ -1557,6 +1557,32 @@ def test_research_critic_says_what_to_do_when_pictures_come_back_as_text() -> No
             fail(f"TESTING.md must name {needed}")
 
 
+def _run_without(module: str, script: pathlib.Path, *arguments: str) -> subprocess.CompletedProcess:
+    """Run a script as if one library were not installed."""
+    code = ("import runpy, sys\n"
+            "class Missing:\n"
+            "    def find_spec(self, name, path=None, target=None):\n"
+            f"        if name.split('.')[0] == {module!r}: raise ImportError(name)\n"
+            "sys.meta_path.insert(0, Missing()); sys.argv = sys.argv[1:]\n"
+            "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+    return subprocess.run([sys.executable, "-c", code, str(script), *arguments], capture_output=True, text=True)
+
+
+def test_figure_scripts_that_cannot_run_say_what_to_do_with_pictures() -> None:
+    """Without numpy no open-first.png is saved, and without pillow pixel_check.py gives no word. A reader who gets
+    pictures as text cannot "compare by eye", so each message must say what to do then."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for module, script, arguments, needed in (
+                ("numpy", FIGURE_SCRIPT, ("paper.pdf", "--crops", tmp), ("cannot run here", "make a very small picture", "open no picture file")),
+                ("PIL", PIXEL_SCRIPT, ("a.png", "all", "b.png", "all"), ("cannot run here", "cannot see them", "stays open"))):
+            result = _run_without(module, pathlib.Path(script), *arguments)
+            if result.returncode != 2:
+                fail(f"{pathlib.Path(script).name} without {module}: exit 2 expected, got {result.returncode}: {result.stderr[-300:]}")
+            for words in needed:
+                if words not in result.stderr:
+                    fail(f"{pathlib.Path(script).name} without {module} must say {words!r}, got {result.stderr!r}")
+
+
 def test_figure_overlap_reads_a_pdf_with_pypdf_and_pillow() -> None:
     """Claude's code container has pypdf and pillow but not pymupdf: the script reads the PDF with them."""
     fo = load_figure_overlap()
@@ -5113,6 +5139,7 @@ TESTS = [
     test_the_figure_check_hands_every_message_to_the_reader,
     test_figure_overlap_saves_a_very_small_picture_to_open_first,
     test_research_critic_says_what_to_do_when_pictures_come_back_as_text,
+    test_figure_scripts_that_cannot_run_say_what_to_do_with_pictures,
     test_only_a_missing_library_is_a_reason_to_skip,
     test_research_critic_has_a_doubt_step,
     test_different_never_closes_a_case,

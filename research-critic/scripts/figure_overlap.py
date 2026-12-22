@@ -1117,7 +1117,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if np is None or reader_available() is None:
         print("figure_overlap: cannot run here: needs numpy, and pymupdf or pypdf with pillow. "
-              "Compare the figure panels by eye instead and say so in the report.", file=sys.stderr)
+              "Compare the figure panels by eye instead and say so in the report. Before you open a picture file, make "
+              "a very small picture and open that: if letters and digits come back, open no picture file.", file=sys.stderr)
         return 2
     open_first = save_open_first(args.crops) if args.crops else None
     pictures, info, reused, left_out = pictures_in(args.pdf)

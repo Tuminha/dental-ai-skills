@@ -398,7 +398,7 @@ def main(argv=None) -> int:
         PIL = None  # noqa: N806
     if np is None or PIL is None:
         print("pixel_check: cannot run here: needs numpy and pillow. Compare the two parts by eye at the largest "
-              "size you have and say so in the report.", file=sys.stderr)
+              "size you have and say so in the report. When you cannot see them, the pair stays open.", file=sys.stderr)
         return 2
     try:
         label_a, first, damaged_a = read_part(args.first)
