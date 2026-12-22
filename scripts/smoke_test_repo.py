@@ -1185,6 +1185,1680 @@ def test_paper_fetch_sources_and_safety() -> None:
             fail(f"without poppler, the install help must print once, got {[t for _, t in calls]!r}")
 
 
+FIGURE_SCRIPT = "research-critic/scripts/figure_overlap.py"
+
+
+class Skip(Exception):
+    """A test that cannot run here, for a stated reason. Printed as SKIP, never as OK."""
+
+
+def missing_library(exc, find=importlib.util.find_spec):
+    """The library of the figure check that this computer lacks, when that is what stopped a test; otherwise None."""
+    name = (getattr(exc, "name", None) or "").split(".")[0] if isinstance(exc, ModuleNotFoundError) else ""
+    return name if name in ("numpy", "PIL", "pymupdf", "pypdf") and find(name) is None else None
+
+
+def load_figure_overlap():
+    try:
+        import numpy  # noqa: F401
+    except ImportError as exc:
+        raise Skip(f"needs numpy ({exc})")
+    try:
+        import pymupdf  # noqa: F401
+    except ImportError:
+        try:
+            import pypdf  # noqa: F401
+            import PIL  # noqa: F401
+        except ImportError as exc:
+            raise Skip(f"needs pymupdf, or pypdf and pillow ({exc})")
+    keep = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec = importlib.util.spec_from_file_location("figure_overlap_under_test", ROOT / FIGURE_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+def _pymupdf_for_test_pdfs():
+    try:
+        import pymupdf
+    except ImportError as exc:
+        raise Skip(f"building this test PDF needs pymupdf ({exc})")
+    return pymupdf
+
+
+def _tissue(seed: int, h: int, w: int):
+    """Grey picture with blobs and fine grain, like a histology field: no flat areas, no repeats."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    coarse = rng.random((h // 6 + 2, w // 6 + 2))
+    ys, xs = np.linspace(0, coarse.shape[0] - 1.001, h), np.linspace(0, coarse.shape[1] - 1.001, w)
+    y0, x0 = ys.astype(int), xs.astype(int)
+    fy, fx = (ys - y0)[:, None], (xs - x0)[None, :]
+    c = coarse
+    blobs = (c[y0][:, x0] * (1 - fy) * (1 - fx) + c[y0 + 1][:, x0] * fy * (1 - fx)
+             + c[y0][:, x0 + 1] * (1 - fy) * fx + c[y0 + 1][:, x0 + 1] * fy * fx)
+    picture = 0.8 * blobs + 0.2 * rng.random((h, w))
+    return (255 * (picture - picture.min()) / (picture.max() - picture.min())).astype(np.uint8)
+
+
+def _enlarge(picture, factor: float):
+    """Bilinear resize written here, apart from the script, so the test does not grade the script with itself."""
+    import numpy as np
+    h, w = picture.shape
+    nh, nw = int(round(h * factor)), int(round(w * factor))
+    ys, xs = np.linspace(0, h - 1.001, nh), np.linspace(0, w - 1.001, nw)
+    y0, x0 = ys.astype(int), xs.astype(int)
+    fy, fx = (ys - y0)[:, None], (xs - x0)[None, :]
+    p = picture.astype(float)
+    out = (p[y0][:, x0] * (1 - fy) * (1 - fx) + p[y0 + 1][:, x0] * fy * (1 - fx)
+           + p[y0][:, x0 + 1] * (1 - fy) * fx + p[y0 + 1][:, x0 + 1] * fy * fx)
+    return out.astype(np.uint8)
+
+
+def test_research_critic_has_a_figure_check() -> None:
+    """The report carries a Figure check line, and Phase 6B says how to check, what a candidate is, and no intent."""
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    template = critic[critic.index("### Short report (default)"):critic.index("### Full report")]
+    if "[Figure check:" not in template:
+        fail("the Quick Verdict template of research-critic needs a [Figure check: ...] line")
+    if "## Phase 6B: Figure check" not in critic:
+        fail("research-critic needs a Phase 6B: Figure check")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    for needed in ("python3 scripts/figure_overlap.py", "by eye", "not a finding", "never state or suggest intent",
+                   "no repeated picture part found"):
+        if needed not in phase:
+            fail(f"Phase 6B must contain {needed!r}")
+    if "figure check" not in critic[critic.index("### Full report"):critic.index("## Example Prompts")]:
+        fail("the full-report fallback list must name the figure check")
+
+
+def test_figure_overlap_finds_a_crop_shown_again_at_another_magnification() -> None:
+    """The same field cropped and enlarged 1.6 times inside another figure: one finding, scale about 1.6."""
+    fo = load_figure_overlap()
+    first = _tissue(1, 300, 320)
+    second = _tissue(2, 340, 360)
+    crop = _enlarge(first[60:180, 80:200], 1.6)
+    second[20:20 + crop.shape[0], 30:30 + crop.shape[1]] = crop
+    found = fo.find_repeats([("Figure 2", first), ("Figure 5", second)])
+    pairs = [(f["a"], f["b"]) for f in found]
+    if len(found) != 1 or sorted(pairs[0]) != ["Figure 2", "Figure 5"]:
+        fail(f"expected one finding linking Figure 2 and Figure 5, got {found!r}")
+    ratio = found[0]["scale"] if found[0]["a"] == "Figure 2" else 1 / found[0]["scale"]
+    if not 1.4 <= ratio <= 1.8:
+        fail(f"the crop was enlarged 1.6 times, the script says {ratio:.2f}")
+
+
+def test_figure_overlap_finds_a_mirrored_copy() -> None:
+    fo = load_figure_overlap()
+    first = _tissue(3, 260, 260)
+    second = _tissue(4, 260, 260)
+    second[40:200, 50:210] = first[70:230, 30:190][:, ::-1]
+    found = fo.find_repeats([("Figure 1a", first), ("Figure 1d", second)])
+    if len(found) != 1 or found[0]["turn"] not in ("mirrored left-right",):
+        fail(f"expected one left-right mirrored copy, got {found!r}")
+
+
+def _box_covers(box, truth, share: float = 0.6) -> bool:
+    x0, y0, x1, y1 = max(box[0], truth[0]), max(box[1], truth[1]), min(box[2], truth[2]), min(box[3], truth[3])
+    return max(0, x1 - x0) * max(0, y1 - y0) >= share * (truth[2] - truth[0]) * (truth[3] - truth[1])
+
+
+def _turned_copy_found(fo, turn_copy, labels) -> None:
+    """A 160 x 160 field of Figure 1a pasted into Figure 1d after `turn_copy`: one finding, right turn, right boxes."""
+    first, second = _tissue(11, 260, 300), _tissue(12, 280, 260)
+    second[60:220, 40:200] = turn_copy(first[50:210, 100:260])
+    found = fo.find_repeats([("Figure 1a", first), ("Figure 1d", second)])
+    if len(found) != 1 or found[0]["turn"] not in labels:
+        fail(f"expected one copy {labels}, got {found!r}")
+    f = found[0]
+    truth = {"Figure 1a": [100, 50, 260, 210], "Figure 1d": [40, 60, 200, 220]}
+    if not (_box_covers(f["box_a"], truth[f["a"]]) and _box_covers(f["box_b"], truth[f["b"]])):
+        fail(f"the boxes miss the copied field: {f!r}")
+
+
+def test_figure_overlap_finds_a_copy_turned_90_degrees() -> None:
+    import numpy as np
+    fo = load_figure_overlap()
+    either = ("turned 90 degrees to the left", "turned 90 degrees to the right")
+    _turned_copy_found(fo, lambda part: np.rot90(part, 1), either)
+    _turned_copy_found(fo, lambda part: np.rot90(part, 3), either)
+
+
+def test_figure_overlap_finds_a_copy_turned_90_degrees_and_mirrored() -> None:
+    import numpy as np
+    fo = load_figure_overlap()
+    _turned_copy_found(fo, lambda part: part.T.copy(), ("turned 90 degrees and mirrored",))
+    _turned_copy_found(fo, lambda part: np.rot90(part, 2).T.copy(), ("turned 90 degrees the other way and mirrored",))
+
+
+def test_figure_overlap_finds_a_repeat_inside_one_picture() -> None:
+    fo = load_figure_overlap()
+    panel = _tissue(5, 280, 400)
+    panel[150:250, 260:380] = panel[20:120, 30:150]
+    found = fo.find_repeats([("Figure 3", panel)])
+    if len(found) != 1 or found[0]["a"] != "Figure 3" or found[0]["b"] != "Figure 3":
+        fail(f"expected one repeat inside Figure 3, got {found!r}")
+
+
+def test_figure_overlap_stays_quiet_on_different_pictures_and_charts() -> None:
+    """Different fields, and a bar chart with grid lines, give no finding."""
+    import numpy as np
+    fo = load_figure_overlap()
+    chart = np.full((300, 400), 255, np.uint8)
+    chart[::30, :] = 120
+    for left, height in ((40, 150), (140, 220), (240, 90), (330, 180)):
+        chart[280 - height:280, left:left + 50] = 60
+    found = fo.find_repeats([("Figure 1", _tissue(6, 300, 300)), ("Figure 2", _tissue(7, 300, 300)),
+                             ("Figure 3", chart)])
+    if found:
+        fail(f"different pictures must give no finding, got {found!r}")
+
+
+def test_figure_overlap_ignores_a_symmetric_object() -> None:
+    """An implant or a tooth looks the same mirrored: one object matching its own mirror image is no repeat."""
+    fo = load_figure_overlap()
+    half = _tissue(10, 300, 150)
+    symmetric = _tissue(11, 300, 400)
+    symmetric[:, 50:350] = __import__("numpy").hstack([half, half[:, ::-1]])
+    found = fo.find_repeats([("Figure 2", symmetric)])
+    if found:
+        fail(f"a symmetric object is not a repeated picture, got {found!r}")
+
+
+def _band(seed: int, h: int, w: int):
+    """A dark textured band crossing a light slide diagonally: tissue edge on empty background."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w]
+    inside = np.abs(yy - 0.8 * xx - 40) < 35
+    picture = 235 + 4 * rng.standard_normal((h, w))
+    picture[inside] = 0.6 * _tissue(seed + 100, h, w)[inside] + 30
+    return np.clip(picture, 0, 255).astype(np.uint8)
+
+
+def test_figure_overlap_stays_quiet_on_two_different_tissue_edges() -> None:
+    """Two different sections whose tissue edge runs the same way are not a repeat."""
+    fo = load_figure_overlap()
+    found = fo.find_repeats([("Figure 4", _band(12, 300, 300)), ("Figure 6", _band(13, 300, 300))])
+    if found:
+        fail(f"two different tissue edges are not a repeat, got {found!r}")
+
+
+def _ring(seed: int, size: int = 170):
+    """A ring of tissue on an empty light slide, like a section through a sinus with an empty centre."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:size, 0:size]
+    radius = np.hypot(yy - size / 2, xx - size / 2)
+    ring = (radius < 70) & (radius > 46)
+    picture = 236 + 3 * rng.standard_normal((size, size))
+    picture[ring] = 0.6 * _tissue(seed + 200, size, size)[ring] + 30
+    return np.clip(picture, 0, 255).astype(np.uint8)
+
+
+def test_figure_overlap_finds_a_section_shown_again_on_an_empty_slide() -> None:
+    """A thin section on empty slide, reused in another panel, is found; a different section is not."""
+    import numpy as np
+    fo = load_figure_overlap()
+    first = np.full((220, 400), 238, np.uint8)
+    first[20:190, 20:190] = _ring(21)
+    second = np.full((220, 400), 238, np.uint8)
+    second[25:195, 200:370] = _ring(21)
+    second[25:195, 10:180] = _ring(22)
+    found = fo.find_repeats([("Figure 1", first), ("Figure 4", second)])
+    if len(found) != 1:
+        fail(f"expected the reused section only, got {found!r}")
+    box = found[0]["box_b"] if found[0]["b"] == "Figure 4" else found[0]["box_a"]
+    if box[0] < 180:
+        fail(f"the finding must point at the reused section on the right, got {found!r}")
+
+
+def test_figure_overlap_drops_parts_alike_only_in_coarse_shape() -> None:
+    """Same coarse shading but different fine detail is not a copy: every candidate needs pixel agreement."""
+    import numpy as np
+    fo = load_figure_overlap()
+    first = _tissue(31, 256, 256).astype(np.float32)
+    coarse = fo.resize(fo.resize(first, 1 / 8), 8)
+    noise = np.random.default_rng(32).standard_normal((255, 255)).astype(np.float32)
+    fine = np.pad(noise - fo.resize(fo.resize(noise, 1 / 3), 3), ((0, 1), (0, 1)))
+    second = np.clip(coarse + 25 * fine, 0, 255).astype(np.uint8)
+    found = fo.find_repeats([("Figure 1", first.astype(np.uint8)), ("Figure 2", second)])
+    if found:
+        fail(f"coarse look-alikes are not a copy, got {[(f['tiles'], f['agreement']) for f in found]!r}")
+
+
+def test_figure_overlap_scores_a_true_copy_near_one() -> None:
+    """A reused part, enlarged, keeps a high pixel agreement."""
+    fo = load_figure_overlap()
+    first = _tissue(1, 300, 320)
+    second = _tissue(2, 340, 360)
+    crop = _enlarge(first[60:180, 80:200], 1.6)
+    second[20:20 + crop.shape[0], 30:30 + crop.shape[1]] = crop
+    found = fo.find_repeats([("Figure 2", first), ("Figure 5", second)])
+    if len(found) != 1 or found[0]["agreement"] < 0.8:
+        fail(f"expected one candidate with agreement of 0.8 or more, got {found!r}")
+
+
+def test_figure_overlap_marks_graphics_apart_from_photos() -> None:
+    """A repeated label or chart part is marked as a graphic; a repeated tissue field as a photo."""
+    import numpy as np
+    fo = load_figure_overlap()
+    rng = np.random.default_rng(14)
+    label = np.full((160, 260), 255, np.uint8)
+    for _ in range(40):
+        y, x = rng.integers(20, 130), rng.integers(20, 230)
+        label[y:y + rng.integers(4, 14), x:x + rng.integers(2, 10)] = 0
+    other = np.full((160, 260), 255, np.uint8)
+    other[10:170 - 20, :] = label[10:150, :]
+    photo = _tissue(15, 260, 260)
+    photo_again = _tissue(16, 260, 260)
+    photo_again[30:190, 40:200] = photo[50:210, 60:220]
+    found = fo.find_repeats([("Figure 1", label), ("Figure 2", other), ("Figure 3", photo), ("Figure 4", photo_again)])
+    looks = {tuple(sorted((f["a"], f["b"]))): f["looks_like"] for f in found}
+    if looks.get(("Figure 3", "Figure 4")) != "photo":
+        fail(f"the repeated tissue field must be marked photo, got {found!r}")
+    if looks.get(("Figure 1", "Figure 2"), "graphic") != "graphic":
+        fail(f"a repeated label must be marked graphic, got {found!r}")
+    if found[0]["looks_like"] != "photo":
+        fail("photos come first in the list")
+
+
+def test_figure_overlap_names_the_small_area_limit() -> None:
+    """A known-answer test missed most planted copies of a small area: the script, Phase 6B and README say so."""
+    fo = load_figure_overlap()
+    if not any("small" in line and "area" in line for line in fo.LIMITS):
+        fail("the script's Limits line must say that a small repeated area can be missed")
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for name, text in (("Phase 6B", phase), ("README", readme)):
+        if "small repeated area" not in text:
+            fail(f"{name} must name the small-area limit of the figure check")
+
+
+def test_figure_overlap_reads_a_pdf_and_names_pages() -> None:
+    """End to end: the same field on page 2 and, enlarged, on page 3 of a PDF; JSON names both pages."""
+    import numpy as np
+    load_figure_overlap()
+    pymupdf = _pymupdf_for_test_pdfs()
+    first = _tissue(8, 300, 300)
+    second = _tissue(9, 320, 320)
+    crop = _enlarge(first[50:170, 60:180], 1.5)
+    second[30:30 + crop.shape[0], 40:40 + crop.shape[1]] = crop
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        doc = pymupdf.open()
+        doc.new_page().insert_text((72, 72), "Methods text only")
+        for picture in (first, second):
+            pix = pymupdf.Pixmap(pymupdf.csGRAY, picture.shape[1], picture.shape[0],
+                                 np.ascontiguousarray(picture).tobytes(), False)
+            doc.new_page().insert_image(pymupdf.Rect(72, 72, 372, 372), pixmap=pix)
+        doc.save(pdf)
+        out = run([sys.executable, FIGURE_SCRIPT, str(pdf), "--json", "--crops", str(pathlib.Path(tmp) / "crops")])
+        report = json.loads(out.stdout)
+        found = report["findings"]
+        if len(found) != 1 or sorted([found[0]["a"]["page"], found[0]["b"]["page"]]) != [2, 3]:
+            fail(f"expected one finding on pages 2 and 3, got {report!r}")
+        if report["pictures_checked"] != 2:
+            fail(f"two pictures were in the PDF, the script checked {report['pictures_checked']}")
+        if not list((pathlib.Path(tmp) / "crops").glob("*.png")):
+            fail("--crops must save the matching parts side by side for a person to look at")
+
+
+def test_figure_overlap_reads_a_pdf_with_pypdf_and_pillow() -> None:
+    """Claude's code container has pypdf and pillow but not pymupdf: the script reads the PDF with them."""
+    fo = load_figure_overlap()
+    try:
+        import pypdf  # noqa: F401
+        from PIL import Image
+    except ImportError as error:
+        raise Skip(f"needs pypdf and pillow ({error})")
+    first = _tissue(8, 300, 300)
+    second = _tissue(9, 320, 320)
+    crop = _enlarge(first[50:170, 60:180], 1.5)
+    second[30:30 + crop.shape[0], 40:40 + crop.shape[1]] = crop
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        Image.init()  # Pillow 12 writes PDF pictures as JPEG but does not load its JPEG writer by itself
+        Image.fromarray(first).save(pdf, save_all=True, append_images=[Image.fromarray(second)], quality=95)
+        pictures, info, reused, left_out = fo.pictures_in(pdf, reader="pypdf")
+        if sorted(row["page"] for row in info.values()) != [1, 2]:
+            fail(f"expected one picture on page 1 and one on page 2, got {info!r}")
+        found = fo.find_repeats(pictures)
+        if len(found) != 1:
+            fail(f"expected the reused field once, got {found!r}")
+        crop_file = pathlib.Path(fo.save_crops(pathlib.Path(tmp) / "crops", 1, found[0], dict(pictures)))
+        if not crop_file.exists() or crop_file.suffix != ".png":
+            fail("the side-by-side picture must be saved as PNG without pymupdf")
+
+
+def _figure_report(fo, pdf, reader: str, *options: str):
+    """What figure_overlap.py prints for a PDF when it reads the pictures with this reader."""
+    fo.reader_available = lambda: reader
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        code = fo.main([str(pdf), *options])
+    if code != 0:
+        fail(f"figure_overlap.py must end with code 0 with {reader}, got {code}")
+    return json.loads(printed.getvalue()) if "--json" in options else printed.getvalue()
+
+
+def _pdf_of_pictures(path, pages, broken=()) -> None:
+    """A PDF with these grey pictures on each page. `broken` names (page, place) of pictures whose stored data
+    is damaged, so that no program can open them."""
+    import numpy as np
+    pymupdf = _pymupdf_for_test_pdfs()
+    doc = pymupdf.open()
+    for pictures in pages:
+        page = doc.new_page()
+        page.insert_text((72, 30), "Results")
+        for place, picture in enumerate(pictures):
+            pix = pymupdf.Pixmap(pymupdf.csGRAY, picture.shape[1], picture.shape[0],
+                                 np.ascontiguousarray(picture).tobytes(), False)
+            page.insert_image(pymupdf.Rect(72, 40 + 180 * place, 372, 210 + 180 * place), pixmap=pix)
+    for page_number, place in broken:
+        xref = doc[page_number - 1].get_images(full=True)[place - 1][0]
+        doc.update_stream(xref, b"damaged", compress=False)
+        doc.xref_set_key(xref, "Filter", "/DCTDecode")
+        doc.xref_set_key(xref, "DecodeParms", "null")
+    doc.save(path)
+
+
+def _figure_readers() -> list[str]:
+    """The PDF readers installed here, of the two that figure_overlap.py can use."""
+    import importlib.util
+    readers = [name for name, needs in (("pymupdf", ("pymupdf",)), ("pypdf", ("pypdf", "PIL")))
+               if all(importlib.util.find_spec(module) for module in needs)]
+    if not readers:
+        raise Skip("needs pymupdf, or pypdf with pillow")
+    return readers
+
+
+def test_figure_overlap_says_when_no_picture_was_checked() -> None:
+    """A PDF without pictures, or with only small ones, is not a clean result: no crash, and "not checked"."""
+    fo = load_figure_overlap()
+    if fo.find_repeats([]) != []:
+        fail("no pictures give no candidates")
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, pages, small in (("text", [[]], []), ("small", [[], [_tissue(5, 80, 300), _tissue(9, 80, 300)]], [2])):
+            pdf = pathlib.Path(tmp) / f"{name}.pdf"
+            _pdf_of_pictures(pdf, pages)
+            for reader in _figure_readers():
+                for options in ((), ("--no-blots",)):
+                    report = _figure_report(fo, pdf, reader, "--json", *options)
+                    if (report["pictures_checked"], report["findings"], report.get("coverage"),
+                            report.get("small_picture_pages"), report["unreadable_pictures"]) != (
+                                0, [], "not_checked", small, 0):
+                        fail(f"{name}.pdf with {reader} must be reported as not checked, got {report!r}")
+                    text = _figure_report(fo, pdf, reader, *options)
+                    if "No picture was checked" not in text or "by eye" not in text or "Candidates" in text:
+                        fail(f"{name}.pdf with {reader}: the text must say that no picture was checked:\n{text}")
+
+
+def test_figure_overlap_names_the_pages_of_skipped_pictures() -> None:
+    """One large picture must not hide that the small panels were skipped: the report names their pages."""
+    fo = load_figure_overlap()
+    with tempfile.TemporaryDirectory() as tmp:
+        partly, whole = pathlib.Path(tmp) / "partly.pdf", pathlib.Path(tmp) / "whole.pdf"
+        _pdf_of_pictures(partly, [[_tissue(5, 80, 300), _tissue(9, 80, 300)], [_tissue(6, 300, 300)], [_tissue(7, 80, 300)]])
+        _pdf_of_pictures(whole, [[_tissue(6, 300, 300)], [_tissue(8, 300, 300)]])
+        for reader in _figure_readers():
+            report = _figure_report(fo, partly, reader, "--json")
+            if (report["pictures_checked"], report["skipped_small"], report.get("coverage"),
+                    report.get("small_picture_pages")) != (1, 3, "partial", [1, 3]):
+                fail(f"with {reader} the report must name pages 1 and 3 and say partial, got {report!r}")
+            text = _figure_report(fo, partly, reader)
+            if not re.search(r"small pictures.*by eye.*pages 1, 3", text, re.I):
+                fail(f"with {reader} the text must send the reader to pages 1 and 3:\n{text}")
+            text = _figure_report(fo, whole, reader)
+            if "coverage" in _figure_report(fo, whole, reader, "--json") or "small pictures" in text or "in full" in text:
+                fail(f"with {reader} a PDF whose pictures were all compared needs no coverage warning")
+
+
+def test_figure_overlap_names_pictures_it_could_not_read() -> None:
+    """A damaged picture is not a checked picture. pypdf dropped it without a word, pymupdf counted a black
+    picture as checked and printed its own error text before the JSON."""
+    fo = load_figure_overlap()
+    good = [_tissue(6, 300, 300), _tissue(8, 300, 300)]
+    with tempfile.TemporaryDirectory() as tmp:
+        one, all_of_them = pathlib.Path(tmp) / "one.pdf", pathlib.Path(tmp) / "all.pdf"
+        _pdf_of_pictures(one, [good[:1], [_tissue(5, 300, 300), good[1]]], broken=[(2, 1)])
+        _pdf_of_pictures(all_of_them, [good[:1], good[1:]], broken=[(1, 1), (2, 1)])
+        for reader in _figure_readers():
+            for pdf, wanted in ((one, (2, 1, "partial", [2])), (all_of_them, (0, 2, "not_checked", [1, 2]))):
+                report = _figure_report(fo, pdf, reader, "--json")
+                got = (report["pictures_checked"], report.get("unreadable_pictures"), report.get("coverage"),
+                       report.get("unreadable_picture_pages"))
+                if got != wanted:
+                    fail(f"{pdf.name} with {reader}: wanted {wanted}, got {got}")
+            text = _figure_report(fo, one, reader)
+            if not re.search(r"1 .*could not be read in full.*by eye.*page 2", text, re.I):
+                fail(f"with {reader} the text must send the reader to page 2:\n{text}")
+        printed = run([sys.executable, FIGURE_SCRIPT, str(one), "--json"]).stdout
+        if not printed.startswith("{"):
+            fail(f"--json must print only JSON, got {printed[:120]!r}")
+
+
+def _raw_pdf(path, pages, profile: bytes = b"", drawing: bytes = b"", shared=(), more_names: bytes = b"") -> None:
+    """A PDF written by hand, so that a stored picture can be damaged in a chosen way. Each page is a list of
+    (width, height, stored bytes, more keys); `profile` is object 3, a colour profile; `drawing` is object 4, what
+    every page draws. `shared` are objects that follow the pages, for keys that point to them, as in most real PDFs;
+    `more_names` adds names for them to each page's list of pictures."""
+    objects = [b"", b"", b"<< /N 1 /Length %d >>\nstream\n%s\nendstream" % (len(profile), profile),
+               b"<< /Length %d >>\nstream\n%s\nendstream" % (len(drawing), drawing)]
+    kids = []
+    for pictures in pages:
+        names = b""
+        for place, (width, height, data, more) in enumerate(pictures):
+            objects.append(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d %s /Length %d >>\nstream\n%s\nendstream"
+                           % (width, height, more.encode(), len(data), data))
+            names += b"/I%d %d 0 R " % (place, len(objects))
+        names += more_names
+        objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R "
+                       b"/Resources << /XObject << %s >> >> >>" % names)
+        kids.append(len(objects))
+    objects += shared
+    objects[0] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    objects[1] = b"<< /Type /Pages /Count %d /Kids [%s] >>" % (len(kids), b" ".join(b"%d 0 R" % kid for kid in kids))
+    out, starts = b"%PDF-1.7\n", []
+    for number, body in enumerate(objects, 1):
+        starts.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    table = b"".join(b"%010d 00000 n \n" % start for start in starts)
+    out += b"xref\n0 %d\n0000000000 65535 f \n%strailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objects) + 1, table, len(objects) + 1, len(out))
+    pathlib.Path(path).write_bytes(out)
+
+
+@contextlib.contextmanager
+def _only_reader(reader: str):
+    """Let pixel_check.py find only this PDF reader."""
+    before = sys.modules.get("pymupdf")
+    if reader == "pypdf":
+        sys.modules["pymupdf"] = None
+    try:
+        yield
+    finally:
+        sys.modules.pop("pymupdf", None)
+        if before is not None:
+            sys.modules["pymupdf"] = before
+
+
+GREY = "/BitsPerComponent 8 /ColorSpace /DeviceGray"
+INK = ("/BitsPerComponent 8 /ColorSpace [/Separation /Black /DeviceGray << /FunctionType 2 /Domain [0 1] /C0 [1] "
+       "/C1 [0] /N 1 >>]")
+
+
+def test_figure_overlap_tells_damaged_from_sound_pictures() -> None:
+    """A picture cut in half, or read as one plain grey, is named with its page. A sound picture is not blamed: not
+    for a broken colour profile, not for a damaged small picture on the page before, and a one-bit picture is read."""
+    import zlib
+    import numpy as np
+    fo = load_figure_overlap()
+    first, second, small = _tissue(6, 200, 200), _tissue(8, 200, 200), _tissue(9, 60, 60)
+    packed = zlib.compress(first.tobytes())
+    good = (200, 200, zlib.compress(second.tobytes()), GREY + " /Filter /FlateDecode")
+    half = (200, 200, packed[:len(packed) // 2], GREY + " /Filter /FlateDecode")
+    plain = (200, 200, bytes(40000), GREY)
+    profile = (200, 200, first.tobytes(), "/BitsPerComponent 8 /ColorSpace [/ICCBased 3 0 R]")
+    short, large_short = (60, 60, small.tobytes()[:900], GREY), (200, 200, first.tobytes()[:20000], GREY)
+    one_bit = (200, 200, np.packbits(first > 128, axis=1).tobytes(), "/ImageMask true /BitsPerComponent 1")
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        for reader in _figure_readers():
+            read = reader == "pymupdf"  # pymupdf gives what it could read of a cut picture, pypdf gives nothing
+            for name, pages, checked, damaged in (
+                    ("a picture cut in half", [[half], [good]], 1 + read, [1]),
+                    ("a plain picture", [[plain], [good]], 1, [1]),
+                    ("a broken colour profile", [[profile], [good]], 2, []),
+                    ("two damaged small pictures on page 1", [[short, short], [good]], 1, None),
+                    ("a small damaged picture before a large one", [[short], [large_short]], read, [2] if read else [1, 2]),
+                    ("a damaged picture before a good one on one page", [[half, good]], 1 + read, [1]),
+                    ("a one-bit picture", [[one_bit], [good]], 2, [])):
+                _raw_pdf(pdf, pages, b"x" * 200)
+                report = _figure_report(fo, pdf, reader, "--json", "--no-blots")
+                pages_named = report.get("unreadable_picture_pages", [])
+                if report["pictures_checked"] != checked or (2 in pages_named if damaged is None else pages_named != damaged):
+                    fail(f"{name} with {reader}: wanted {checked} checked and pages {damaged}, got "
+                         f"{report['pictures_checked']} and {pages_named}")
+
+
+def test_stored_pictures_are_read_as_drawn() -> None:
+    """Both scripts give the picture as the page shows it, with both readers: a one-bit picture black on white, a
+    picture stored as black ink not as a negative and without added noise, and see-through parts white."""
+    import zlib
+    import numpy as np
+    from PIL import Image
+    fo, pc = load_figure_overlap(), load_pixel_check()
+    first = _tissue(6, 200, 200)
+    jpeg = io.BytesIO()
+    Image.fromarray(first).save(jpeg, "JPEG", quality=97)
+    stored = np.asarray(Image.open(jpeg)).astype(int)
+    opacity = np.asarray(Image.fromarray(_tissue(9, 100, 100)).resize((200, 200), Image.NEAREST)).astype(float)
+    jpeg_2000 = io.BytesIO()
+    Image.fromarray(np.dstack([first] * 3 + [opacity.astype(np.uint8)])).save(jpeg_2000, "JPEG2000")
+    see_through = first.copy()
+    see_through[:60, :60] = 255
+    see_through[60:, 60:] = np.minimum(first[60:, 60:], 254)
+    pictures = {
+        "a one-bit picture": (np.packbits(first > 128, axis=1).tobytes(), "/ImageMask true /BitsPerComponent 1",
+                              np.where(first > 128, 255, 0)),
+        "a picture stored as black ink": ((255 - first).tobytes(), INK, first),
+        "a JPEG stored as black ink": (jpeg.getvalue(), INK + " /Filter /DCTDecode", 255 - stored),
+        "a JPEG stored as black ink, turned round": (jpeg.getvalue(), INK + " /Filter /DCTDecode /Decode [1 0]", stored),
+        "a picture with a soft mask": (first.tobytes(), GREY + " /SMask 15 0 R",
+                                       255 - (255 - first) * opacity / 255),
+        "a picture with a see-through ground": (see_through.tobytes(), GREY + " /Mask [255 255]", see_through),
+        "a JPEG 2000 picture with its own mask": (jpeg_2000.getvalue(), "/Filter /JPXDecode /SMaskInData 1",
+                                                  255 - (255 - first) * opacity / 255),
+        "a picture whose colour table is a text stored apart": (
+            first.tobytes(), "/BitsPerComponent 8 /ColorSpace [/Indexed /DeviceGray 255 20 0 R]", 255 - first.astype(int)),
+        "a JPEG whose keys are stored apart": (jpeg.getvalue(), "/BitsPerComponent 8 /ColorSpace 17 0 R "
+                                               "/Filter 18 0 R /Decode 19 0 R", 255 - stored),
+        "a picture stored as ink, not as a JPEG, turned round": (
+            zlib.compress(first.tobytes()), INK.replace("/Separation /Black", "/DeviceN [/Black]") + " /Filter /FlateDecode "
+            "/Decode [1 0]", first),
+        "the soft mask": (opacity.astype(np.uint8).tobytes(), GREY, opacity)}
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        apart = [INK[INK.index("["):].encode(), b"[/DCTDecode]", b"[0 1]", b"<%s>" % bytes(range(255, -1, -1)).hex().encode()]
+        _raw_pdf(pdf, [[(200, 200, data, more) for data, more, _ in pictures.values()]], shared=apart)
+        for reader in _figure_readers():
+            large, _, _, left_out = fo.pictures_in(pdf, reader)
+            read = dict(large)
+            if len(left_out["unreadable"]) != 2 * (reader == "pypdf"):  # the see-through ground and JPEG 2000 with pypdf
+                fail(f"these pictures are sound, {reader} names {len(left_out['unreadable'])}")
+            for place, (name, (_, _, drawn)) in enumerate(pictures.items(), 1):
+                with _only_reader(reader):
+                    part = pc.read_part(f"{pdf}:1:{place}")[1]
+                for script, grey in (("figure_overlap.py", read[f"page 1 picture {place}"]), ("pixel_check.py", part)):
+                    if np.abs(grey.astype(int) - drawn.astype(int)).max() > 2:
+                        fail(f"{script} with {reader} must read {name} as it is drawn")
+
+
+def test_figure_check_names_what_was_not_compared() -> None:
+    """Phase 6B, the README and Test 8b say what to do with skipped pictures, so that no gap reads as a clean result."""
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    for needed in ("open each page it names", "not compared"):
+        if needed not in phase:
+            fail(f"Phase 6B must contain {needed!r}")
+    template = critic[critic.index("### Short report (default)"):critic.index("### Full report")]
+    if "not compared" not in template[template.index("[Figure check:"):].split("\n")[0]:
+        fail("the Figure check line of the report must name the figures that were not compared")
+    for name in ("README.md", "TESTING.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        for key in ("`coverage`", "`small_picture_pages`", "`unreadable_picture_pages`"):
+            if key not in text:
+                fail(f"{name} must name the JSON key {key}")
+
+
+def test_figure_overlap_memory_does_not_grow_with_each_picture() -> None:
+    """A paper with many photos must fit in a small laptop: the pictures are compared one at a time. Before that,
+    these 4 photos needed 5.9 GB."""
+    import tracemalloc
+    fo = load_figure_overlap()
+    photos = [(f"Figure {n}", _tissue(300 + n, 480, 480)) for n in range(4)]
+    photos[3][1][100:260, 120:280] = photos[0][1][200:360, 40:200]
+    peaks = []
+    tracemalloc.start()
+    try:
+        for some in (photos[:1], photos):
+            tracemalloc.reset_peak()
+            before = tracemalloc.get_traced_memory()[0]
+            found = fo.find_repeats(some)
+            peaks.append((tracemalloc.get_traced_memory()[1] - before) / 2 ** 20)
+    finally:
+        tracemalloc.stop()
+    if len(found) != 1 or {found[0]["a"], found[0]["b"]} != {"Figure 0", "Figure 3"}:
+        fail(f"the copied part must still be found, got {found!r}")
+    # Under 100 MB for each extra photo keeps a paper with a dozen full-size photos below 1.5 GB.
+    if peaks[0] > 500 or peaks[1] - peaks[0] > 3 * 100:
+        fail(f"4 photos need {peaks[1]:.0f} MB and 1 photo {peaks[0]:.0f} MB: too much memory for each picture")
+
+
+def test_figure_overlap_text_lists_at_most_ten_candidates() -> None:
+    """A model reads the text output: at most ten candidates, largest first, and a count of the rest."""
+    import numpy as np
+    load_figure_overlap()
+    pymupdf = _pymupdf_for_test_pdfs()
+    figure = _tissue(40, 640, 640)
+    reused = []
+    for n in range(12):
+        size = 72 + 4 * n
+        y, x = 10 + 210 * (n // 4), 10 + 155 * (n % 4)
+        figure[y:y + size, x:x + size] = _tissue(100 + n, size, size)
+        other = _tissue(200 + n, 200, 200)
+        other[20:20 + size, 30:30 + size] = figure[y:y + size, x:x + size]
+        reused.append(other)
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        doc = pymupdf.open()
+        page = doc.new_page()
+        pix = pymupdf.Pixmap(pymupdf.csGRAY, 640, 640, np.ascontiguousarray(figure).tobytes(), False)
+        page.insert_image(pymupdf.Rect(36, 36, 556, 556), pixmap=pix)
+        for n, other in enumerate(reused):
+            if n % 4 == 0:
+                page = doc.new_page()
+            pix = pymupdf.Pixmap(pymupdf.csGRAY, 200, 200, np.ascontiguousarray(other).tobytes(), False)
+            left, top = 36 + 260 * (n % 2), 36 + 260 * (n % 4 // 2)
+            page.insert_image(pymupdf.Rect(left, top, left + 200, top + 200), pixmap=pix)
+        doc.save(pdf)
+        full = json.loads(run([sys.executable, FIGURE_SCRIPT, str(pdf), "--json"]).stdout)["findings"]
+        text = run([sys.executable, FIGURE_SCRIPT, str(pdf)]).stdout
+    if len(full) < 11:
+        fail(f"the test picture holds 12 repeats, the JSON lists only {len(full)}")
+    listed = re.findall(r"^(\d+)\. Page", text, re.M)
+    if len(listed) != 10:
+        fail(f"the text must list exactly ten candidates here, it lists {len(listed)}:\n{text}")
+    if f"{len(full) - 10} more" not in text:
+        fail(f"the text must say how many more candidates the JSON holds:\n{text}")
+    tiles = [f["tiles"] for f in full]
+    if tiles != sorted(tiles, reverse=True):
+        fail(f"candidates come largest first, got {tiles}")
+
+
+def _blot_strip(layout: int, texture: int | None = None, lanes: int = 4, h: int = 48, lane_w: int = 96,
+                light: int = 205):
+    """A western-blot strip: a grey film strip with soft dark bands, grain and a few specks. `layout` fixes where the
+    bands are and their shape; `texture` (default: the same) fixes grain, specks and how dark each band is."""
+    import numpy as np
+    shape_rng = np.random.default_rng(layout)
+    rng = np.random.default_rng(layout if texture is None else texture)
+    w = lanes * lane_w
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    picture = light + 5 * rng.standard_normal((h, w)) + 6 * np.sin(xx / w * rng.uniform(2, 5) + rng.uniform(0, 6))
+    for lane in range(lanes):
+        cx, cy = (lane + 0.5) * lane_w + shape_rng.uniform(-5, 5), h / 2 + shape_rng.uniform(-3, 3)
+        half_w, half_h = lane_w * shape_rng.uniform(0.33, 0.42), h * shape_rng.uniform(0.14, 0.2)
+        smile = shape_rng.uniform(-3, 3) * ((xx - cx) / half_w) ** 2
+        picture -= rng.uniform(70, 150) * np.exp(-np.abs((xx - cx) / half_w) ** 5 - ((yy - cy - smile) / half_h) ** 2)
+    for _ in range(6):
+        y, x = rng.integers(2, h - 3), rng.integers(2, w - 3)
+        picture[y - 1:y + 2, x - 1:x + 2] -= rng.uniform(30, 80)
+    return np.clip(picture, 0, 255).astype(np.uint8)
+
+
+def _glyphs(rng, h: int, w: int):
+    """Black text-like marks on white: sharp strokes, as in labels and lane names."""
+    import numpy as np
+    label = np.full((h, w), 255, np.uint8)
+    for x in range(2, w - 8, 9):
+        top = int(rng.integers(0, max(1, h // 4)))
+        label[top:h - 1 - int(rng.integers(0, max(1, h // 4))), x:x + int(rng.integers(2, 6))] = 0
+        label[top:top + 3, x:x + 7] = 0
+    return label
+
+
+def _blot_figure(strips, seed: int = 0, width: int | None = None):
+    """A blot figure: strips stacked on white paper, a protein name left of each, lane names under the stack.
+    Returns the picture and each strip's box [x0, y0, x1, y1]."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    width = width or max(s.shape[1] for s in strips) + 200
+    height = sum(s.shape[0] + 14 for s in strips) + 90
+    figure = np.full((height, width), 255, np.uint8)
+    boxes, y = [], 30
+    for strip in strips:
+        h, w = strip.shape
+        figure[y:y + h, 150:150 + w] = strip
+        figure[y + h // 2 - 9:y + h // 2 + 9, 20:120] = _glyphs(rng, 18, 100)
+        boxes.append([150, y, 150 + w, y + h])
+        y += h + 14
+    figure[y + 4:y + 24, 150:150 + max(s.shape[1] for s in strips)] = _glyphs(rng, 20, max(s.shape[1] for s in strips))
+    return figure, boxes
+
+
+def _blot_pair(found, labels, truth) -> dict:
+    """The one blot candidate that links `labels` with boxes over the true strips."""
+    hits = [f for f in found if {f["a"], f["b"]} == set(labels)
+            and _box_covers(f["box_a"], truth[f["a"]]) and _box_covers(f["box_b"], truth[f["b"]])]
+    if len(found) != 1 or len(hits) != 1:
+        fail(f"expected one blot candidate over the copied strips {truth!r}, got {found!r}")
+    if hits[0].get("kind") != "blot strip":
+        fail(f"a blot candidate must say kind 'blot strip', got {hits[0]!r}")
+    return hits[0]
+
+
+def test_figure_overlap_finds_a_copied_blot_strip() -> None:
+    """A blot strip of Figure 2 shown again in Figure 5: one blot candidate, both boxes on the strips, near 0."""
+    fo = load_figure_overlap()
+    first, boxes_1 = _blot_figure([_blot_strip(1), _blot_strip(3)], seed=1)
+    second, boxes_2 = _blot_figure([_blot_strip(5), _blot_strip(1)], seed=2)
+    found = fo.find_blot_repeats([("Figure 2", first), ("Figure 5", second)])
+    hit = _blot_pair(found, ("Figure 2", "Figure 5"), {"Figure 2": boxes_1[0], "Figure 5": boxes_2[1]})
+    if hit["difference"] > 0.05 or hit["turn"] != "not turned":
+        fail(f"an unchanged copy must differ by 0.05 or less and not be turned, got {hit!r}")
+
+
+def test_figure_overlap_finds_a_blot_strip_repeated_inside_one_picture() -> None:
+    """The same loading-control strip under two different blots of one figure (as in a stacked western blot)."""
+    fo = load_figure_overlap()
+    figure, boxes = _blot_figure([_blot_strip(7), _blot_strip(8), _blot_strip(9), _blot_strip(8)], seed=3)
+    found = fo.find_blot_repeats([("Figure 4", figure)])
+    hits = [f for f in found if f["a"] == f["b"] == "Figure 4"
+            and {_box_covers(f["box_a"], boxes[1]), _box_covers(f["box_b"], boxes[1])} == {True, False}
+            and {_box_covers(f["box_a"], boxes[3]), _box_covers(f["box_b"], boxes[3])} == {True, False}]
+    if len(found) != 1 or len(hits) != 1:
+        fail(f"expected the repeated strip of Figure 4 once, got {found!r}")
+
+
+def test_figure_overlap_finds_a_brighter_resized_blot_strip() -> None:
+    """A copy made brighter, with less contrast, and 4% larger is still found, with its size change."""
+    import numpy as np
+    fo = load_figure_overlap()
+    strip = _blot_strip(11)
+    changed = np.clip(0.8 * _enlarge(strip, 1.04).astype(float) + 45, 0, 255).astype(np.uint8)
+    first, boxes_1 = _blot_figure([strip, _blot_strip(12)], seed=4)
+    second, boxes_2 = _blot_figure([_blot_strip(13), changed], seed=5)
+    found = fo.find_blot_repeats([("Figure 1", first), ("Figure 3", second)])
+    hit = _blot_pair(found, ("Figure 1", "Figure 3"), {"Figure 1": boxes_1[0], "Figure 3": boxes_2[1]})
+    ratio = hit["scale"] if hit["a"] == "Figure 1" else 1 / hit["scale"]
+    if not 1.02 <= ratio <= 1.06:
+        fail(f"the copy is 1.04 times larger, the script says {ratio:.2f}")
+
+
+def test_figure_overlap_finds_a_flipped_blot_strip() -> None:
+    """A strip mirrored left-right, or flipped top-bottom, in another figure is found and the flip is named."""
+    fo = load_figure_overlap()
+    for flip, name in ((lambda s: s[:, ::-1], "mirrored left-right"), (lambda s: s[::-1, :], "mirrored top-bottom")):
+        strip = _blot_strip(21)
+        first, boxes_1 = _blot_figure([_blot_strip(22), strip], seed=6)
+        second, boxes_2 = _blot_figure([flip(strip).copy(), _blot_strip(23)], seed=7)
+        found = fo.find_blot_repeats([("Figure 6", first), ("Figure 7", second)])
+        hit = _blot_pair(found, ("Figure 6", "Figure 7"), {"Figure 6": boxes_1[1], "Figure 7": boxes_2[0]})
+        if hit["turn"] != name:
+            fail(f"expected a strip {name}, got {hit!r}")
+
+
+def test_figure_overlap_stays_quiet_on_different_blot_strips() -> None:
+    """Loading controls of different blots have bands in the same places; only the bands' darkness, grain and
+    specks differ. They are not a repeat, nor are strips with other band positions."""
+    fo = load_figure_overlap()
+    first, _ = _blot_figure([_blot_strip(31, texture=101), _blot_strip(32), _blot_strip(31, texture=102)], seed=8)
+    second, _ = _blot_figure([_blot_strip(31, texture=103), _blot_strip(33, lanes=6, lane_w=70)], seed=9)
+    found = fo.find_blot_repeats([("Figure 1", first), ("Figure 2", second)])
+    if found:
+        fail(f"different strips with the same band positions are not a repeat, got {found!r}")
+
+
+def test_figure_overlap_finds_no_blot_strip_without_blots() -> None:
+    """Tissue, a bar chart, the same lane-name labels in two figures (sharp, and blurred as in a low-resolution
+    figure) and a wide dark fluorescence picture shown twice: no blot candidate (the picture-part pass, not the
+    blot pass, handles repeated photos)."""
+    import numpy as np
+    fo = load_figure_overlap()
+    rng = np.random.default_rng(41)
+    labels = _glyphs(rng, 30, 420)
+    blurred = np.full((300, 520), 255, np.uint8)
+    for top, seed, blur in ((60, 40, 5), (200, 41, 9)):
+        glyphs = _glyphs(np.random.default_rng(seed), 40, 420).astype(np.float32)
+        blurred[top:top + 40, 40:460] = np.round(fo._blur(glyphs, blur)).astype(np.uint8)
+    chart = np.full((300, 400), 255, np.uint8)
+    chart[::30, :] = 120
+    for left, height in ((40, 150), (140, 220), (240, 90), (330, 180)):
+        chart[280 - height:280, left:left + 50] = 60
+    dark = (0.25 * _tissue(42, 120, 400)).astype(np.uint8)
+    one = np.full((420, 520), 255, np.uint8)
+    one[20:320, 20:420], one[350:380, 40:460] = _tissue(43, 300, 400), labels
+    two = np.full((420, 520), 255, np.uint8)
+    two[20:320, 60:460], two[350:380, 40:460] = chart, labels
+    found = fo.find_blot_repeats([("Figure 1", one), ("Figure 2", two), ("Figure 3", dark), ("Figure 4", dark.copy()),
+                                  ("Figure 5", blurred), ("Figure 6", blurred.copy())])
+    if found:
+        fail(f"pictures without blots must give no blot candidate, got {found!r}")
+
+
+def test_figure_overlap_finds_a_copied_blot_on_white_paper() -> None:
+    """Bands shown on white paper with no grey strip around them, copied to another figure, are found."""
+    import numpy as np
+    fo = load_figure_overlap()
+
+    def on_white(strip):
+        return np.clip(255 - 1.6 * (205 - strip.astype(float)), 0, 255).astype(np.uint8)
+
+    first, boxes_1 = _blot_figure([on_white(_blot_strip(51)), on_white(_blot_strip(52))], seed=10)
+    second, boxes_2 = _blot_figure([on_white(_blot_strip(51)), on_white(_blot_strip(53))], seed=11)
+    found = fo.find_blot_repeats([("Figure 2", first), ("Figure 3", second)])
+    _blot_pair(found, ("Figure 2", "Figure 3"), {"Figure 2": boxes_1[0], "Figure 3": boxes_2[0]})
+
+
+def test_figure_overlap_finds_a_blot_stored_as_its_own_picture() -> None:
+    """Older PDFs store each blot strip as its own picture: a strip picture shown twice is found."""
+    fo = load_figure_overlap()
+    strip = _blot_strip(61, h=56)
+    found = fo.find_blot_repeats([("page 3 picture 2", strip), ("page 3 picture 3", _blot_strip(62, h=56)),
+                                  ("page 5 picture 1", strip.copy())])
+    _blot_pair(found, ("page 3 picture 2", "page 5 picture 1"),
+               {"page 3 picture 2": [0, 0, strip.shape[1], strip.shape[0]],
+                "page 5 picture 1": [0, 0, strip.shape[1], strip.shape[0]]})
+
+
+def test_figure_overlap_survives_a_very_large_figure_and_a_thin_strip() -> None:
+    """A figure 18,000 pixels wide is shrunk about 11 times; a 14-pixel strip of a small picture shrunk to that
+    size is one row high. The check must go on and report, not stop with an error."""
+    import numpy as np
+    fo = load_figure_overlap()
+    wide = np.kron(_blot_strip(81, h=17, lane_w=375), np.ones((12, 12), np.uint8))
+    big = np.full((wide.shape[0] + 60, 18000), 255, np.uint8)
+    big[30:30 + wide.shape[0], :] = wide[:, :18000]
+    try:
+        found = fo.find_blot_repeats([("page 1 picture 1", big), ("page 2 picture 1", _blot_strip(82, h=14))])
+    except Exception as error:  # noqa: BLE001 - any error here is the failure under test
+        fail(f"a very large figure next to a thin strip must not stop the check: {type(error).__name__}: {error}")
+    if found:
+        fail(f"a one-row strip cannot be compared, so no candidate is expected, got {found!r}")
+
+
+def _side_by_side(left, right, seed: int):
+    """Two blot strips side by side in one row, a protein name on the left. Returns the picture and both boxes."""
+    import numpy as np
+    h = max(left.shape[0], right.shape[0])
+    figure = np.full((h + 120, left.shape[1] + right.shape[1] + 300), 255, np.uint8)
+    figure[40:40 + left.shape[0], 120:120 + left.shape[1]] = left
+    x = 120 + left.shape[1] + 60
+    figure[40:40 + right.shape[0], x:x + right.shape[1]] = right
+    figure[40 + h // 2 - 9:40 + h // 2 + 9, 10:110] = _glyphs(np.random.default_rng(seed), 18, 100)
+    return figure, [120, 40, 120 + left.shape[1], 40 + left.shape[0]], [x, 40, x + right.shape[1], 40 + right.shape[0]]
+
+
+def test_figure_overlap_keeps_swapped_blot_strips_apart() -> None:
+    """Two strips side by side in Figure 1 come back in the other order in Figure 2. Each copy is its own
+    candidate with boxes on the matching strips; one box around the whole row would hide which strip matches which."""
+    fo = load_figure_overlap()
+    first, left_1, right_1 = _side_by_side(_blot_strip(91), _blot_strip(92), seed=1)
+    second, left_2, right_2 = _side_by_side(_blot_strip(92), _blot_strip(91), seed=2)
+    found = fo.find_blot_repeats([("Figure 1", first), ("Figure 2", second)])
+    pairs = set()
+    for f in found:
+        in_a = [n for n, box in (("left", left_1), ("right", right_1)) if _box_covers(f["box_a"], box)]
+        in_b = [n for n, box in (("left", left_2), ("right", right_2)) if _box_covers(f["box_b"], box)]
+        if len(in_a) == 1 and len(in_b) == 1:
+            pairs.add((in_a[0], in_b[0]))
+    if len(found) != 2 or pairs != {("left", "right"), ("right", "left")}:
+        fail(f"expected two candidates, left with right and right with left, got {found!r}")
+
+
+def test_figure_overlap_reports_blot_strips_in_json_and_text() -> None:
+    """End to end: a strip on page 2 shown again on page 3. The JSON keeps its old keys and adds the blot
+    candidates; the text lists them as B1, B2; --no-blots switches the blot pass off."""
+    import numpy as np
+    load_figure_overlap()
+    pymupdf = _pymupdf_for_test_pdfs()
+    first, _ = _blot_figure([_blot_strip(71), _blot_strip(72)], seed=12)
+    second, _ = _blot_figure([_blot_strip(73), _blot_strip(71)], seed=13)
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        doc = pymupdf.open()
+        doc.new_page().insert_text((72, 72), "Methods text only")
+        for picture in (first, second):
+            pix = pymupdf.Pixmap(pymupdf.csGRAY, picture.shape[1], picture.shape[0],
+                                 np.ascontiguousarray(picture).tobytes(), False)
+            doc.new_page().insert_image(pymupdf.Rect(72, 72, 72 + picture.shape[1] / 2, 72 + picture.shape[0] / 2),
+                                        pixmap=pix)
+        doc.save(pdf)
+        report = json.loads(run([sys.executable, FIGURE_SCRIPT, str(pdf), "--json", "--crops",
+                                 str(pathlib.Path(tmp) / "crops")]).stdout)
+        for key in ("pdf", "pictures_checked", "skipped_small", "same_picture_object_on_two_pages", "findings", "limits"):
+            if key not in report:
+                fail(f"the JSON lost its key {key!r}")
+        blots = report.get("blot_findings")
+        if report.get("blot_check") != "on" or not blots or len(blots) != 1:
+            fail(f"expected the blot check on and one blot candidate, got {report!r}")
+        hit = blots[0]
+        if hit["kind"] != "blot strip" or sorted([hit["a"]["page"], hit["b"]["page"]]) != [2, 3]:
+            fail(f"the blot candidate must name kind and both pages, got {hit!r}")
+        if not hit.get("crop") or not pathlib.Path(hit["crop"]).exists():
+            fail("--crops must save the two strips side by side")
+        if report.get("blot_strips_checked", 0) < 4:
+            fail(f"four strips are in the PDF, the script compared {report.get('blot_strips_checked')}")
+        text = run([sys.executable, FIGURE_SCRIPT, str(pdf)]).stdout
+        if not re.search(r"^B1\. Page 2 picture 1 box .* page 3 picture 1 box", text, re.M) or "blot strip" not in text:
+            fail(f"the text must list the blot candidate as B1 with both pages:\n{text}")
+        off = json.loads(run([sys.executable, FIGURE_SCRIPT, str(pdf), "--json", "--no-blots"]).stdout)
+        if off.get("blot_check") != "off" or off.get("blot_findings"):
+            fail(f"--no-blots must switch the blot pass off, got {off!r}")
+
+
+def test_figure_overlap_names_the_blot_limits() -> None:
+    """The script, Phase 6B and the README say that blot strips are compared and what the blot pass misses."""
+    fo = load_figure_overlap()
+    if not any("blot" in line and "lane" in line for line in fo.LIMITS):
+        fail("the script's Limits must say what the blot pass misses (a single lane or band inside one strip)")
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for name, text in (("Phase 6B", phase), ("README", readme)):
+        if "blot strips" not in text or "single lane" not in text:
+            fail(f"{name} must say that blot strips are compared and that a single lane repeated inside a strip is missed")
+        if "skips plain bands such as western-blot lanes" in text:
+            fail(f"{name} still says that the check skips western-blot lanes")
+
+
+PIXEL_SCRIPT = "research-critic/scripts/pixel_check.py"
+
+
+def load_pixel_check():
+    try:
+        import numpy  # noqa: F401
+        import PIL  # noqa: F401
+    except ImportError as exc:
+        raise Skip(f"needs numpy and pillow ({exc})")
+    keep = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec = importlib.util.spec_from_file_location("pixel_check_under_test", ROOT / PIXEL_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+def _on_paper(strip, top: int, left: int):
+    """A strip on white paper, and its box [x0, y0, x1, y1] grown by 5 pixels: boxes are drawn by hand, not exactly."""
+    import numpy as np
+    page = np.full((strip.shape[0] + top + 20, strip.shape[1] + left + 20), 255, np.uint8)
+    page[top:top + strip.shape[0], left:left + strip.shape[1]] = strip
+    return page, [left - 5, top - 5, left + strip.shape[1] + 5, top + strip.shape[0] + 5]
+
+
+def _squeeze(picture, wide: float):
+    """The picture made narrower by `wide`, height kept, written here apart from the script."""
+    import numpy as np
+    w = picture.shape[1]
+    xs = np.linspace(0, w - 1, int(round(w * wide)))
+    return np.array([np.interp(xs, np.arange(w), row) for row in picture.astype(float)]).astype(np.uint8)
+
+
+def test_pixel_check_calls_a_changed_copy_the_same_picture() -> None:
+    """One strip shown twice. The copy is brighter, has less contrast, is 4 percent larger, sits elsewhere in its box
+    and has fresh grain on top, as after a new JPEG save. The check calls it the same picture."""
+    import numpy as np
+    pc = load_pixel_check()
+    strip = _blot_strip(31)
+    grain = np.random.default_rng(5).normal(0, 1.5, _enlarge(strip, 1.04).shape)
+    copy = np.clip(_enlarge(strip, 1.04).astype(float) * 0.8 + 40 + grain, 0, 255).astype(np.uint8)
+    first, box_a = _on_paper(strip, 20, 30)
+    second, box_b = _on_paper(copy, 12, 18)
+    result = pc.check(first, box_a, second, box_b)
+    if result["verdict"] != "same" or result["difference"] > pc.SAME:
+        fail(f"a changed copy of one strip must be called the same picture, got {result!r}")
+
+
+def test_pixel_check_calls_different_strips_different() -> None:
+    """Two strips with other bands are called different. Two strips with the same band layout but their own grain,
+    specks and band darkness, as two blots of one experiment, are never called the same picture."""
+    pc = load_pixel_check()
+    first, box_a = _on_paper(_blot_strip(31), 20, 30)
+    other, box_b = _on_paper(_blot_strip(32), 20, 30)
+    twin, box_c = _on_paper(_blot_strip(31, texture=77), 20, 30)
+    result = pc.check(first, box_a, other, box_b)
+    if result["verdict"] != "different" or result["difference"] < pc.DIFFERENT:
+        fail(f"two strips with other bands must be called different, got {result!r}")
+    result = pc.check(first, box_a, twin, box_c)
+    if result["verdict"] == "same":
+        fail(f"two blots with one band layout but their own grain must not be called the same picture, got {result!r}")
+
+
+def test_pixel_check_finds_a_mirrored_copy_and_names_the_turn() -> None:
+    """A copy mirrored left-right is the same picture, and the result says it was mirrored."""
+    pc = load_pixel_check()
+    strip = _blot_strip(33)
+    first, box_a = _on_paper(strip, 20, 30)
+    second, box_b = _on_paper(strip[:, ::-1], 20, 30)
+    result = pc.check(first, box_a, second, box_b)
+    if result["verdict"] != "same" or result["turn"] != "mirrored left-right":
+        fail(f"a mirrored copy must be the same picture, mirrored left-right, got {result!r}")
+
+
+def test_pixel_check_finds_a_copy_turned_90_degrees() -> None:
+    """A tissue field pasted after a quarter turn, with or without a mirror, as figure_overlap.py reports it: the check
+    calls it the same picture and names the turn from the first part to the second with figure_overlap.py's words."""
+    import numpy as np
+    pc = load_pixel_check()
+    for turn_copy, name in ((lambda part: np.rot90(part, 1), "turned 90 degrees to the left"),
+                            (lambda part: np.rot90(part, 3), "turned 90 degrees to the right"),
+                            (lambda part: part.T.copy(), "turned 90 degrees and mirrored"),
+                            (lambda part: np.rot90(part, 2).T.copy(), "turned 90 degrees the other way and mirrored")):
+        first, second = _tissue(11, 260, 300), _tissue(12, 280, 260)
+        second[60:220, 40:200] = turn_copy(first[50:210, 100:260])
+        result = pc.check(first, [100, 50, 260, 210], second, [37, 57, 203, 223])
+        if result["verdict"] != "same" or result["turn"] != name:
+            fail(f"a copy {name} must be the same picture, {name}, got {result!r}")
+
+
+def test_pixel_check_fits_a_copy_printed_narrower() -> None:
+    """A copy printed 20 percent narrower, height kept, is the same picture; the result says the second part was
+    widened by about 1.25 to fit the first."""
+    pc = load_pixel_check()
+    strip = _blot_strip(34)
+    first, box_a = _on_paper(strip, 20, 30)
+    second, box_b = _on_paper(_squeeze(strip, 0.8), 20, 30)
+    result = pc.check(first, box_a, second, box_b)
+    wide, high = result["second_resized"]
+    if result["verdict"] != "same" or abs(wide - 1.25) > 0.08 or abs(high - 1.0) > 0.08:
+        fail(f"a copy printed 20 percent narrower must be the same picture, widened about 1.25, got {result!r}")
+
+
+def test_pixel_check_does_not_call_a_faint_different_strip_the_same() -> None:
+    """Contrast does not decide. Two different strips stay apart when one is printed faint (15 percent of its
+    contrast), in either order, and when both are."""
+    import numpy as np
+    pc = load_pixel_check()
+
+    def faint(strip):
+        strip = strip.astype(float)
+        return np.clip(strip.mean() + (strip - strip.mean()) * 0.15, 0, 255).astype(np.uint8)
+
+    first, box_a = _on_paper(faint(_blot_strip(31)), 20, 30)
+    other, box_b = _on_paper(_blot_strip(32), 20, 30)
+    both, box_c = _on_paper(faint(_blot_strip(32)), 20, 30)
+    for result in (pc.check(first, box_a, other, box_b), pc.check(other, box_b, first, box_a),
+                   pc.check(first, box_a, both, box_c)):
+        if result["verdict"] == "same":
+            fail(f"a faint strip and a different strip must not be called the same picture, got {result!r}")
+
+
+def test_pixel_check_says_unsure_on_a_faint_part() -> None:
+    """In a faint part (a spread under 15 grey levels) noise decides the number, so the check gives the number but
+    no "same" and no "different": not for a copy, not for a different strip, whichever of the two parts is faint."""
+    import numpy as np
+    pc = load_pixel_check()
+
+    def printed(strip, spread, noise_seed):
+        strip = strip.astype(float)
+        noise = np.random.default_rng(noise_seed).normal(0, 1.5, strip.shape)
+        return np.clip(235 + (strip - strip.mean()) * spread / strip.std() + noise, 0, 255).astype(np.uint8)
+
+    faint, box_a = _on_paper(printed(_blot_strip(31), 8, 1), 20, 30)
+    faint_copy, box_b = _on_paper(printed(_blot_strip(31), 8, 2), 20, 30)
+    faint_other, box_c = _on_paper(printed(_blot_strip(32), 8, 3), 20, 30)
+    strong, box_d = _on_paper(_blot_strip(31), 20, 30)
+    for name, result in (("two faint copies", pc.check(faint, box_a, faint_copy, box_b)),
+                         ("two faint different strips", pc.check(faint, box_a, faint_other, box_c)),
+                         ("a faint and a strong copy", pc.check(faint, box_a, strong, box_d)),
+                         ("a strong and a faint different strip", pc.check(strong, box_d, faint_other, box_c))):
+        if result["verdict"] != "unsure" or "faint" not in result["meaning"] or result["difference"] is None:
+            fail(f"{name}: a faint part must give a number, unsure and the reason, got {result!r}")
+
+
+def test_pixel_check_says_unsure_on_a_part_without_detail() -> None:
+    """Two nearly blank parts carry no detail to compare: the check says unsure, never same."""
+    import numpy as np
+    pc = load_pixel_check()
+    blank = np.full((80, 300), 250, np.uint8)
+    blank[40, 100] = 245
+    result = pc.check(blank, [10, 10, 290, 70], blank.copy(), [10, 10, 290, 70])
+    if result["verdict"] != "unsure":
+        fail(f"blank parts must give unsure, got {result!r}")
+
+
+def test_pixel_check_cli_reads_picture_files_and_saves_the_difference() -> None:
+    """End to end on two PNG files: --json prints the result and --out saves the first part, the second part and
+    their difference, one under the other."""
+    from PIL import Image
+    pc = load_pixel_check()
+    strip = _blot_strip(35)
+    first, box_a = _on_paper(strip, 20, 30)
+    second, box_b = _on_paper(strip, 25, 40)
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b, out = (pathlib.Path(tmp) / name for name in ("a.png", "b.png", "difference.png"))
+        Image.fromarray(first).save(a)
+        Image.fromarray(second).save(b)
+        done = run([sys.executable, PIXEL_SCRIPT, str(a), ",".join(map(str, box_a)), str(b),
+                    ",".join(map(str, box_b)), "--out", str(out), "--json"])
+        result = json.loads(done.stdout)
+        for key in ("difference", "verdict", "meaning", "turn", "second_resized", "shift", "compared", "first",
+                    "second", "limits"):
+            if key not in result:
+                fail(f"pixel_check --json must give {key!r}, got {sorted(result)!r}")
+        if result["verdict"] != "same" or result["difference"] > pc.SAME:
+            fail(f"the same strip in two files must be the same picture, got {result!r}")
+        if not out.exists() or Image.open(out).height < 3 * result["compared"][1]:
+            fail("--out must save the two parts and their difference, one under the other")
+
+
+def test_pixel_check_cli_names_the_turn_from_first_to_second() -> None:
+    """The text output says how the second part shows the first (turned 90 degrees to the left when the copy was
+    turned left) and that the second part was turned back before it was resized and shifted."""
+    import numpy as np
+    from PIL import Image
+    first, second = _tissue(11, 260, 300), _tissue(12, 280, 260)
+    second[60:220, 40:200] = np.rot90(first[50:210, 100:260], 1)
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b = pathlib.Path(tmp) / "a.png", pathlib.Path(tmp) / "b.png"
+        Image.fromarray(first).save(a)
+        Image.fromarray(second).save(b)
+        text = run([sys.executable, PIXEL_SCRIPT, str(a), "100,50,260,210", str(b), "37,57,203,223"]).stdout
+        if "shows the first part turned 90 degrees to the left" not in text or "after turning it back" not in text:
+            fail(f"the text must name the turn from the first part to the second and say it was turned back, got {text!r}")
+
+
+def test_pixel_check_reads_a_picture_stored_in_a_pdf() -> None:
+    """PAPER.pdf:PAGE:PICTURE reads a picture the PDF stores, numbered as figure_overlap.py numbers it, also one
+    under 100 pixels high, which figure_overlap.py skips."""
+    import numpy as np
+    load_pixel_check()
+    pymupdf = _pymupdf_for_test_pdfs()
+    strip = _blot_strip(36, h=40)
+    first, box_a = _on_paper(strip, 20, 30)
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        doc = pymupdf.open()
+        for pictures in (((_tissue(3, 200, 200), (72, 72, 272, 272)), (first, (72, 300, 472, 380))),
+                         ((strip, (72, 72, 472, 112)),)):
+            page = doc.new_page()
+            for picture, rect in pictures:
+                pix = pymupdf.Pixmap(pymupdf.csGRAY, picture.shape[1], picture.shape[0],
+                                     np.ascontiguousarray(picture).tobytes(), False)
+                page.insert_image(pymupdf.Rect(*rect), pixmap=pix)
+        doc.save(pdf)
+        done = run([sys.executable, PIXEL_SCRIPT, f"{pdf}:1:2", ",".join(map(str, box_a)), f"{pdf}:2:1",
+                    f"0,0,{strip.shape[1]},{strip.shape[0]}", "--json"])
+        result = json.loads(done.stdout)
+        if result["verdict"] != "same" or result["first"] != f"{pdf.name} page 1 picture 2":
+            fail(f"page 1 picture 2 and page 2 picture 1 hold the same strip, got {result!r}")
+
+
+def test_a_picture_that_is_not_read_as_drawn_is_never_same_or_different() -> None:
+    """Where a reader cannot give what the page shows (a picture, its mask or its table cut short, a mask, a table or a
+    kind of picture it does not apply), the word is "unsure". Two parts of one photo that share nothing on the page are
+    not "same"."""
+    import zlib
+    import numpy as np
+    from PIL import Image
+    pc = load_pixel_check()
+    first, other = _tissue(6, 200, 200), _tissue(9, 200, 200)
+    ground = np.where(other > 130, 255, 0).astype(np.uint8)
+    plain, seen = (200, 200, first.tobytes(), GREY), (200, 200, np.where(ground, first, 255).astype(np.uint8).tobytes(), GREY)
+    rgb = "/BitsPerComponent 8 /ColorSpace /DeviceRGB"
+    third = (200, 200, np.repeat(first[:, :, None], 3, axis=2).tobytes()[:40000], rgb)
+    table = "".join(f"{255 - level:02x}" for level in range(256))
+    indexed = "/BitsPerComponent 8 /ColorSpace [/Indexed /DeviceGray 255 "
+    jpeg, jpeg_2000, four = io.BytesIO(), io.BytesIO(), io.BytesIO()
+    Image.fromarray(first).save(jpeg, "JPEG", quality=97)
+    Image.fromarray(np.dstack([np.zeros_like(first)] * 3 + [first]), "CMYK").save(four, "JPEG", quality=97)
+    Image.fromarray(255 - first).save(jpeg_2000, "JPEG2000")
+    curved = (200, 200, np.round(255 * (1 - (first / 255) ** 3)).astype(np.uint8).tobytes(), GREY)
+    opacity = _tissue(9, 200, 200)
+    soft = (200, 200, np.round(255 - (255 - first) * (opacity / 255)).astype(np.uint8).tobytes(), GREY)
+    blended = np.round(first * (opacity / 255)).astype(np.uint8)
+    half_table = (200, 200, first.tobytes(), indexed + "7 0 R]")
+    bits = np.packbits(np.repeat(first > 128, 3, axis=1), axis=1).tobytes()
+    one_bit = np.packbits(first > 128, axis=1)
+    filtered = np.hstack([np.ones((200, 1), np.uint8), one_bit[:, :1], one_bit[:, 1:] - one_bit[:, :-1]])
+    black_white = (200, 200, np.where(first > 128, 255, 0).astype(np.uint8).tobytes(), GREY)
+    tiff, deep, deep_too = io.BytesIO(), io.BytesIO(), io.BytesIO()
+    Image.fromarray(first > 128).save(tiff, "TIFF", compression="group4", tiffinfo={278: 200})
+    strip = Image.open(tiff)
+    fax = tiff.getvalue()[strip.tag_v2[273][0]:][:strip.tag_v2[279][0]]
+    fax_keys = "/BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 200 /Rows 200"
+    for picture, file in ((first, deep), (other, deep_too)):  # two photos with one outline on black
+        Image.fromarray(np.where(ground, np.maximum(picture, 1), 0).astype(np.uint16) * 257).save(file, "JPEG2000")
+    grey = "".join(f"{level:02x}" * 3 for level in range(256))
+    curve = (200, 200, np.round(255 * (first / 255) ** (1 / 2.2)).astype(np.uint8).tobytes(), GREY)
+    cases = {
+        "two pictures with half of their grey table": (
+            [half_table, half_table, (1, 128, bytes(range(128)), GREY)], {"unsure"}, {"unsure"}),
+        "two pictures with half of a grey table written as hex": (
+            2 * [(200, 200, first.tobytes(), f"{indexed}<{table[:256]}>]")], {"unsure"}, {"unsure"}),
+        "two pictures with half of a grey table written as text": (
+            2 * [(200, 200, first.tobytes(), indexed + "(" + "".join(f"\\{level:03o}" for level in range(128)) + ")]")],
+            {"unsure"}, {"unsure"}),
+        "a JPEG that the page shows very faint": (
+            [(200, 200, jpeg.getvalue(), GREY + " /Filter /DCTDecode /Decode [0 .1]"), plain], {"unsure"}, {"unsure"}),
+        "a grey table read from its other end": (
+            [(200, 200, first.tobytes(), f"{indexed}<{table}>] /Decode [255 0]"), plain], {"same"}, {"unsure"}),
+        "a JPEG 2000 picture with a grey table": (
+            [(200, 200, jpeg_2000.getvalue(), f"{indexed}<{table}>] /Filter /JPXDecode"), plain], {"unsure"},
+            {"unsure", "code 2"}),
+        "a soft mask with 16 bits per pixel": (
+            [(200, 200, first.tobytes(), GREY + " /SMask 7 0 R"), soft,
+             (200, 200, (opacity.astype(">u2") * 257).tobytes(), GREY.replace("8", "16"))], {"same"}, {"unsure"}),
+        "a picture stored as already blended with its mask": (
+            [(200, 200, blended.tobytes(), GREY + " /SMask 7 0 R"), soft,
+             (200, 200, opacity.tobytes(), GREY + " /Matte [0]")], {"unsure"}, {"unsure"}),
+        "a colour picture with one bit for each colour": (
+            [(200, 200, bits, "/BitsPerComponent 1 /ColorSpace /DeviceRGB"),
+             black_white], {"same"}, {"unsure"}),
+        "a colour table under a soft mask": (
+            [(200, 200, first.tobytes(), f"/BitsPerComponent 8 /ColorSpace [/Indexed /DeviceRGB 255 <{grey}>] /SMask 7 0 R"),
+             soft, (200, 200, opacity.tobytes(), GREY)], {"same"}, {"unsure"}),
+        "a JPEG in print colours, turned round": (
+            [(200, 200, four.getvalue(), "/BitsPerComponent 8 /ColorSpace /DeviceCMYK /Filter /DCTDecode "
+              "/Decode [1 0 1 0 1 0 1 0]"), plain], {"same", "unsure", "different"}, {"unsure", "code 2"}),
+        "a photo in a colour space that is not known": (
+            [(200, 200, np.dstack([first] * 3).tobytes(), "/BitsPerComponent 8 /ColorSpace [/CalRGB << /WhitePoint "
+              "[0.95 1 1.09] >>]"), plain], {"same", "unsure", "different"}, {"unsure"}),
+        "a one-bit picture packed with a row filter": (
+            [(200, 200, zlib.compress(filtered.tobytes()), "/BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /FlateDecode "
+              "/DecodeParms << /Predictor 15 /Colors 1 /BitsPerComponent 1 /Columns 200 >>"), black_white],
+            {"same"}, {"unsure"}),
+        "a fax picture where black is 1": (
+            [(200, 200, fax, f"{fax_keys} /BlackIs1 true >>"), (200, 200, fax, f"{fax_keys} >>")], {"different"},
+            {"unsure"}),
+        "two JPEG 2000 pictures with 16 bits": (
+            [(200, 200, file.getvalue(), "/ColorSpace /DeviceGray /Filter /JPXDecode") for file in (deep, deep_too)],
+            {"different"}, {"unsure"}),
+        "a grey scale with its own brightness curve": (
+            [(200, 200, first.tobytes(), "/BitsPerComponent 8 /ColorSpace [/CalGray << /WhitePoint [0.95 1 1.09] >>]"),
+             curve], {"same"}, {"unsure"}),
+        "an ink that does not get darker in even steps": (
+            [(200, 200, first.tobytes(), INK.replace("/N 1", "/N 3")), curved], {"same"}, {"unsure"}),
+        "an ink that is not black": (
+            [(200, 200, (255 - first).tobytes(), INK.replace("/Black", "/Spot")), plain], {"same"}, {"unsure"}),
+        "two colour pictures with a third of their data": ([third, third], {"unsure"}, {"unsure"}),
+        "a photo whose soft mask is cut short": (
+            [(200, 200, first.tobytes(), GREY + " /SMask 7 0 R"), plain, (200, 200, ground.tobytes()[:20000], GREY)],
+            {"unsure"}, {"unsure", "code 2"}),
+        "one photo seen through two masks that share nothing": (
+            [(200, 200, first.tobytes(), GREY + " /SMask 7 0 R"), (200, 200, first.tobytes(), GREY + " /SMask 8 0 R"),
+             (200, 200, ground.tobytes(), GREY), (200, 200, (255 - ground).tobytes(), GREY)],
+            {"unsure", "different"}, {"unsure", "different"}),
+        "a black ground that is see-through": (
+            [(200, 200, np.where(ground, np.maximum(first, 1), 0).astype(np.uint8).tobytes(), GREY + " /Mask [0 0]"), seen],
+            {"same"}, {"unsure"}),
+        "a ground cut out by a one-bit mask": (
+            [(200, 200, first.tobytes(), GREY + " /Mask 7 0 R"), seen,
+             (200, 200, np.packbits(ground == 0, axis=1).tobytes(), "/ImageMask true /BitsPerComponent 1")],
+            {"same"}, {"unsure"}),
+        "a picture with 16 bits per pixel": (
+            [(200, 200, (first.astype(">u2") * 257).tobytes(), GREY.replace("8", "16")), plain], {"same"}, {"unsure"}),
+        "a grey table that runs backwards": (
+            [(200, 200, (255 - first).tobytes(), f"{indexed}<{table}>]"), plain], {"same"}, {"same"})}
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        for name, (pictures, *wanted) in cases.items():
+            _raw_pdf(pdf, [pictures])
+            for reader in _figure_readers():
+                printed = io.StringIO()
+                with _only_reader(reader), contextlib.redirect_stdout(printed), contextlib.redirect_stderr(io.StringIO()):
+                    code = pc.main([f"{pdf}:1:1", "60,60,120,120", f"{pdf}:1:2", "60,60,120,120", "--json"])
+                result = json.loads(printed.getvalue()) if code == 0 else {"verdict": f"code {code}", "difference": None}
+                if result["verdict"] not in wanted[reader == "pypdf"]:
+                    fail(f"{name} with {reader}: wanted {wanted[reader == 'pypdf']}, got {result['difference']} "
+                         f"{result['verdict']}")
+
+
+def test_figure_overlap_names_pictures_without_enough_detail() -> None:
+    """A picture too faint, too plain or too thin for the search was not compared: it does not count as checked and its
+    page is named. A blot strip counts as checked only when there was another strip to compare it with."""
+    fo = load_figure_overlap()
+    faint, thin = [_tissue(seed, 200, 200) // 16 + 115 for seed in (6, 9)], _tissue(2, 100, 2400)
+    good, strip, second = _tissue(8, 300, 300), _blot_strip(61, h=104, lane_w=400), _blot_strip(62, h=104, lane_w=400)
+    _pymupdf_for_test_pdfs()
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        for name, pages, options, checked, coverage, named in (
+                ("faint pictures", [faint[:1], faint[1:]], (), 0, "not_checked", [1, 2]),
+                ("a thin picture after a good one", [[good], [thin]], (), 1, "partial", [2]),
+                ("two blot strips", [[good], [strip], [second]], (), 3, None, None),
+                ("a blot strip alone", [[good], [strip]], (), 1, "partial", [2]),
+                ("two blot strips without the blot pass", [[good], [strip], [second]], ("--no-blots",), 1, "partial",
+                 [2, 3])):
+            _pdf_of_pictures(pdf, pages)
+            for reader in _figure_readers():
+                report = _figure_report(fo, pdf, reader, "--json", *options)
+                got = (report["pictures_checked"], report.get("coverage"), report.get("low_detail_picture_pages"))
+                if got != (checked, coverage, named):
+                    fail(f"{name} with {reader}: wanted {(checked, coverage, named)}, got {got}")
+                text = _figure_report(fo, pdf, reader, *options)
+                if bool(named) != bool(re.search(r"too little detail.*by eye.*page", text, re.I)):
+                    fail(f"{name} with {reader}: the text must name the page only when a picture was not searched:\n{text}")
+
+
+def test_figure_overlap_reads_what_the_page_draws() -> None:
+    """One picture drawn twice on one page is noted as reused, also inside a form (a group of drawings the page calls by
+    name), and only then. A picture written inside the page's text, and one the page asks for but the PDF does not hold,
+    are compared or named with their page."""
+    fo = load_figure_overlap()
+    first, half = _tissue(6, 200, 200), bytes([255] * 100 + [0] * 100) * 200
+    good = (200, 200, first.tobytes(), GREY)
+    masked = [(200, 200, first.tobytes(), f"{GREY} /SMask {number} 0 R") for number in (8, 9)]
+    masks, other = [half, half[::-1]], _tissue(9, 200, 200).tobytes()
+    masks = [b"<< /Type /XObject /Subtype /Image /Width 200 /Height 200 %s /Length 40000 >>\nstream\n%s\nendstream" % (
+        GREY.encode(), data) for data in masks]
+    beside = [masks[0].replace(half, other)]
+    once, twice = b"q 90 0 0 90 0 0 cm /I0 Do Q ", b"q 90 0 0 90 200 0 cm /I0 Do Q "
+    large, small = (b"q 90 0 0 90 300 0 cm BI /W %d /H %d /BPC 8 /CS /G /F /AHx ID %s> EI Q" % (
+        side, side, _tissue(8, side, side).tobytes().hex().encode()) for side in (120, 60))
+    full_size = large.replace(b"q 90 0 0 90 ", b"q 120 0 0 120 ")  # one pixel for each point of the page, as in a gradient
+    gradient = b"<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 300 300] /Extend [true true] /Function << /FunctionType 2 " \
+               b"/Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>"
+    shaded = b"<< /Type /XObject /Subtype /Form /BBox [0 0 600 800] /Resources << /Shading << /S %s >> >> /Length 116 >>" \
+             b"\nstream\n%s\nendstream" % (gradient, b"q 10 10 300 300 re W n /S sh Q q 400 400 30 30 re W n /S sh Q".ljust(116))
+
+    def form(content, names=b""):
+        return b"<< /Type /XObject /Subtype /Form /BBox [0 0 600 800] /Resources << /XObject << %s >> >> /Length %d >>" \
+               b"\nstream\n%s\nendstream" % (names, len(content), content)
+
+    again, lost, clean = [{"first_page": 1, "page": 1}], (1, "partial", [1], []), (1, None, None, None)
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        for name, drawing, more, shared, reused, wanted in (
+                ("a picture drawn once", once, b"", [], [], clean),
+                ("a picture drawn twice", once + twice, b"", [], again, clean),
+                ("a picture drawn twice, another of its size not", once + twice, b"/J 7 0 R", beside, again,
+                 (2, None, None, None)),
+                ("a picture with two names, drawn once", once, b"/B 5 0 R", [], [], clean),
+                ("a form with a picture, drawn twice", b"/F Do /F Do", b"/F 7 0 R", [form(once, b"/I0 5 0 R")], again, clean),
+                ("a form that calls itself", once + b"/F Do", b"/F 7 0 R", [form(b"/F Do", b"/F 7 0 R")], [], clean),
+                ("a large picture inside the text", once + large, b"", [], [],
+                 {"pymupdf": lost, "pypdf": (2, "partial", [1], [])}),
+                ("a picture inside the text beside two forms", once + large + b"/F Do /G Do", b"/F 7 0 R /G 8 0 R",
+                 [form(b"0 0 9 9 re f"), form(b"0 0 8 9 re f")], [], {"pymupdf": lost, "pypdf": (2, "partial", [1], [])}),
+                ("a small picture inside the text", once + small, b"", [], [], (1, "partial", [], [1])),
+                ("a picture inside the text beside two colour gradients", once + full_size + b"/F Do", b"/F 7 0 R", [shaded], [],
+                 {"pymupdf": lost, "pypdf": (2, "partial", [1], [])}),
+                ("two colour gradients", once + b"/F Do", b"/F 7 0 R", [shaded], [], clean),
+                ("a form with a small picture, drawn 3 times", once + 3 * b"/F Do ", b"/F 7 0 R", [form(small)], [],
+                 (1, "partial", [], [1])),
+                ("a picture drawn twice beside a damaged form", once + twice + b"/F Do", b"/F 7 0 R", [form(b"q ) Q")], again,
+                 {"pymupdf": clean, "pypdf": lost}),
+                ("a form that is damaged", once + b"/F Do", b"/F 7 0 R", [form(b"q ) Q")], [],
+                 {"pymupdf": clean, "pypdf": lost}),
+                ("a large picture inside a form's text", once + b"/F Do", b"/F 7 0 R", [form(large)], [], lost),
+                ("a small picture inside a form's text", once + b"/F Do", b"/F 7 0 R", [form(small)], [],
+                 (1, "partial", [], [1])),
+                ("a missing picture", once + b"q /Gone Do Q", b"", [], [], lost),
+                ("a missing picture in a form", once + b"/F Do", b"/F 7 0 R", [form(b"/Gone Do")], [], lost),
+                ("a name that points to nothing", once + b"/B Do", b"/B 35 0 R", [], [], lost),
+                ("no list of pictures", once, None, [], [], (0, "not_checked", [1], [])),
+                ("one photo under two masks", once + twice.replace(b"I0", b"I1"), b"", masks, [], (2, None, None, None))):
+            _raw_pdf(pdf, [masked if shared is masks else [good]], drawing=drawing, shared=shared, more_names=more or b"")
+            if more is None:
+                pdf.write_bytes(pdf.read_bytes().replace(b"/XObject << /I0 5 0 R  >>", b"/XObject null            "))
+            for reader in _figure_readers():
+                report = _figure_report(fo, pdf, reader, "--json")
+                got = (report["pictures_checked"], report.get("coverage"), report.get("unreadable_picture_pages"),
+                       report.get("small_picture_pages"))
+                if got != (wanted[reader] if isinstance(wanted, dict) else wanted):
+                    fail(f"{name} with {reader}: wanted {wanted}, got {got}")
+                if report["skipped_small"] != bool(report.get("small_picture_pages")):
+                    fail(f"{name} with {reader}: a small picture counts once, got {report['skipped_small']}")
+                if report["same_picture_object_on_two_pages"] != reused:
+                    fail(f"{name} with {reader}: wanted {reused}, got {report['same_picture_object_on_two_pages']}")
+                if reused and "drawn twice on page 1" not in _figure_report(fo, pdf, reader):
+                    fail(f"{name} with {reader}: the text must say that it is drawn twice on page 1")
+
+
+def test_figure_overlap_notes_a_reused_picture_only_where_it_is_drawn() -> None:
+    """The pages of a PDF often share one list of pictures. The note names the pages that draw the picture, not those that
+    only list it, and each reused picture gives a note of its own."""
+    fo = load_figure_overlap()
+    pictures = [(200, 200, _tissue(seed, 200, 200).tobytes(), GREY) for seed in (6, 9)]
+    a, b = b"q 90 0 0 90 0 0 cm /A Do Q ", b"q 90 0 0 90 200 0 cm /B Do Q "
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        for first, second, wanted in ((b"q Q", a + a, [(2, 2)]), (a, b, []), (a + b, a + b, [(1, 2), (1, 2)]),
+                                      (a, a + a, [(1, 2), (2, 2)]), (a, a + b"/C Do ", [(1, 2)])):
+            damaged = b"<< /Type /XObject /Subtype /Image /Width 200 /Height 200 /Filter /JPXDecode /Length 1 >>\nstream\nx\nendstream"
+            _raw_pdf(pdf, [pictures, []], profile=first, drawing=second, shared=[damaged],
+                     more_names=b"/A 5 0 R /B 6 0 R /C 9 0 R")
+            pdf.write_bytes(pdf.read_bytes().replace(b"/Contents 4 0 R", b"/Contents 3 0 R", 1))
+            for reader in _figure_readers():
+                _, _, reused, left_out = fo.pictures_in(pdf, reader)
+                if left_out["unreadable"] not in ([1], [1, 2]):  # pypdf before 7 does not tell that it is one picture
+                    fail(f"{reader} must name the damaged picture once for a page that lists it, got {left_out}")
+                notes = [(note["first_page"], note["page"]) for note in reused]
+                if notes != wanted:
+                    fail(f"page 1 draws {first!r} and page 2 {second!r}, {reader} notes {notes}, not {wanted}")
+
+
+def test_a_mask_of_another_shape_needs_little_memory() -> None:
+    """A tall thin picture under a wide thin mask: no array of height times width of the two (100 MB here)."""
+    import tracemalloc
+    import numpy as np
+    fo = load_figure_overlap()
+    tracemalloc.start()
+    try:
+        seen = fo._on_white(np.full((10000, 1), 40, np.uint8), np.full((1, 10000), 255, np.uint8))
+        peak = tracemalloc.get_traced_memory()[1] / 2 ** 20
+    finally:
+        tracemalloc.stop()
+    if seen.shape != (10000, 1) or seen.min() != 40 or seen.max() != 40 or peak > 10:
+        fail(f"the mask must be applied in little memory, got shape {seen.shape} and {peak:.0f} MB")
+
+
+def test_pixel_check_shows_no_copy_in_words_unless_the_word_is_same() -> None:
+    """After "different" the text may not say that one part shows the other: it names the best alignment it tried. The help
+    text holds the rule that "different" never closes a case."""
+    from PIL import Image
+    pc = load_pixel_check()
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b = pathlib.Path(tmp) / "a.png", pathlib.Path(tmp) / "b.png"
+        Image.fromarray(_tissue(6, 200, 200)).save(a)
+        Image.fromarray(_tissue(9, 200, 200)).save(b)
+        for second, word in ((a, "same"), (b, "different")):
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                pc.main([str(a), "30,30,170,170", str(second), "25,25,175,175"])
+            text = printed.getvalue()
+            if f"= {word}." not in text or ("shows the first part" in text) != (word == "same"):
+                fail(f"the text after {word!r} is wrong:\n{text[:600]}")
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed), contextlib.suppress(SystemExit):
+        pc.main(["--help"])
+    if "never closes a case" not in re.sub(r"\s+", " ", printed.getvalue()):
+        fail("the help text must say that different never closes a case")
+    for needed in ("one-bit picture", "damaged picture"):
+        if needed not in " ".join(pc.LIMITS):
+            fail(f"the limits must say what can go wrong when a {needed} is read from a PDF")
+
+
+def test_pixel_check_says_when_a_stored_picture_is_damaged() -> None:
+    """A half-read picture is named and always gives "unsure": two different pictures that lost the same part would
+    score "same". A blank one is refused. The JSON stays clean, and a page that cannot be listed gives a message."""
+    import zlib
+    import numpy as np
+    first, second = _tissue(6, 200, 200), _tissue(8, 200, 200)
+    cut = [zlib.compress(picture.tobytes()) for picture in (first, second)]
+    packed = GREY + " /Filter /FlateDecode"
+    good, half, other = (200, 200, cut[0], packed), (200, 200, cut[0][:len(cut[0]) // 4], packed), (
+        200, 200, cut[1][:len(cut[1]) // 4], packed)
+    broken = (200, 200, b"damaged", GREY + " /Filter /DCTDecode")
+    pc, reads = load_pixel_check(), _figure_readers()[0] == "pymupdf"
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "paper.pdf"
+        _raw_pdf(pdf, [[good, half, other, broken]])
+        for pair, verdict in (((1, 1), "same"), ((1, 2), "unsure"), ((2, 3), "unsure"), ((1, 4), None)):
+            done = subprocess.run([sys.executable, PIXEL_SCRIPT, f"{pdf}:1:{pair[0]}", "20,20,180,180",
+                                   f"{pdf}:1:{pair[1]}", "15,15,185,185", "--json"],
+                                  capture_output=True, text=True, cwd=ROOT)
+            if verdict is None or (verdict == "unsure" and not reads):
+                if done.returncode != 2 or done.stdout or "could not be read" not in done.stderr or "Traceback" in done.stderr:
+                    fail(f"pictures {pair} must be refused, got {done.returncode} {done.stdout[:200]!r} {done.stderr[-300:]!r}")
+                continue
+            result = json.loads(done.stdout)
+            if done.returncode != 0 or result["verdict"] != verdict:
+                fail(f"pictures {pair} must give {verdict}, got {result['difference']} {result['verdict']}")
+            if (verdict == "unsure") != (f"picture {pair[1]} could not be read in full" in result["meaning"]):
+                fail(f"the meaning must name picture {pair[1]} only when it is damaged, got {result['meaning']!r}")
+        if "pypdf" in _figure_readers():
+            _raw_pdf(pdf, [[good]], drawing=b"q 9 0 0 9 9 9 cm BI /W 9 /H 9 /BPC 8 /CS /G ID abc")
+            with _only_reader("pypdf"):
+                for number in (1, 2):  # the sound picture and the damaged one written inside the page
+                    try:
+                        _, read, odd = pc.read_part(f"{pdf}:1:{number}")
+                    except pc.BoxError:
+                        continue  # pypdf cannot list the pictures of this page: said in plain words
+                    if number == 2 and not odd or number == 1 and not np.array_equal(read, first):
+                        fail(f"picture {number} of a page with a damaged picture must be read right, marked or refused")
+
+
+def test_a_very_thin_picture_does_not_stop_the_search() -> None:
+    """A stored strip of 100 x 20000 pixels becomes 3 pixels high for the search: it is left out, the rest is searched."""
+    fo = load_figure_overlap()
+    first, second = _tissue(3, 260, 260), _tissue(4, 260, 260)
+    second[40:200, 50:210] = first[70:230, 30:190]
+    for shape in ((100, 20000), (20000, 100)):
+        found = fo.find_repeats([("Figure 1a", first), ("thin", _tissue(9, *shape)), ("Figure 1d", second)])
+        if [sorted((f["a"], f["b"])) for f in found] != [["Figure 1a", "Figure 1d"]]:
+            fail(f"a {shape} picture must not hide the repeat in Figure 1, got {found!r}")
+
+
+def test_pixel_check_keeps_the_grey_scale_of_a_file() -> None:
+    """A faint picture stays "unsure" in every file type: nothing stretches its greys first. A file whose grey scale is
+    not known (numbers below 0, or above 16 bits) is always "unsure"."""
+    pc = load_pixel_check()
+    import numpy as np
+    from PIL import Image
+    tissue = _tissue(5, 260, 260).astype(np.float32)
+    faint = 230 + (tissue - tissue.mean()) / tissue.std() * 7
+    cases = (("faint.png", faint.astype(np.uint8), "unsure"), ("faint-f.tif", faint, "unsure"),
+             ("faint-i.tif", faint.astype(np.int32), "unsure"), ("clear-f.tif", tissue, "same"),
+             ("clear-0-to-1.tif", tissue / 255, "same"), ("clear-i.tif", tissue.astype(np.int32), "same"),
+             ("clear-16-bit.tif", (tissue * 257).astype(np.int32), "same"), ("below-0.tif", tissue - 100, "unsure"),
+             ("above-16-bit.tif", tissue * 1000, "unsure"))
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, picture, verdict in cases:
+            path = pathlib.Path(tmp) / name
+            Image.fromarray(picture).save(path)
+            result = json.loads(run([sys.executable, PIXEL_SCRIPT, str(path), "40,40,200,200", str(path), "30,30,210,210",
+                                     "--json"]).stdout)
+            if result["verdict"] != verdict:
+                fail(f"{name} compared with itself must give {verdict}, got {result['difference']} {result['verdict']}")
+        if pc.read_part(str(pathlib.Path(tmp) / "clear-0-to-1.tif"))[1].max() < 200:
+            fail("a picture with greys from 0 to 1 must come out on the scale 0 to 255")
+
+
+def test_pixel_check_sees_transparent_parts_as_white() -> None:
+    """Two files with the same hidden pixels that show different halves do not show the same picture."""
+    pc = load_pixel_check()
+    import numpy as np
+    from PIL import Image
+    tissue, left = _tissue(6, 260, 260), np.zeros((260, 260), np.uint8)
+    left[:, :130] = 255
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b, whole = (pathlib.Path(tmp) / name for name in ("a.png", "b.png", "whole.png"))
+        for path, mask in ((a, left), (b, 255 - left), (whole, np.full_like(left, 255))):
+            Image.fromarray(np.dstack([tissue, tissue, tissue, mask])).save(path)
+        grey = Image.fromarray(np.dstack([tissue, left]))
+        grey.save(pathlib.Path(tmp) / "la.png")
+        palette = Image.fromarray(np.where(left, tissue // 2, 255).astype(np.uint8)).convert("P")
+        palette.save(pathlib.Path(tmp) / "p.png", transparency=255)
+        for name in ("a.png", "la.png", "p.png"):
+            read = pc.read_part(str(pathlib.Path(tmp) / name))[1]
+            if read[:, 131:].min() != 255 or read[:, :129].std() < 10:
+                fail(f"{name}: the transparent half must be read as white and the other half as it is")
+        if not np.array_equal(pc.read_part(str(whole))[1], tissue):
+            fail("a file without transparent parts must be read as before")
+        result = json.loads(run([sys.executable, PIXEL_SCRIPT, str(a), "40,40,220,220", str(b), "30,30,230,230", "--json"]).stdout)
+        if result["verdict"] == "same":
+            fail(f"different visible halves must not be the same picture, got {result['difference']} {result['verdict']}")
+
+
+def test_pixel_check_says_when_no_difference_picture_was_saved() -> None:
+    """With too little detail nothing is saved: the script says so, because an older file can lie at that place."""
+    load_pixel_check()
+    import numpy as np
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as tmp:
+        plain, out = pathlib.Path(tmp) / "plain.png", pathlib.Path(tmp) / "difference.png"
+        Image.fromarray(np.full((200, 200), 128, np.uint8)).save(plain)
+        done = subprocess.run([sys.executable, PIXEL_SCRIPT, str(plain), "20,20,180,180", str(plain), "all", "--out", str(out),
+                               "--json"], capture_output=True, text=True, cwd=ROOT)
+        if done.returncode != 0 or json.loads(done.stdout)["verdict"] != "unsure" or out.exists():
+            fail(f"a plain part must give unsure and no picture, got {done.returncode} {done.stdout[:200]!r}")
+        if "no difference picture was saved" not in done.stderr:
+            fail(f"the script must say that no difference picture was saved, got {done.stderr!r}")
+
+
+def test_the_figure_check_hands_every_message_to_the_reader() -> None:
+    """Phase 6B says what to do with each message of the script: a picture drawn twice, a page that is too early, and
+    pictures of an earlier run in the same folder."""
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    for needed in ("a new folder for each paper", "the same picture object is drawn", "read both legends", "look on the pages after it"):
+        if needed not in phase:
+            fail(f"Phase 6B must contain {needed!r}")
+    if "Read both legends" not in (ROOT / FIGURE_SCRIPT).read_text(encoding="utf-8"):
+        fail("the note on a picture drawn twice must tell the reader to read both legends")
+
+
+def test_only_a_missing_library_is_a_reason_to_skip() -> None:
+    """A test that needs a library this computer lacks prints SKIP. Any other import error is a failure."""
+    lacks = {"numpy", "PIL"}
+    find = lambda name: None if name in lacks else object()  # noqa: E731
+    for exc, expected in ((ModuleNotFoundError("x", name="numpy"), "numpy"), (ModuleNotFoundError("x", name="PIL.Image"), "PIL"),
+                          (ModuleNotFoundError("x", name="pypdf"), None), (ModuleNotFoundError("x", name="figure_overlap"), None),
+                          (ImportError("x"), None), (ValueError("x"), None)):
+        got = missing_library(exc, find)
+        if got != expected:
+            fail(f"{exc!r} of {getattr(exc, 'name', None)!r} must give {expected!r}, got {got!r}")
+
+
+def test_pixel_check_refuses_a_box_outside_the_picture() -> None:
+    """A box outside the picture stops with a plain message and exit code 2, not a Python error."""
+    from PIL import Image
+    load_pixel_check()
+    first, box_a = _on_paper(_blot_strip(37), 20, 30)
+    with tempfile.TemporaryDirectory() as tmp:
+        a = pathlib.Path(tmp) / "a.png"
+        Image.fromarray(first).save(a)
+        done = subprocess.run([sys.executable, PIXEL_SCRIPT, str(a), ",".join(map(str, box_a)), str(a),
+                               "5000,5000,5100,5050"], cwd=ROOT, capture_output=True, text=True)
+        if done.returncode != 2 or "box" not in done.stderr or "Traceback" in done.stderr:
+            fail(f"a box outside the picture must exit 2 with a message about the box, got {done.returncode} "
+                 f"{done.stderr!r}")
+
+
+def test_research_critic_has_a_doubt_step() -> None:
+    """Phase 6B, the README and TESTING.md describe the doubt step: largest original picture, pixel_check.py, its
+    three words with their limits, no tool that adds detail, and an open pair when a look and the word disagree."""
+    pc = load_pixel_check()
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    for needed in ("scripts/pixel_check.py", "largest", "adds detail", "unsure", f"{pc.SAME:g}", f"{pc.DIFFERENT:g}",
+                   "look and the word disagree, the pair stays open"):
+        if needed.lower() not in phase.lower():
+            fail(f"Phase 6B must describe the doubt step with {needed!r}")
+    for name in ("README.md", "TESTING.md"):
+        if "pixel_check.py" not in (ROOT / name).read_text(encoding="utf-8"):
+            fail(f"{name} must name pixel_check.py")
+
+
+def test_different_never_closes_a_case() -> None:
+    """On marked repeats of a public image set the check says "different" for 61 of 100 microscope pairs, so the word
+    may not drop a pair: the skill, the README, TESTING.md and the script's own output say so, and the report names
+    a pair that stays open."""
+    pc = load_pixel_check()
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    rule = '"different" never closes a case'
+    for name, text in (("Phase 6B", phase), ("README.md", (ROOT / "README.md").read_text(encoding="utf-8")),
+                       ("TESTING.md", (ROOT / "TESTING.md").read_text(encoding="utf-8")), ("pixel_check.py", pc.__doc__)):
+        if rule not in " ".join(text.lower().split()):
+            fail(f"{name} must say: {rule}")
+    for name, text in (("Phase 6B", phase), ("the limits of pixel_check.py", " ".join(pc.LIMITS))):
+        for number in ("224 of 370", "68 of 474"):
+            if number not in text:
+                fail(f"{name} must give the measured {number}")
+    if "the number decides" in phase.lower():
+        fail("Phase 6B must not let the number decide alone")
+    for needed in ("a pair you can neither drop nor confirm stays open", "drop it only when the legend", 'when the word is not "same" and',
+                   "a label, an arrow, other printed numbers", "nothing is found and no pair is open"):
+        if needed not in phase.lower():
+            fail(f"Phase 6B must say {needed!r}")
+    line = next(row for row in critic.splitlines() if row.startswith("[Figure check: "))
+    full = (ROOT / "research-critic" / "references" / "full-report-template.md").read_text(encoding="utf-8")
+    full = full[full.index("## Figure Check"):full.index("## Funding and Relationships")]
+    for name, text in (("the Figure check line", line), ("the Figure Check part of the full report", full)):
+        for needed in ("not settled", "only when no pair stays open", "not compared"):
+            if needed not in text:
+                fail(f"{name} must have {needed!r}, so a pair that stays open is not hidden")
+    first, box_a = _on_paper(_blot_strip(31), 20, 30)
+    other, box_b = _on_paper(_blot_strip(32), 20, 30)
+    result = pc.check(first, box_a, other, box_b)
+    if result["verdict"] != "different" or "does not rule out a copy" not in result["meaning"]:
+        fail(f"the meaning of different must say that it does not rule out a copy, got {result!r}")
+
+
 def test_iasella_example_interval() -> None:
     """The example's CI is the calculator's Welch interval, and its note states n per group, the method and df."""
     data = json.loads((ROOT / "examples" / "iasella-statistical-forensics-report-data.json").read_text(encoding="utf-8"))
@@ -3222,7 +4896,16 @@ def test_paper_fetch_redirect_stays_on_the_web() -> None:
         fail(f"a redirect to ftp:// must be refused with a clear error, got {refusal!r}")
 
 
+def test_every_test_is_in_the_list() -> None:
+    """A test that is written but missing from TESTS never runs, and nobody sees it."""
+    missing = [name for name, value in globals().items()
+               if name.startswith("test_") and callable(value) and value not in TESTS]
+    if missing:
+        fail(f"add to TESTS: {missing}")
+
+
 TESTS = [
+    test_every_test_is_in_the_list,
     test_required_skills_present,
     test_skill_frontmatter_validator,
     test_protocol_versions,
@@ -3320,6 +5003,69 @@ TESTS = [
     test_fixtures,
     test_iasella_golden_concepts,
     test_iasella_example_interval,
+    test_research_critic_has_a_figure_check,
+    test_figure_overlap_finds_a_crop_shown_again_at_another_magnification,
+    test_figure_overlap_finds_a_mirrored_copy,
+    test_figure_overlap_finds_a_copy_turned_90_degrees,
+    test_figure_overlap_finds_a_copy_turned_90_degrees_and_mirrored,
+    test_figure_overlap_finds_a_repeat_inside_one_picture,
+    test_figure_overlap_stays_quiet_on_different_pictures_and_charts,
+    test_figure_overlap_ignores_a_symmetric_object,
+    test_figure_overlap_stays_quiet_on_two_different_tissue_edges,
+    test_figure_overlap_finds_a_section_shown_again_on_an_empty_slide,
+    test_figure_overlap_drops_parts_alike_only_in_coarse_shape,
+    test_figure_overlap_scores_a_true_copy_near_one,
+    test_figure_overlap_marks_graphics_apart_from_photos,
+    test_figure_overlap_names_the_small_area_limit,
+    test_figure_overlap_reads_a_pdf_and_names_pages,
+    test_figure_overlap_says_when_no_picture_was_checked,
+    test_figure_overlap_names_the_pages_of_skipped_pictures,
+    test_figure_overlap_names_pictures_it_could_not_read,
+    test_figure_overlap_tells_damaged_from_sound_pictures,
+    test_stored_pictures_are_read_as_drawn,
+    test_figure_check_names_what_was_not_compared,
+    test_figure_overlap_memory_does_not_grow_with_each_picture,
+    test_figure_overlap_text_lists_at_most_ten_candidates,
+    test_figure_overlap_reads_a_pdf_with_pypdf_and_pillow,
+    test_figure_overlap_finds_a_copied_blot_strip,
+    test_figure_overlap_finds_a_blot_strip_repeated_inside_one_picture,
+    test_figure_overlap_finds_a_brighter_resized_blot_strip,
+    test_figure_overlap_finds_a_flipped_blot_strip,
+    test_figure_overlap_stays_quiet_on_different_blot_strips,
+    test_figure_overlap_finds_no_blot_strip_without_blots,
+    test_figure_overlap_finds_a_copied_blot_on_white_paper,
+    test_figure_overlap_finds_a_blot_stored_as_its_own_picture,
+    test_figure_overlap_survives_a_very_large_figure_and_a_thin_strip,
+    test_figure_overlap_keeps_swapped_blot_strips_apart,
+    test_figure_overlap_reports_blot_strips_in_json_and_text,
+    test_figure_overlap_names_the_blot_limits,
+    test_pixel_check_calls_a_changed_copy_the_same_picture,
+    test_pixel_check_calls_different_strips_different,
+    test_pixel_check_finds_a_mirrored_copy_and_names_the_turn,
+    test_pixel_check_finds_a_copy_turned_90_degrees,
+    test_pixel_check_fits_a_copy_printed_narrower,
+    test_pixel_check_does_not_call_a_faint_different_strip_the_same,
+    test_pixel_check_says_unsure_on_a_faint_part,
+    test_pixel_check_says_unsure_on_a_part_without_detail,
+    test_pixel_check_cli_reads_picture_files_and_saves_the_difference,
+    test_pixel_check_cli_names_the_turn_from_first_to_second,
+    test_pixel_check_reads_a_picture_stored_in_a_pdf,
+    test_pixel_check_says_when_a_stored_picture_is_damaged,
+    test_a_picture_that_is_not_read_as_drawn_is_never_same_or_different,
+    test_figure_overlap_names_pictures_without_enough_detail,
+    test_figure_overlap_reads_what_the_page_draws,
+    test_figure_overlap_notes_a_reused_picture_only_where_it_is_drawn,
+    test_a_mask_of_another_shape_needs_little_memory,
+    test_pixel_check_shows_no_copy_in_words_unless_the_word_is_same,
+    test_pixel_check_refuses_a_box_outside_the_picture,
+    test_a_very_thin_picture_does_not_stop_the_search,
+    test_pixel_check_keeps_the_grey_scale_of_a_file,
+    test_pixel_check_sees_transparent_parts_as_white,
+    test_pixel_check_says_when_no_difference_picture_was_saved,
+    test_the_figure_check_hands_every_message_to_the_reader,
+    test_only_a_missing_library_is_a_reason_to_skip,
+    test_research_critic_has_a_doubt_step,
+    test_different_never_closes_a_case,
 ]
 
 
@@ -3329,7 +5075,12 @@ def main() -> int:
         try:
             test()
             print(f"OK: {test.__name__}")
+        except Skip as why:
+            print(f"SKIP: {test.__name__}: {why}")
         except Exception as exc:  # noqa: BLE001 - smoke test should report all failures clearly
+            if missing_library(exc):
+                print(f"SKIP: {test.__name__}: needs {missing_library(exc)} ({exc})")
+                continue
             failed = True
             print(f"FAIL: {test.__name__}: {exc}", file=sys.stderr)
     return 1 if failed else 0
