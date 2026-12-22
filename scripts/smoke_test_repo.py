@@ -1605,25 +1605,33 @@ def test_figure_overlap_names_the_pages_of_skipped_pictures() -> None:
             text = _figure_report(fo, partly, reader)
             if not re.search(r"small pictures.*by eye.*pages 1, 3", text, re.I):
                 fail(f"with {reader} the text must send the reader to pages 1 and 3:\n{text}")
-            if "coverage" in _figure_report(fo, whole, reader, "--json") or "by eye." in _figure_report(fo, whole, reader):
+            text = _figure_report(fo, whole, reader)
+            if "coverage" in _figure_report(fo, whole, reader, "--json") or "small pictures" in text or "in full" in text:
                 fail(f"with {reader} a PDF whose pictures were all compared needs no coverage warning")
 
 
 def test_figure_overlap_names_pictures_it_could_not_read() -> None:
-    """A picture that cannot be opened was dropped without a word (seen with pypdf); the others are still compared."""
+    """A damaged picture is not a checked picture. pypdf dropped it without a word, pymupdf counted a black
+    picture as checked and printed its own error text before the JSON."""
     fo = load_figure_overlap()
-    if "pypdf" not in _figure_readers():
-        raise Skip("needs pypdf with pillow")
+    good = [_tissue(6, 300, 300), _tissue(8, 300, 300)]
     with tempfile.TemporaryDirectory() as tmp:
-        pdf = pathlib.Path(tmp) / "damaged.pdf"
-        _pdf_of_pictures(pdf, [[_tissue(6, 300, 300)], [_tissue(5, 300, 300), _tissue(8, 300, 300)]], broken=[(2, 1)])
-        report = _figure_report(fo, pdf, "pypdf", "--json")
-        if (report["pictures_checked"], report.get("skipped_unreadable"), report.get("coverage"),
-                report.get("unreadable_picture_pages")) != (2, 1, "partial", [2]):
-            fail(f"the report must name page 2 as the page of the unreadable picture, got {report!r}")
-        text = _figure_report(fo, pdf, "pypdf")
-        if "1 could not be read" not in text or not re.search(r"unreadable.*by eye.*page 2", text, re.I):
-            fail(f"the text must send the reader to page 2:\n{text}")
+        one, all_of_them = pathlib.Path(tmp) / "one.pdf", pathlib.Path(tmp) / "all.pdf"
+        _pdf_of_pictures(one, [good[:1], [_tissue(5, 300, 300), good[1]]], broken=[(2, 1)])
+        _pdf_of_pictures(all_of_them, [good[:1], good[1:]], broken=[(1, 1), (2, 1)])
+        for reader in _figure_readers():
+            for pdf, wanted in ((one, (2, 1, "partial", [2])), (all_of_them, (0, 2, "not_checked", [1, 2]))):
+                report = _figure_report(fo, pdf, reader, "--json")
+                got = (report["pictures_checked"], report.get("unreadable_pictures"), report.get("coverage"),
+                       report.get("unreadable_picture_pages"))
+                if got != wanted:
+                    fail(f"{pdf.name} with {reader}: wanted {wanted}, got {got}")
+            text = _figure_report(fo, one, reader)
+            if not re.search(r"1 .*could not be read in full.*by eye.*page 2", text, re.I):
+                fail(f"with {reader} the text must send the reader to page 2:\n{text}")
+        printed = run([sys.executable, FIGURE_SCRIPT, str(one), "--json"]).stdout
+        if not printed.startswith("{"):
+            fail(f"--json must print only JSON, got {printed[:120]!r}")
 
 
 def test_figure_check_names_what_was_not_compared() -> None:

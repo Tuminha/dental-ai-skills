@@ -41,7 +41,7 @@ MATCH = 0.90         # how alike two tiles must be (correlation)
 MIN_TILES = 10       # a candidate needs at least this many matching tiles
 SHOWN = 10           # the text output lists this many candidates; --json lists all
 TABLES, BITS, CAP = 8, 16, 200
-AT_ONCE = 100_000    # pairs of tiles compared in one go, to keep the memory low
+AT_ONCE = 100_000    # tiles, and pairs of tiles, handled in one go, to keep the memory low
 MIN_SIDE = 100
 TURNS = {0: "not turned", 1: "mirrored left-right", 2: "mirrored top-bottom", 3: "turned 180 degrees",
          4: "turned 90 degrees to the left", 5: "turned 90 degrees to the right", 6: "turned 90 degrees and mirrored",
@@ -79,6 +79,8 @@ LIMITS = ["very simple patterns (straight edges, lines, stripes, plain bands, ti
           "6 percent are missed",
           f"pictures smaller than {MIN_SIDE} px are skipped",
           "figures drawn as vector graphics (most charts) are not pictures and are not checked",
+          "a picture stored inside the text of a page can be missed, and when the pages of a PDF share one list of "
+          "pictures, the page named here can be too early",
           "no candidate does not prove that the figures are clean"]
 
 
@@ -177,6 +179,20 @@ def _tiles_at_size(picture, level: int):
     return tuple(np.concatenate(part) for part in zip(*parts))
 
 
+def _tile_blocks(norm):
+    """The tiles of every picture at every size, in blocks of about AT_ONCE tiles, so that only one block is in
+    memory at a time and many small pictures share one: (descriptors, picture, level, x, y)."""
+    parts, count = [], 0
+    for i, level in np.ndindex(len(norm), len(LEVELS)):
+        d, x, y = _tiles_at_size(norm[i][1], level)
+        parts.append((d, np.full(len(d), i), np.full(len(d), level), x, y))
+        count += len(d)
+        if count >= AT_ONCE or (i, level) == (len(norm) - 1, len(LEVELS) - 1):
+            block = tuple(np.concatenate(part) for part in zip(*parts))
+            parts, count = [], 0
+            yield block
+
+
 def find_repeats(pictures: list[tuple[str, "np.ndarray"]]) -> list[dict]:
     """Candidates of the same picture part shown twice. `pictures` is a list of (label, grey array).
 
@@ -209,15 +225,14 @@ def find_repeats(pictures: list[tuple[str, "np.ndarray"]]) -> list[dict]:
         return []
 
     # Candidate pairs by random projections (locality-sensitive hashing), then the exact likeness. The places a part
-    # can be found again are every picture at every size. Only one size of one picture is in memory at a time.
+    # can be found again are every picture at every size, one block of tiles after the other.
     planes = np.random.default_rng(20261219).standard_normal((TABLES, BITS, GRID * GRID)).astype(np.float32)
     qcode = [_codes(Q, table) for table in planes]
     seen = np.zeros((TABLES, 1 << BITS), np.int64)  # how many tiles had each code so far
     pairs = [np.zeros(0, np.int64) for _ in planes]  # query tile and found tile in one number
-    db_pic, db_level, db_x, db_y = [], [], [], []
+    places = []
     first = 0
-    for i, level in np.ndindex(len(norm), len(LEVELS)):
-        D, x, y = _tiles_at_size(norm[i][1], level)
+    for D, *place in _tile_blocks(norm):
         for n, table in enumerate(planes):
             dcode = _codes(D, table)
             here = np.bincount(dcode, minlength=1 << BITS)
@@ -232,12 +247,9 @@ def find_repeats(pictures: list[tuple[str, "np.ndarray"]]) -> list[dict]:
                 di = order[left[qi] + nth - (ends[qi] - count[qi])]
                 alike = np.einsum("ij,ij->i", Q[qi], D[di]) >= MATCH
                 pairs[n] = np.concatenate([pairs[n], (qi[alike] << 32) + first + di[alike]])
-        db_pic.append(np.full(len(D), i))
-        db_level.append(np.full(len(D), level))
-        db_x.append(x)
-        db_y.append(y)
+        places.append(place)
         first += len(D)
-    pic_of, level_of, dx_of, dy_of = map(np.concatenate, (db_pic, db_level, db_x, db_y))
+    pic_of, level_of, dx_of, dy_of = map(np.concatenate, zip(*places))
     pairs = np.unique(np.concatenate(pairs))
     qi, di = pairs >> 32, pairs & 0xFFFFFFFF
 
@@ -669,11 +681,16 @@ def reader_available():
 def pictures_in(pdf: pathlib.Path, reader: str | None = None):
     """Grey arrays of the pictures stored in the PDF, with their page. A picture object drawn on several
     pages is read once and listed in `reused`. The last value holds the page numbers of the pictures that were
-    left out, one per picture: {"small": [...], "unreadable": [...]}. `reader` is 'pymupdf' or 'pypdf'; by
+    left out, one per picture: {"small": [...], "unreadable": [...]}. "unreadable" also counts a picture that
+    could be read only in part; what was read of it is still compared. `reader` is 'pymupdf' or 'pypdf'; by
     default the first one installed."""
     if (reader or reader_available()) == "pypdf":
         return _pictures_pypdf(pdf)
     import pymupdf
+    # For most damaged pictures pymupdf gives a black or half-filled picture and a message, not an error. Its
+    # messages would also land in the --json output.
+    pymupdf.TOOLS.mupdf_display_errors(False)
+    pymupdf.TOOLS.mupdf_display_warnings(False)
     doc = pymupdf.open(pdf)
     pictures, info, reused, seen = [], {}, [], {}
     left_out = {"small": [], "unreadable": []}
@@ -684,6 +701,7 @@ def pictures_in(pdf: pathlib.Path, reader: str | None = None):
                 reused.append({"first_page": seen[xref], "page": page_number})
                 continue
             seen[xref] = page_number
+            pymupdf.TOOLS.reset_mupdf_warnings()
             try:
                 pix = pymupdf.Pixmap(doc, xref)
                 if pix.alpha:
@@ -700,9 +718,13 @@ def pictures_in(pdf: pathlib.Path, reader: str | None = None):
             if min(pix.width, pix.height) < MIN_SIDE:
                 left_out["small"].append(page_number)
                 continue
-            rows = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)
+            grey = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width].copy()
+            if pymupdf.TOOLS.mupdf_warnings():
+                left_out["unreadable"].append(page_number)
+                if grey.min() == grey.max():
+                    continue
             label = f"page {page_number} picture {index}"
-            pictures.append((label, rows[:, :pix.width].copy()))
+            pictures.append((label, grey))
             info[label] = {"page": page_number, "picture": index, "size": [pix.width, pix.height]}
     return pictures, info, reused, left_out
 
@@ -799,7 +821,7 @@ def main(argv=None) -> int:
             entry["crop"] = save_crops(args.crops, number, finding, arrays)
         findings.append(entry)
     report = {"pdf": str(args.pdf), "pictures_checked": len(pictures), "skipped_small": len(small),
-              "skipped_unreadable": len(unreadable), "same_picture_object_on_two_pages": reused,
+              "unreadable_pictures": len(unreadable), "same_picture_object_on_two_pages": reused,
               "findings": findings, "limits": LIMITS,
               "blot_check": "off" if args.no_blots else "on"}
     if not pictures or small or unreadable:
@@ -821,15 +843,15 @@ def main(argv=None) -> int:
     if args.json:
         print(json.dumps(report, indent=2))
         return 0
-    print(f"Figure overlap check: {len(pictures)} pictures checked, {len(small)} small ones skipped"
-          + (f", {len(unreadable)} could not be read." if unreadable else "."))
+    print(f"Figure overlap check: {len(pictures)} pictures checked, {len(small)} small ones skipped.")
     if not pictures:
         print("No picture was checked: compare the figures by eye and say so in the report.")
     if small:
         print(f"The small pictures were not compared. Look by eye for figure panels among them (many are logos, "
-              f"dates or pieces of a chart), first drawn on {_pages(small)}.")
+              f"dates or pieces of a chart), first listed on {_pages(small)}.")
     if unreadable:
-        print(f"The unreadable pictures were not compared. Look at them by eye on {_pages(unreadable)}.")
+        print(f"{len(unreadable)} picture{'s' * (len(unreadable) > 1)} could not be read in full. "
+              f"Compare every figure by eye on {_pages(unreadable)}.")
     if pictures:
         print(f"Candidates to look at by eye: {len(findings)}, photos first, most matching tiles first")
     for number, f in enumerate(findings[:SHOWN], 1):
