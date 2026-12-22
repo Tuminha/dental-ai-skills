@@ -99,6 +99,8 @@ LIMITS = [
     "Changes other than a shift, a resize (by up to about 9 percent, or to the size of the first box), a turn by 90 "
     "or 180 degrees, a mirror or flip and a straight brightness and contrast change raise the number: a turn by "
     "another angle, a curve, a filter.",
+    "A picture in a PDF is compared as it is stored. The page can cut off, cover or turn a part of it: check that both "
+    "boxes show what the page shows.",
     "A copy saved again with strong compression, or read from a small printed picture, scores higher than a clean "
     "copy: use the largest original picture you have.",
 ]
@@ -262,27 +264,16 @@ def check(first, box_a, second, box_b) -> dict:
     return align(a, b)[0]
 
 
-def _damaged(pymupdf) -> bool:
-    """True when pymupdf had a message since the last call that is not about a colour profile. For most damaged
-    pictures it gives a black or half-filled picture and a message, not an error. Reading the messages also clears
-    them, with one that MuPDF still holds back; reset_mupdf_warnings() leaves that one for the next picture."""
-    return any(line.strip() and not any(sound in line for sound in ("ICC", "lcms:", "cmsOpenProfile", "... repeated"))
-               for line in pymupdf.TOOLS.mupdf_warnings().splitlines())
-
-
-def _as_drawn(pymupdf, pix):
-    """Grey levels as the page shows them on white paper. pymupdf gives a picture stored as black ink as amounts of
-    ink, so as a negative, and it leaves see-through parts black."""
-    ink = pix.colorspace is not None and pix.colorspace.name.startswith(("Separation", "DeviceN"))
-    if pix.colorspace is not None and (ink or pix.n - pix.alpha != 1):
-        if pix.colorspace.n not in (1, 3):
-            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-        pix = pymupdf.Pixmap(pymupdf.csGRAY, pix)
-    values = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width * pix.n]
-    if not pix.alpha:
-        return values.copy()
-    white = 255 - values[:, pix.n - 1::pix.n]
-    return white if pix.colorspace is None else np.maximum(values[:, ::pix.n], white)
+def _figure_overlap():
+    """figure_overlap.py from this folder: both scripts read a stored picture with the same lines."""
+    import importlib.util
+    path = pathlib.Path(__file__).with_name("figure_overlap.py")
+    if not path.is_file():
+        raise BoxError("figure_overlap.py must be in the same folder to read a picture stored in a PDF")
+    spec = importlib.util.spec_from_file_location("figure_overlap", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _pdf_picture(pdf: pathlib.Path, page: int, index: int):
@@ -292,11 +283,12 @@ def _pdf_picture(pdf: pathlib.Path, page: int, index: int):
     grey, damaged = _stored_picture(pdf, page, index)
     if grey is None or grey.min() == grey.max():
         raise BoxError(f"{name} could not be read, or is one plain grey: use the journal's figure file")
-    return grey, damaged
+    return grey.astype(np.float32), damaged
 
 
 def _stored_picture(pdf: pathlib.Path, page: int, index: int):
     """(grey picture or None, whether it is damaged)."""
+    fo = _figure_overlap()
     try:
         import pymupdf
     except ImportError:
@@ -310,12 +302,7 @@ def _stored_picture(pdf: pathlib.Path, page: int, index: int):
         images = doc[page - 1].get_images(full=True)
         if not 1 <= index <= len(images):
             raise BoxError(f"page {page} of {pdf.name} stores {len(images)} pictures, not picture {index}")
-        _damaged(pymupdf)
-        try:
-            grey = _as_drawn(pymupdf, pymupdf.Pixmap(doc, images[index - 1][0])).astype(np.float32)
-        except Exception:  # noqa: BLE001 - pymupdf raises many kinds of error for a damaged picture
-            return None, True
-        return grey, _damaged(pymupdf)
+        return fo.grey_by_pymupdf(pymupdf, doc, images[index - 1])
     import pypdf
     pages = pypdf.PdfReader(str(pdf)).pages
     if not 1 <= page <= len(pages):
@@ -329,9 +316,10 @@ def _stored_picture(pdf: pathlib.Path, page: int, index: int):
     if not 1 <= index <= count:
         raise BoxError(f"page {page} of {pdf.name} stores {count} pictures, not picture {index}")
     try:
-        return np.asarray(images[index - 1].image.convert("L"), np.float32), False
+        picture = images[index - 1]
     except Exception:  # noqa: BLE001 - pypdf and pillow raise many kinds of error for a damaged picture
         return None, True
+    return fo.grey_by_pypdf(picture)
 
 
 def read_part(spec: str):
@@ -385,7 +373,7 @@ def save_difference(path: pathlib.Path, p, q, result: dict) -> None:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("first", help="picture file, or PAPER.pdf:PAGE:PICTURE")
     parser.add_argument("first_box", help="X0,Y0,X1,Y1 in pixels of that picture, or all")
     parser.add_argument("second", help="picture file, or PAPER.pdf:PAGE:PICTURE")
@@ -426,7 +414,9 @@ def main(argv=None) -> int:
         print(f"{label_a} {args.first_box} and {label_b} {args.second_box}: difference {result['difference']} of "
               f"255 = {result['verdict']}. {result['meaning']}")
         back = "" if result["turn"] == TURNS[0] else " after turning it back"
-        print(f"The second part shows the first part {result['turn']}. Second part resized{back} "
+        print(("The second part shows the first part " if result["verdict"] == "same" else
+               "The closest alignment tried, which is not a finding, has the second part ")
+              + f"{result['turn']}. Second part resized{back} "
               f"{result['second_resized'][0]} x wide and {result['second_resized'][1]} x high, shifted "
               f"{result['shift']}, compared {result['compared']} pixels.")
     print("Limits: " + " ".join(LIMITS))

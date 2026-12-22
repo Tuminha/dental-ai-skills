@@ -81,8 +81,10 @@ LIMITS = ["very simple patterns (straight edges, lines, stripes, plain bands, ti
           "figures drawn as vector graphics (most charts) are not pictures and are not checked",
           "a damaged picture can come out wrong without a message (a JPEG; with pypdf a fax picture too), so a checked "
           "picture was not always read right",
-          "a picture stored inside the text of a page can be missed, and when the pages of a PDF share one list of "
-          "pictures, the page named here can be too early",
+          "pictures are compared as they are stored: a part can be cut off, covered or turned on the page, and a "
+          "one-bit picture is taken as black on white. When the pages of a PDF share one list of pictures, the page "
+          "named here can be too early, and a stored picture can be one that no page shows. So find both parts on "
+          "the page before you keep a candidate",
           "no candidate does not prove that the figures are clean"]
 
 
@@ -592,7 +594,7 @@ def _strip_match(a, b):
 
 
 def _blot_pass(pictures):
-    """(number of blot strips, candidates). Each candidate: kind, a, b (labels), box_a, box_b (the matching parts,
+    """(labels of the pictures with a blot strip, one per strip; candidates). Each candidate: kind, a, b (labels), box_a, box_b (the matching parts,
     [x0, y0, x1, y1] in pixels of each picture), difference, turn (what was done to b to match a), scale (size of
     the part in b compared with a)."""
     if np is None:
@@ -642,7 +644,7 @@ def _blot_pass(pictures):
                 break
         else:
             kept.append(finding)
-    return len(strips), kept
+    return [label for label, *_ in strips], kept
 
 
 def _same_row(one, two) -> bool:
@@ -680,12 +682,12 @@ def reader_available():
         return None
 
 
-def _damaged(pymupdf) -> bool:
-    """True when pymupdf had a message since the last call that is not about a colour profile. For most damaged
-    pictures it gives a black or half-filled picture and a message, not an error. Reading the messages also clears
-    them, with one that MuPDF still holds back; reset_mupdf_warnings() leaves that one for the next picture."""
-    return any(line.strip() and not any(sound in line for sound in ("ICC", "lcms:", "cmsOpenProfile", "... repeated"))
-               for line in pymupdf.TOOLS.mupdf_warnings().splitlines())
+def _messages(pymupdf) -> list[str]:
+    """What pymupdf had to say since the last call, without messages about a colour profile. For most damaged pictures
+    it gives a black or half-filled picture and a message, not an error. Reading the messages also clears them, with
+    one that MuPDF still holds back; reset_mupdf_warnings() leaves that one for the next picture."""
+    return [line for line in pymupdf.TOOLS.mupdf_warnings().splitlines()
+            if line.strip() and not any(sound in line for sound in ("ICC", "lcms:", "cmsOpenProfile", "... repeated"))]
 
 
 def _as_drawn(pymupdf, pix):
@@ -703,88 +705,221 @@ def _as_drawn(pymupdf, pix):
     return white if pix.colorspace is None else np.maximum(values[:, ::pix.n], white)
 
 
+def _on_white(grey, opacity):
+    """The picture on white paper, seen through a mask of any size (0 = see-through, 255 = solid)."""
+    rows, columns = ((np.arange(side) + 0.5) * have / side for side, have in zip(grey.shape, opacity.shape))
+    opacity = opacity[rows.astype(int)][:, columns.astype(int)]
+    return np.round(255 - (255.0 - grey) * (opacity / 255.0)).astype(np.uint8)
+
+
+def grey_by_pymupdf(pymupdf, doc, row):
+    """(grey levels as the page shows them, or None when the picture cannot be read; whether it was read only in part)
+    for one row of page.get_images(full=True)."""
+    pymupdf.TOOLS.store_shrink(100)  # a picture that MuPDF still holds in memory gives no message about its damage
+    _messages(pymupdf)  # clears the messages of the picture before
+    try:
+        grey = _as_drawn(pymupdf, pymupdf.Pixmap(doc, row[0]))
+        if row[1]:
+            mask = pymupdf.Pixmap(doc, row[1])
+            opacity = _as_drawn(pymupdf, mask)
+            grey = _on_white(grey, 255 - opacity if mask.colorspace is None else opacity)  # a one-bit mask paints black
+    except Exception:  # noqa: BLE001 - pymupdf raises many kinds of error for a damaged picture
+        return None, True
+    return grey, bool(_messages(pymupdf))
+
+
+def _held(value):
+    """The value itself, where the PDF only points to the place that holds it."""
+    return value.get_object() if hasattr(value, "get_object") else value
+
+
+INKS = ("/Separation", "/DeviceN")  # colour spaces that store amounts of ink, so high is dark
+
+
+def _pypdf_space(space):
+    """(name, colour values per pixel) of a colour space in a PDF."""
+    space = _held(space)
+    name = _held(space[0]) if isinstance(space, list) else space
+    if name == "/ICCBased":
+        return name, _held(space[1])["/N"]
+    if name == "/DeviceN":
+        return name, len(_held(space[1]))
+    return name, {"/DeviceRGB": 3, "/CalRGB": 3, "/Lab": 3, "/DeviceCMYK": 4}.get(name, 1)
+
+
+def _pypdf_filter(stored):
+    """The last filter of a stored picture: how its pixels are packed."""
+    filters = _held(stored.get("/Filter"))
+    return _held(filters[-1]) if isinstance(filters, list) and filters else filters
+
+
+def _packed(stored) -> bool:
+    """True for a JPEG or a fax picture: its bytes are not one value after the other."""
+    return _pypdf_filter(stored) in ("/DCTDecode", "/JPXDecode", "/CCITTFaxDecode", "/JBIG2Decode")
+
+
+def _cut_short(stored) -> bool:
+    """True when the PDF holds fewer bytes than the picture has pixels. A JPEG or a fax picture has no such count."""
+    if _packed(stored):
+        return False
+    bits = 1 if _held(stored.get("/ImageMask")) == True else _held(stored.get("/BitsPerComponent", 8))  # noqa: E712 - pypdf's own type
+    row = (stored["/Width"] * bits * _pypdf_space(stored.get("/ColorSpace"))[1] + 7) // 8
+    return len(stored.get_data()) < row * stored["/Height"]
+
+
+def _through_grey_table(stored, table):
+    """A picture stored as places in a table of grey levels: pypdf gives the places, not the levels."""
+    levels = table.get_data() if hasattr(table, "get_data") else getattr(table, "original_bytes", table)
+    places = np.frombuffer(stored.get_data(), np.uint8)[:stored["/Width"] * stored["/Height"]]
+    return np.frombuffer(bytes(levels)[:256].ljust(256, b"\0"), np.uint8)[places].reshape(stored["/Height"], stored["/Width"])
+
+
+def grey_by_pypdf(picture):
+    """The same two values as grey_by_pymupdf, for one entry of pypdf's page.images. pypdf is quiet where it cannot give
+    what the page shows, so a picture cut short, one with a mask it does not apply, and one it logs a message about
+    all count as read only in part."""
+    import io
+    import logging
+    from PIL import Image
+    said = []
+    ear = logging.Handler()
+    ear.emit = said.append
+    log = logging.getLogger("pypdf")
+    before = log.propagate
+    log.addHandler(ear)
+    log.propagate = False  # pypdf's own words do not go to the screen
+    try:
+        ref = getattr(picture, "indirect_reference", None)
+        stored = ref.get_object() if ref is not None else {}
+        image = picture.image
+        opacity = np.asarray(image.getchannel("A")) if "A" in image.getbands() else None
+        grey = np.asarray(image.convert("L"), np.uint8)
+        doubt = False
+        if stored:
+            doubt = "/Mask" in stored or _cut_short(stored) or ("/SMask" in stored and _cut_short(stored["/SMask"]))
+            space = _held(stored.get("/ColorSpace"))
+            if _pypdf_space(space)[0] == "/Indexed" and _pypdf_space(space[1])[1] == 1:
+                if stored["/BitsPerComponent"] == 8 and _pypdf_space(space[1])[0] not in INKS:
+                    grey = _through_grey_table(stored, _held(space[3]))
+                else:
+                    doubt = True
+            # pypdf turns some pictures stored as ink round and others not, and saves a JPEG it turned round as a JPEG
+            # again, which adds noise. So the stored values are turned round here.
+            ink, bits, raw = _pypdf_space(space)[0] in INKS, _held(stored.get("/BitsPerComponent")), None
+            if _pypdf_filter(stored) == "/DCTDecode":
+                jpeg = Image.open(io.BytesIO(stored.get_data()))
+                raw = np.asarray(jpeg, np.uint8) if jpeg.mode == "L" else None
+            elif ink and bits == 8 and _pypdf_space(space)[1] == 1 and not _packed(stored):
+                raw = np.frombuffer(stored.get_data(), np.uint8)[:stored["/Width"] * stored["/Height"]].reshape(
+                    stored["/Height"], stored["/Width"])
+            if raw is not None:
+                turned_round = [_held(level) for level in _held(stored.get("/Decode", []))] == [1, 0]
+                grey = 255 - raw if ink != turned_round else raw
+            doubt = doubt or bits == 16 or (ink and raw is None)
+        if opacity is not None:
+            grey = _on_white(grey, opacity)
+    except Exception:  # noqa: BLE001 - pypdf and pillow raise many kinds of error for a damaged picture
+        return None, True
+    finally:
+        log.removeHandler(ear)
+        log.propagate = before
+    return grey.copy(), bool(doubt or said)
+
+
 def pictures_in(pdf: pathlib.Path, reader: str | None = None):
-    """Grey arrays of the pictures stored in the PDF, with their page. A picture object drawn on several
-    pages is read once and listed in `reused`. The last value holds the page numbers of the pictures that were
-    left out, one per picture: {"small": [...], "unreadable": [...]}. "unreadable" also counts a picture that
-    came out as one plain grey, and one that could be read only in part; pymupdf still gives what it could read of
-    it, and that is compared. `reader` is 'pymupdf' or 'pypdf'; by
-    default the first one installed."""
-    if (reader or reader_available()) == "pypdf":
-        return _pictures_pypdf(pdf)
+    """Grey arrays of the pictures stored in the PDF, with their page. A picture object drawn on several pages is read
+    once and listed in `reused`; so is a large one drawn twice on one page (first_page and page are the same then). The
+    last value holds the page numbers of the pictures that were left out, one per picture: {"small": [...],
+    "unreadable": [...]}. "unreadable" also counts a picture that came out as one plain grey, and one that could be read
+    only in part: what could be read of it is still compared. `reader` is 'pymupdf' or 'pypdf'; by default the first one
+    installed."""
+    pages = _pages_by_pypdf(pdf) if (reader or reader_available()) == "pypdf" else _pages_by_pymupdf(pdf)
+    pictures, info, reused, seen = [], {}, [], {}
+    left_out = {"small": [], "unreadable": []}
+    for page, (rows, not_listed) in enumerate(pages, 1):
+        left_out["unreadable"] += [page] * not_listed
+        for index, (key, times, read) in enumerate(rows, 1):
+            if key is not None and key in seen:
+                reused.append({"first_page": seen[key], "page": page})
+                continue
+            if key is not None:
+                seen[key] = page
+            grey, damaged = read()
+            if grey is None:
+                left_out["unreadable"].append(page)
+                continue
+            if min(grey.shape) < MIN_SIDE:
+                left_out["small"].append(page)
+                continue
+            if times > 1:
+                reused.append({"first_page": page, "page": page})
+            plain = grey.min() == grey.max()
+            if damaged or plain:
+                left_out["unreadable"].append(page)
+            if plain:
+                continue
+            label = f"page {page} picture {index}"
+            pictures.append((label, grey))
+            info[label] = {"page": page, "picture": index, "size": [grey.shape[1], grey.shape[0]]}
+    return pictures, info, reused, left_out
+
+
+def _pages_by_pymupdf(pdf):
+    """For each page: its pictures as (key, times drawn on this page, function that reads it), and how many large
+    pictures it draws that are not in its list (written inside the page's text, or missing in the PDF)."""
+    import collections
     import pymupdf
     # MuPDF's messages would land in the --json output.
     pymupdf.TOOLS.mupdf_display_errors(False)
     pymupdf.TOOLS.mupdf_display_warnings(False)
     doc = pymupdf.open(pdf)
-    pictures, info, reused, seen = [], {}, [], {}
-    left_out = {"small": [], "unreadable": []}
-    for page_number, page in enumerate(doc, 1):
-        for index, row in enumerate(page.get_images(full=True), 1):
-            xref = row[0]
-            if xref in seen:
-                reused.append({"first_page": seen[xref], "page": page_number})
-                continue
-            seen[xref] = page_number
-            _damaged(pymupdf)  # clears the messages of the picture before
-            try:
-                grey = _as_drawn(pymupdf, pymupdf.Pixmap(doc, xref))
-            except Exception:  # noqa: BLE001 - an unreadable picture is left out, the others are still checked
-                left_out["unreadable"].append(page_number)
-                continue
-            if min(grey.shape) < MIN_SIDE:
-                left_out["small"].append(page_number)
-                continue
-            plain = grey.min() == grey.max()
-            if _damaged(pymupdf) or plain:
-                left_out["unreadable"].append(page_number)
-            if plain:
-                continue
-            label = f"page {page_number} picture {index}"
-            pictures.append((label, grey))
-            info[label] = {"page": page_number, "picture": index, "size": [grey.shape[1], grey.shape[0]]}
-    return pictures, info, reused, left_out
+    for page in doc:
+        _messages(pymupdf)
+        try:
+            drawn = page.get_image_info(xrefs=True)
+        except Exception:  # noqa: BLE001 - the pictures in the page's list are still read
+            drawn = []
+        missing = sum("cannot find XObject" in line for line in _messages(pymupdf))
+        inside = sum(row["xref"] == 0 and min(row["width"], row["height"]) >= MIN_SIDE for row in drawn)
+        times = collections.Counter(row["xref"] for row in drawn)
+        yield [(row[0], times[row[0]], lambda row=row: grey_by_pymupdf(pymupdf, doc, row))
+               for row in page.get_images(full=True)], inside + missing
 
 
-def _pictures_pypdf(pdf: pathlib.Path):
+def _pages_by_pypdf(pdf):
+    """As _pages_by_pymupdf. pypdf lists the pictures written inside the page's text itself."""
+    import collections
     import pypdf
-    pictures, info, reused, seen = [], {}, [], {}
-    left_out = {"small": [], "unreadable": []}
-    for page_number, page in enumerate(pypdf.PdfReader(str(pdf)).pages, 1):
+    from pypdf.generic import ContentStream
+    reader = pypdf.PdfReader(str(pdf))
+    for page in reader.pages:
         try:
             images = page.images
-            count = len(images)
+            names = [str(name) for name in images.keys()]
+            content = page.get_contents()
+            times = collections.Counter(str(values[0]) for values, what in ContentStream(content, reader).operations
+                                        if what == b"Do" and values) if content is not None else {}
+            held = _held(page["/Resources"].get("/XObject", {})) if "/Resources" in page else {}
         except Exception:  # noqa: BLE001 - a page whose pictures cannot be listed counts as one unreadable picture
-            left_out["unreadable"].append(page_number)
+            yield [], 1
             continue
-        for index in range(1, count + 1):
+        rows = []
+        for place, name in enumerate(names):
             try:
-                image_file = images[index - 1]
-            except Exception:  # noqa: BLE001 - an unreadable picture is left out, the others are still checked
-                left_out["unreadable"].append(page_number)
-                continue
-            ref = getattr(image_file, "indirect_reference", None)
-            key = (ref.idnum, ref.generation) if ref is not None else None
-            if key is not None and key in seen:
-                reused.append({"first_page": seen[key], "page": page_number})
-                continue
-            if key is not None:
-                seen[key] = page_number
-            try:
-                grey = np.asarray(image_file.image.convert("L"), np.uint8)
-            except Exception:  # noqa: BLE001 - an unreadable picture is left out, the others are still checked
-                left_out["unreadable"].append(page_number)
-                continue
-            if min(grey.shape) < MIN_SIDE:
-                left_out["small"].append(page_number)
-                continue
-            if grey.min() == grey.max():
-                left_out["unreadable"].append(page_number)
-                continue
-            label = f"page {page_number} picture {index}"
-            pictures.append((label, grey.copy()))
-            info[label] = {"page": page_number, "picture": index, "size": [grey.shape[1], grey.shape[0]]}
-    return pictures, info, reused, left_out
+                ref = getattr(images[place], "indirect_reference", None)
+            except Exception:  # noqa: BLE001 - the picture is counted as unreadable when it is read
+                ref = None
+            rows.append(((ref.idnum, ref.generation) if ref is not None else None, times.get(name, 0),
+                         lambda images=images, place=place: _read_by_pypdf(images, place)))
+        yield rows, sum(name not in held for name in times)
+
+
+def _read_by_pypdf(images, place: int):
+    try:
+        picture = images[place]
+    except Exception:  # noqa: BLE001 - pypdf raises many kinds of error for a damaged picture
+        return None, True
+    return grey_by_pypdf(picture)
 
 
 def save_crops(folder: pathlib.Path, number: int, finding: dict, arrays: dict, name: str = "candidate") -> str:
@@ -817,6 +952,12 @@ def save_crops(folder: pathlib.Path, number: int, finding: dict, arrays: dict, n
     return str(path)
 
 
+def _low_detail(pictures) -> list[str]:
+    """Labels of the pictures too faint, too plain or too thin for the tile search: fewer tiles than a candidate needs."""
+    return [label for label, picture in pictures
+            if len(tiles(resize(picture, min(1.0, SIDE / max(picture.shape))), 2)[0]) < MIN_TILES]
+
+
 def _pages(numbers: list[int]) -> str:
     """'page 4' or 'pages 1, 3', each page once."""
     pages = sorted(set(numbers))
@@ -838,7 +979,8 @@ def main(argv=None) -> int:
     small, unreadable = left_out["small"], left_out["unreadable"]
     arrays = dict(pictures)
     findings = []
-    for number, finding in enumerate(find_repeats(pictures), 1):
+    find = find_repeats(pictures)
+    for number, finding in enumerate(find, 1):
         entry = {"a": {**info[finding["a"]], "box": finding["box_a"]},
                  "b": {**info[finding["b"]], "box": finding["box_b"]},
                  "tiles": finding["tiles"], "scale": finding["scale"], "turn": finding["turn"],
@@ -846,17 +988,21 @@ def main(argv=None) -> int:
         if args.crops:
             entry["crop"] = save_crops(args.crops, number, finding, arrays)
         findings.append(entry)
-    report = {"pdf": str(args.pdf), "pictures_checked": len(pictures), "skipped_small": len(small),
+    strips, found = ([], []) if args.no_blots else _blot_pass(pictures)
+    compared = set(strips) | {finding[side] for finding in find for side in ("a", "b")}
+    low = [info[label]["page"] for label in _low_detail(pictures) if label not in compared]
+    checked = len(pictures) - len(low)
+    report = {"pdf": str(args.pdf), "pictures_checked": checked, "skipped_small": len(small),
               "unreadable_pictures": len(unreadable), "same_picture_object_on_two_pages": reused,
               "findings": findings, "limits": LIMITS,
               "blot_check": "off" if args.no_blots else "on"}
-    if not pictures or small or unreadable:
-        report["coverage"] = "partial" if pictures else "not_checked"
+    if not checked or small or unreadable or low:
+        report["coverage"] = "partial" if checked else "not_checked"
         report["small_picture_pages"] = sorted(set(small))
         report["unreadable_picture_pages"] = sorted(set(unreadable))
+        report["low_detail_picture_pages"] = sorted(set(low))
     blots = []
     if not args.no_blots:
-        count, found = _blot_pass(pictures)
         for number, finding in enumerate(found, 1):
             entry = {"kind": finding["kind"], "a": {**info[finding["a"]], "box": finding["box_a"]},
                      "b": {**info[finding["b"]], "box": finding["box_b"]},
@@ -864,13 +1010,13 @@ def main(argv=None) -> int:
             if args.crops:
                 entry["crop"] = save_crops(args.crops, number, finding, arrays, name="blot-candidate")
             blots.append(entry)
-        report["blot_strips_checked"] = count
+        report["blot_strips_checked"] = len(strips)
         report["blot_findings"] = blots
     if args.json:
         print(json.dumps(report, indent=2))
         return 0
-    print(f"Figure overlap check: {len(pictures)} pictures checked, {len(small)} small ones skipped.")
-    if not pictures:
+    print(f"Figure overlap check: {checked} pictures checked, {len(small)} small ones skipped.")
+    if not checked:
         print("No picture was checked: compare the figures by eye and say so in the report.")
     if small:
         print(f"The small pictures were not compared. Look by eye for figure panels among them (many are logos, "
@@ -878,7 +1024,10 @@ def main(argv=None) -> int:
     if unreadable:
         print(f"{len(unreadable)} picture{'s' * (len(unreadable) > 1)} could not be read in full, or came out as one "
               f"plain grey. Compare every figure by eye on {_pages(unreadable)}.")
-    if pictures:
+    if low:
+        print(f"{len(low)} picture{'s' * (len(low) > 1)} had too little detail for the search (faint, plain or thin, such "
+              f"as a dark photo or a chart with few marks). Compare them by eye, first listed on {_pages(low)}.")
+    if checked:
         print(f"Candidates to look at by eye: {len(findings)}, photos first, most matching tiles first")
     for number, f in enumerate(findings[:SHOWN], 1):
         a, b = f["a"], f["b"]
@@ -893,7 +1042,7 @@ def main(argv=None) -> int:
         print(f"{len(findings) - SHOWN} more candidates with fewer matching tiles: run with --json to list them.")
     if args.no_blots:
         print("Blot strips: not compared (--no-blots).")
-    elif pictures:
+    elif checked:
         print(f"Blot strips: {report['blot_strips_checked']} found and compared with each other; "
               f"candidates to look at by eye: {len(blots)}, most alike first")
     for number, f in enumerate(blots[:SHOWN], 1):
@@ -907,7 +1056,9 @@ def main(argv=None) -> int:
     if len(blots) > SHOWN:
         print(f"{len(blots) - SHOWN} more blot candidates: run with --json to list them.")
     for row in reused:
-        print(f"Note: the same picture object is drawn on page {row['first_page']} and page {row['page']}.")
+        print("Note: the same picture object is drawn " + (
+            f"twice on page {row['page']}." if row["first_page"] == row["page"] else
+            f"on page {row['first_page']} and page {row['page']}."))
     print("Limits: " + "; ".join(LIMITS) + ".")
     return 0
 
