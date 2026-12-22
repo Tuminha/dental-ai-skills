@@ -1073,15 +1073,27 @@ def save_crops(folder: pathlib.Path, number: int, finding: dict, arrays: dict, n
         parts = [resize(p, height / p.shape[0])[:height] if p.size else np.zeros((height, 1)) for p in parts]
         gap = np.full((height, 12), 255, np.float32)
         joined = np.hstack([parts[0], gap, parts[1]])
-    joined = np.ascontiguousarray(np.clip(joined, 0, 255).astype(np.uint8))
-    path = folder / f"{name}-{number}.png"
+    return _save_png(np.clip(joined, 0, 255).astype(np.uint8), folder / f"{name}-{number}.png")
+
+
+def _save_png(picture: np.ndarray, path: pathlib.Path) -> str:
+    picture = np.ascontiguousarray(picture)
     try:
         from PIL import Image
-        Image.fromarray(joined).save(path)
+        Image.fromarray(picture).save(path)
     except ImportError:
         import pymupdf
-        pymupdf.Pixmap(pymupdf.csGRAY, joined.shape[1], joined.shape[0], joined.tobytes(), False).save(path)
+        pymupdf.Pixmap(pymupdf.csGRAY, picture.shape[1], picture.shape[0], picture.tobytes(), False).save(path)
     return str(path)
+
+
+def save_open_first(folder: pathlib.Path) -> str:
+    """A very small picture (a black cross) to open before the others. In some code environments an opened picture
+    comes back as text, about one token per character: the reader sees that here, before a large one fills its memory."""
+    folder.mkdir(parents=True, exist_ok=True)
+    cross = np.full((24, 24), 255, np.uint8)
+    cross[10:14, 4:20] = cross[4:20, 10:14] = 0
+    return _save_png(cross, folder / "open-first.png")
 
 
 def _low_detail(pictures) -> list[str]:
@@ -1105,8 +1117,10 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if np is None or reader_available() is None:
         print("figure_overlap: cannot run here: needs numpy, and pymupdf or pypdf with pillow. "
-              "Compare the figure panels by eye instead and say so in the report.", file=sys.stderr)
+              "Compare the figure panels by eye instead and say so in the report. Before you open a picture file, make "
+              "a very small picture and open that: if letters and digits come back, open no picture file.", file=sys.stderr)
         return 2
+    open_first = save_open_first(args.crops) if args.crops else None
     pictures, info, reused, left_out = pictures_in(args.pdf)
     small, unreadable = left_out["small"], left_out["unreadable"]
     arrays = dict(pictures)
@@ -1133,6 +1147,8 @@ def main(argv=None) -> int:
         report["small_picture_pages"] = sorted(set(small))
         report["unreadable_picture_pages"] = sorted(set(unreadable))
         report["low_detail_picture_pages"] = sorted(set(low))
+    if open_first:
+        report["open_first"] = open_first
     blots = []
     if not args.no_blots:
         for number, finding in enumerate(found, 1):
@@ -1147,6 +1163,10 @@ def main(argv=None) -> int:
     if args.json:
         print(json.dumps(report, indent=2))
         return 0
+    if open_first:
+        print(f"Before any other picture, open {open_first} (a black cross). If letters and digits come back instead of a "
+              "picture, open no picture file: you would not see it, and one can fill your memory. Compare on the pages of "
+              "the PDF you were given.")
     print(f"Figure overlap check: {checked} pictures checked, {len(small)} small ones skipped.")
     if not checked:
         print("No picture was checked: compare the figures by eye and say so in the report.")
