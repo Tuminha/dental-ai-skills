@@ -41,6 +41,7 @@ MATCH = 0.90         # how alike two tiles must be (correlation)
 MIN_TILES = 10       # a candidate needs at least this many matching tiles
 SHOWN = 10           # the text output lists this many candidates; --json lists all
 TABLES, BITS, CAP = 8, 16, 200
+AT_ONCE = 100_000    # pairs of tiles compared in one go, to keep the memory low
 MIN_SIDE = 100
 TURNS = {0: "not turned", 1: "mirrored left-right", 2: "mirrored top-bottom", 3: "turned 180 degrees",
          4: "turned 90 degrees to the left", 5: "turned 90 degrees to the right", 6: "turned 90 degrees and mirrored",
@@ -160,6 +161,22 @@ def box_before_turn(box, turn: int, h: int, w: int):
     return [x0, y0, x1, y1]
 
 
+def _codes(descriptors, table):
+    """The bucket of each tile in one hash table: tiles that look alike mostly share it."""
+    return ((descriptors @ table.T) > 0).astype(np.int64) @ (1 << np.arange(BITS)).astype(np.int64)
+
+
+def _tiles_at_size(picture, level: int):
+    """(descriptors, x, y) of the tiles of a picture at one of the LEVELS, x and y in pixels of the picture."""
+    scale, parts = LEVELS[level], []
+    sized = resize(picture, scale) if level else picture
+    # Every half block too: a copy rarely sits exactly on the block grid.
+    for ox, oy in ((0, 0), (HALF, 0), (0, HALF), (HALF, HALF)):
+        d, x, y = tiles(sized[oy:, ox:], 1)
+        parts.append((d, (x + ox) / scale, (y + oy) / scale))
+    return tuple(np.concatenate(part) for part in zip(*parts))
+
+
 def find_repeats(pictures: list[tuple[str, "np.ndarray"]]) -> list[dict]:
     """Candidates of the same picture part shown twice. `pictures` is a list of (label, grey array).
 
@@ -167,30 +184,15 @@ def find_repeats(pictures: list[tuple[str, "np.ndarray"]]) -> list[dict]:
     in pixels of the two arrays), turn, box_a and box_b ([x0, y0, x1, y1] in pixels of each array)."""
     if np is None:
         raise RuntimeError("numpy is needed")
+    if not pictures:
+        return []
     norm = []
     for label, picture in pictures:
         picture = np.asarray(picture, np.float32)
         factor = min(1.0, SIDE / max(picture.shape))
         norm.append((label, resize(picture, factor) if factor < 1 else picture, factor))
 
-    # Every picture at every size: the places a part can be found again.
-    db_d, db_pic, db_level, db_x, db_y = [], [], [], [], []
-    for i, (_, picture, _) in enumerate(norm):
-        for level, scale in enumerate(LEVELS):
-            sized = resize(picture, scale) if level else picture
-            # Every half block too: a copy rarely sits exactly on the block grid.
-            for ox, oy in ((0, 0), (HALF, 0), (0, HALF), (HALF, HALF)):
-                d, x, y = tiles(sized[oy:, ox:], 1)
-                db_d.append(d)
-                db_pic += [np.full(len(d), i)]
-                db_level += [np.full(len(d), level)]
-                db_x += [(x + ox) / scale]
-                db_y += [(y + oy) / scale]
-    D = np.concatenate(db_d)
-    pic_of, level_of = np.concatenate(db_pic), np.concatenate(db_level)
-    dx_of, dy_of = np.concatenate(db_x), np.concatenate(db_y)
-
-    # The parts to look for: every picture at its own size, in four turns.
+    # The parts to look for: every picture at its own size, in eight turns.
     q_d, q_pic, q_turn, q_x, q_y = [], [], [], [], []
     for i, (_, picture, _) in enumerate(norm):
         for turn in TURNS:
@@ -202,28 +204,42 @@ def find_repeats(pictures: list[tuple[str, "np.ndarray"]]) -> list[dict]:
             q_y += [y]
     Q = np.concatenate(q_d)
     qpic, qturn, qx, qy = map(np.concatenate, (q_pic, q_turn, q_x, q_y))
-    if not len(Q) or not len(D):
+    del q_d
+    if not len(Q):
         return []
 
-    # Candidate pairs by random projections (locality-sensitive hashing), then the exact likeness.
+    # Candidate pairs by random projections (locality-sensitive hashing), then the exact likeness. The places a part
+    # can be found again are every picture at every size. Only one size of one picture is in memory at a time.
     planes = np.random.default_rng(20261219).standard_normal((TABLES, BITS, GRID * GRID)).astype(np.float32)
-    weights = (1 << np.arange(BITS)).astype(np.int64)
-    pairs = []
-    for table in planes:
-        dcode = ((D @ table.T) > 0).astype(np.int64) @ weights
-        qcode = ((Q @ table.T) > 0).astype(np.int64) @ weights
-        order = np.argsort(dcode, kind="stable")
-        sorted_codes = dcode[order]
-        left = np.searchsorted(sorted_codes, qcode, "left")
-        count = np.searchsorted(sorted_codes, qcode, "right") - left
-        count[count > CAP] = 0  # a very common pattern says nothing
-        qi = np.repeat(np.arange(len(Q)), count)
-        start = np.repeat(left - np.concatenate([[0], np.cumsum(count)[:-1]]), count)
-        di = order[start + np.arange(count.sum())]
-        alike = np.einsum("ij,ij->i", Q[qi], D[di]) >= MATCH
-        pairs.append(np.stack([qi[alike], di[alike]], 1))
-    pairs = np.unique(np.concatenate(pairs), axis=0)
-    qi, di = pairs[:, 0], pairs[:, 1]
+    qcode = [_codes(Q, table) for table in planes]
+    seen = np.zeros((TABLES, 1 << BITS), np.int64)  # how many tiles had each code so far
+    pairs = [np.zeros(0, np.int64) for _ in planes]  # query tile and found tile in one number
+    db_pic, db_level, db_x, db_y = [], [], [], []
+    first = 0
+    for i, level in np.ndindex(len(norm), len(LEVELS)):
+        D, x, y = _tiles_at_size(norm[i][1], level)
+        for n, table in enumerate(planes):
+            dcode = _codes(D, table)
+            here = np.bincount(dcode, minlength=1 << BITS)
+            seen[n] += here
+            common = seen[n][qcode[n]] > CAP  # a very common pattern says nothing
+            pairs[n] = pairs[n][~common[pairs[n] >> 32]]
+            count = np.where(common, 0, here[qcode[n]])
+            order, left, ends = np.argsort(dcode, kind="stable"), (np.cumsum(here) - here)[qcode[n]], np.cumsum(count)
+            for low in range(0, int(ends[-1]), AT_ONCE):
+                nth = np.arange(low, min(low + AT_ONCE, int(ends[-1])))
+                qi = np.searchsorted(ends, nth, "right")
+                di = order[left[qi] + nth - (ends[qi] - count[qi])]
+                alike = np.einsum("ij,ij->i", Q[qi], D[di]) >= MATCH
+                pairs[n] = np.concatenate([pairs[n], (qi[alike] << 32) + first + di[alike]])
+        db_pic.append(np.full(len(D), i))
+        db_level.append(np.full(len(D), level))
+        db_x.append(x)
+        db_y.append(y)
+        first += len(D)
+    pic_of, level_of, dx_of, dy_of = map(np.concatenate, (db_pic, db_level, db_x, db_y))
+    pairs = np.unique(np.concatenate(pairs))
+    qi, di = pairs >> 32, pairs & 0xFFFFFFFF
 
     # Where each match puts the query tile in the other picture.
     scale = 1 / np.array(LEVELS)[level_of[di]]
@@ -652,13 +668,15 @@ def reader_available():
 
 def pictures_in(pdf: pathlib.Path, reader: str | None = None):
     """Grey arrays of the pictures stored in the PDF, with their page. A picture object drawn on several
-    pages is read once and listed in `reused`. `reader` is 'pymupdf' or 'pypdf'; by default the first
-    one installed."""
+    pages is read once and listed in `reused`. The last value holds the page numbers of the pictures that were
+    left out, one per picture: {"small": [...], "unreadable": [...]}. `reader` is 'pymupdf' or 'pypdf'; by
+    default the first one installed."""
     if (reader or reader_available()) == "pypdf":
         return _pictures_pypdf(pdf)
     import pymupdf
     doc = pymupdf.open(pdf)
-    pictures, info, reused, small, seen = [], {}, [], 0, {}
+    pictures, info, reused, seen = [], {}, [], {}
+    left_out = {"small": [], "unreadable": []}
     for page_number, page in enumerate(doc, 1):
         for index, row in enumerate(page.get_images(full=True), 1):
             xref = row[0]
@@ -676,25 +694,28 @@ def pictures_in(pdf: pathlib.Path, reader: str | None = None):
                     if pix.colorspace.n not in (1, 3):
                         pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
                     pix = pymupdf.Pixmap(pymupdf.csGRAY, pix)
-            except Exception:  # noqa: BLE001 - an unreadable picture is skipped, the others are still checked
+            except Exception:  # noqa: BLE001 - an unreadable picture is left out, the others are still checked
+                left_out["unreadable"].append(page_number)
                 continue
             if min(pix.width, pix.height) < MIN_SIDE:
-                small += 1
+                left_out["small"].append(page_number)
                 continue
             rows = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)
             label = f"page {page_number} picture {index}"
             pictures.append((label, rows[:, :pix.width].copy()))
             info[label] = {"page": page_number, "picture": index, "size": [pix.width, pix.height]}
-    return pictures, info, reused, small
+    return pictures, info, reused, left_out
 
 
 def _pictures_pypdf(pdf: pathlib.Path):
     import pypdf
-    pictures, info, reused, small, seen = [], {}, [], 0, {}
+    pictures, info, reused, seen = [], {}, [], {}
+    left_out = {"small": [], "unreadable": []}
     for page_number, page in enumerate(pypdf.PdfReader(str(pdf)).pages, 1):
         try:
             images = list(page.images)
-        except Exception:  # noqa: BLE001 - a page whose pictures cannot be listed is skipped
+        except Exception:  # noqa: BLE001 - a page whose pictures cannot be listed counts as one unreadable picture
+            left_out["unreadable"].append(page_number)
             continue
         for index, image_file in enumerate(images, 1):
             ref = getattr(image_file, "indirect_reference", None)
@@ -706,15 +727,16 @@ def _pictures_pypdf(pdf: pathlib.Path):
                 seen[key] = page_number
             try:
                 grey = np.asarray(image_file.image.convert("L"), np.uint8)
-            except Exception:  # noqa: BLE001 - an unreadable picture is skipped, the others are still checked
+            except Exception:  # noqa: BLE001 - an unreadable picture is left out, the others are still checked
+                left_out["unreadable"].append(page_number)
                 continue
             if min(grey.shape) < MIN_SIDE:
-                small += 1
+                left_out["small"].append(page_number)
                 continue
             label = f"page {page_number} picture {index}"
             pictures.append((label, grey.copy()))
             info[label] = {"page": page_number, "picture": index, "size": [grey.shape[1], grey.shape[0]]}
-    return pictures, info, reused, small
+    return pictures, info, reused, left_out
 
 
 def save_crops(folder: pathlib.Path, number: int, finding: dict, arrays: dict, name: str = "candidate") -> str:
@@ -747,6 +769,12 @@ def save_crops(folder: pathlib.Path, number: int, finding: dict, arrays: dict, n
     return str(path)
 
 
+def _pages(numbers: list[int]) -> str:
+    """'page 4' or 'pages 1, 3', each page once."""
+    pages = sorted(set(numbers))
+    return ("page " if len(pages) == 1 else "pages ") + ", ".join(map(str, pages))
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("pdf", type=pathlib.Path)
@@ -758,7 +786,8 @@ def main(argv=None) -> int:
         print("figure_overlap: cannot run here: needs numpy, and pymupdf or pypdf with pillow. "
               "Compare the figure panels by eye instead and say so in the report.", file=sys.stderr)
         return 2
-    pictures, info, reused, small = pictures_in(args.pdf)
+    pictures, info, reused, left_out = pictures_in(args.pdf)
+    small, unreadable = left_out["small"], left_out["unreadable"]
     arrays = dict(pictures)
     findings = []
     for number, finding in enumerate(find_repeats(pictures), 1):
@@ -769,9 +798,14 @@ def main(argv=None) -> int:
         if args.crops:
             entry["crop"] = save_crops(args.crops, number, finding, arrays)
         findings.append(entry)
-    report = {"pdf": str(args.pdf), "pictures_checked": len(pictures), "skipped_small": small,
-              "same_picture_object_on_two_pages": reused, "findings": findings, "limits": LIMITS,
+    report = {"pdf": str(args.pdf), "pictures_checked": len(pictures), "skipped_small": len(small),
+              "skipped_unreadable": len(unreadable), "same_picture_object_on_two_pages": reused,
+              "findings": findings, "limits": LIMITS,
               "blot_check": "off" if args.no_blots else "on"}
+    if not pictures or small or unreadable:
+        report["coverage"] = "partial" if pictures else "not_checked"
+        report["small_picture_pages"] = sorted(set(small))
+        report["unreadable_picture_pages"] = sorted(set(unreadable))
     blots = []
     if not args.no_blots:
         count, found = _blot_pass(pictures)
@@ -787,10 +821,17 @@ def main(argv=None) -> int:
     if args.json:
         print(json.dumps(report, indent=2))
         return 0
-    print(f"Figure overlap check: {len(pictures)} pictures checked, {small} small ones skipped.")
+    print(f"Figure overlap check: {len(pictures)} pictures checked, {len(small)} small ones skipped"
+          + (f", {len(unreadable)} could not be read." if unreadable else "."))
     if not pictures:
-        print("No pictures stored in this PDF: compare the figures by eye and say so in the report.")
-    print(f"Candidates to look at by eye: {len(findings)}, photos first, most matching tiles first")
+        print("No picture was checked: compare the figures by eye and say so in the report.")
+    if small:
+        print(f"The small pictures were not compared. Look by eye for figure panels among them (many are logos, "
+              f"dates or pieces of a chart), first drawn on {_pages(small)}.")
+    if unreadable:
+        print(f"The unreadable pictures were not compared. Look at them by eye on {_pages(unreadable)}.")
+    if pictures:
+        print(f"Candidates to look at by eye: {len(findings)}, photos first, most matching tiles first")
     for number, f in enumerate(findings[:SHOWN], 1):
         a, b = f["a"], f["b"]
         place = "inside the same picture" if (a["page"], a["picture"]) == (b["page"], b["picture"]) else ""
@@ -804,7 +845,7 @@ def main(argv=None) -> int:
         print(f"{len(findings) - SHOWN} more candidates with fewer matching tiles: run with --json to list them.")
     if args.no_blots:
         print("Blot strips: not compared (--no-blots).")
-    else:
+    elif pictures:
         print(f"Blot strips: {report['blot_strips_checked']} found and compared with each other; "
               f"candidates to look at by eye: {len(blots)}, most alike first")
     for number, f in enumerate(blots[:SHOWN], 1):

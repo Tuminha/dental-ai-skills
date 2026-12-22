@@ -1517,7 +1517,7 @@ def test_figure_overlap_reads_a_pdf_with_pypdf_and_pillow() -> None:
         pdf = pathlib.Path(tmp) / "paper.pdf"
         Image.init()  # Pillow 12 writes PDF pictures as JPEG but does not load its JPEG writer by itself
         Image.fromarray(first).save(pdf, save_all=True, append_images=[Image.fromarray(second)], quality=95)
-        pictures, info, reused, small = fo.pictures_in(pdf, reader="pypdf")
+        pictures, info, reused, left_out = fo.pictures_in(pdf, reader="pypdf")
         if sorted(row["page"] for row in info.values()) != [1, 2]:
             fail(f"expected one picture on page 1 and one on page 2, got {info!r}")
         found = fo.find_repeats(pictures)
@@ -1526,6 +1526,145 @@ def test_figure_overlap_reads_a_pdf_with_pypdf_and_pillow() -> None:
         crop_file = pathlib.Path(fo.save_crops(pathlib.Path(tmp) / "crops", 1, found[0], dict(pictures)))
         if not crop_file.exists() or crop_file.suffix != ".png":
             fail("the side-by-side picture must be saved as PNG without pymupdf")
+
+
+def _figure_report(fo, pdf, reader: str, *options: str):
+    """What figure_overlap.py prints for a PDF when it reads the pictures with this reader."""
+    fo.reader_available = lambda: reader
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        code = fo.main([str(pdf), *options])
+    if code != 0:
+        fail(f"figure_overlap.py must end with code 0 with {reader}, got {code}")
+    return json.loads(printed.getvalue()) if "--json" in options else printed.getvalue()
+
+
+def _pdf_of_pictures(path, pages, broken=()) -> None:
+    """A PDF with these grey pictures on each page. `broken` names (page, place) of pictures whose stored data
+    is damaged, so that no program can open them."""
+    import numpy as np
+    pymupdf = _pymupdf_for_test_pdfs()
+    doc = pymupdf.open()
+    for pictures in pages:
+        page = doc.new_page()
+        page.insert_text((72, 30), "Results")
+        for place, picture in enumerate(pictures):
+            pix = pymupdf.Pixmap(pymupdf.csGRAY, picture.shape[1], picture.shape[0],
+                                 np.ascontiguousarray(picture).tobytes(), False)
+            page.insert_image(pymupdf.Rect(72, 40 + 180 * place, 372, 210 + 180 * place), pixmap=pix)
+    for page_number, place in broken:
+        xref = doc[page_number - 1].get_images(full=True)[place - 1][0]
+        doc.update_stream(xref, b"damaged", compress=False)
+        doc.xref_set_key(xref, "Filter", "/DCTDecode")
+        doc.xref_set_key(xref, "DecodeParms", "null")
+    doc.save(path)
+
+
+def _figure_readers() -> list[str]:
+    """The PDF readers installed here, of the two that figure_overlap.py can use."""
+    import importlib.util
+    readers = [name for name, needs in (("pymupdf", ("pymupdf",)), ("pypdf", ("pypdf", "PIL")))
+               if all(importlib.util.find_spec(module) for module in needs)]
+    if not readers:
+        raise Skip("needs pymupdf, or pypdf with pillow")
+    return readers
+
+
+def test_figure_overlap_says_when_no_picture_was_checked() -> None:
+    """A PDF without pictures, or with only small ones, is not a clean result: no crash, and "not checked"."""
+    fo = load_figure_overlap()
+    if fo.find_repeats([]) != []:
+        fail("no pictures give no candidates")
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, pages, small in (("text", [[]], []), ("small", [[], [_tissue(5, 80, 300), _tissue(9, 80, 300)]], [2])):
+            pdf = pathlib.Path(tmp) / f"{name}.pdf"
+            _pdf_of_pictures(pdf, pages)
+            for reader in _figure_readers():
+                for options in ((), ("--no-blots",)):
+                    report = _figure_report(fo, pdf, reader, "--json", *options)
+                    if (report["pictures_checked"], report["findings"], report.get("coverage"),
+                            report.get("small_picture_pages")) != (0, [], "not_checked", small):
+                        fail(f"{name}.pdf with {reader} must be reported as not checked, got {report!r}")
+                    text = _figure_report(fo, pdf, reader, *options)
+                    if "No picture was checked" not in text or "by eye" not in text or "Candidates" in text:
+                        fail(f"{name}.pdf with {reader}: the text must say that no picture was checked:\n{text}")
+
+
+def test_figure_overlap_names_the_pages_of_skipped_pictures() -> None:
+    """One large picture must not hide that the small panels were skipped: the report names their pages."""
+    fo = load_figure_overlap()
+    with tempfile.TemporaryDirectory() as tmp:
+        partly, whole = pathlib.Path(tmp) / "partly.pdf", pathlib.Path(tmp) / "whole.pdf"
+        _pdf_of_pictures(partly, [[_tissue(5, 80, 300), _tissue(9, 80, 300)], [_tissue(6, 300, 300)], [_tissue(7, 80, 300)]])
+        _pdf_of_pictures(whole, [[_tissue(6, 300, 300)], [_tissue(8, 300, 300)]])
+        for reader in _figure_readers():
+            report = _figure_report(fo, partly, reader, "--json")
+            if (report["pictures_checked"], report["skipped_small"], report.get("coverage"),
+                    report.get("small_picture_pages")) != (1, 3, "partial", [1, 3]):
+                fail(f"with {reader} the report must name pages 1 and 3 and say partial, got {report!r}")
+            text = _figure_report(fo, partly, reader)
+            if not re.search(r"small pictures.*by eye.*pages 1, 3", text, re.I):
+                fail(f"with {reader} the text must send the reader to pages 1 and 3:\n{text}")
+            if "coverage" in _figure_report(fo, whole, reader, "--json") or "by eye." in _figure_report(fo, whole, reader):
+                fail(f"with {reader} a PDF whose pictures were all compared needs no coverage warning")
+
+
+def test_figure_overlap_names_pictures_it_could_not_read() -> None:
+    """A picture that cannot be opened was dropped without a word (seen with pypdf); the others are still compared."""
+    fo = load_figure_overlap()
+    if "pypdf" not in _figure_readers():
+        raise Skip("needs pypdf with pillow")
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = pathlib.Path(tmp) / "damaged.pdf"
+        _pdf_of_pictures(pdf, [[_tissue(6, 300, 300)], [_tissue(5, 300, 300), _tissue(8, 300, 300)]], broken=[(2, 1)])
+        report = _figure_report(fo, pdf, "pypdf", "--json")
+        if (report["pictures_checked"], report.get("skipped_unreadable"), report.get("coverage"),
+                report.get("unreadable_picture_pages")) != (2, 1, "partial", [2]):
+            fail(f"the report must name page 2 as the page of the unreadable picture, got {report!r}")
+        text = _figure_report(fo, pdf, "pypdf")
+        if "1 could not be read" not in text or not re.search(r"unreadable.*by eye.*page 2", text, re.I):
+            fail(f"the text must send the reader to page 2:\n{text}")
+
+
+def test_figure_check_names_what_was_not_compared() -> None:
+    """Phase 6B, the README and Test 8b say what to do with skipped pictures, so that no gap reads as a clean result."""
+    critic = (ROOT / "research-critic" / "SKILL.md").read_text(encoding="utf-8")
+    phase = critic[critic.index("## Phase 6B: Figure check"):critic.index("## Phase 7")]
+    for needed in ("open each page it names", "not compared"):
+        if needed not in phase:
+            fail(f"Phase 6B must contain {needed!r}")
+    template = critic[critic.index("### Short report (default)"):critic.index("### Full report")]
+    if "not compared" not in template[template.index("[Figure check:"):].split("\n")[0]:
+        fail("the Figure check line of the report must name the figures that were not compared")
+    for name in ("README.md", "TESTING.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        for key in ("`coverage`", "`small_picture_pages`", "`unreadable_picture_pages`"):
+            if key not in text:
+                fail(f"{name} must name the JSON key {key}")
+
+
+def test_figure_overlap_memory_does_not_grow_with_each_picture() -> None:
+    """A paper with many photos must fit in a small laptop: the pictures are compared one at a time. Before that,
+    these 4 photos needed 5.9 GB."""
+    import tracemalloc
+    fo = load_figure_overlap()
+    photos = [(f"Figure {n}", _tissue(300 + n, 480, 480)) for n in range(4)]
+    photos[3][1][100:260, 120:280] = photos[0][1][200:360, 40:200]
+    peaks = []
+    tracemalloc.start()
+    try:
+        for some in (photos[:1], photos):
+            tracemalloc.reset_peak()
+            before = tracemalloc.get_traced_memory()[0]
+            found = fo.find_repeats(some)
+            peaks.append((tracemalloc.get_traced_memory()[1] - before) / 2 ** 20)
+    finally:
+        tracemalloc.stop()
+    if len(found) != 1 or {found[0]["a"], found[0]["b"]} != {"Figure 0", "Figure 3"}:
+        fail(f"the copied part must still be found, got {found!r}")
+    # Under 100 MB for each extra photo keeps a paper with a dozen full-size photos below 1.5 GB.
+    if peaks[0] > 500 or peaks[1] - peaks[0] > 3 * 100:
+        fail(f"4 photos need {peaks[1]:.0f} MB and 1 photo {peaks[0]:.0f} MB: too much memory for each picture")
 
 
 def test_figure_overlap_text_lists_at_most_ten_candidates() -> None:
@@ -4143,6 +4282,11 @@ TESTS = [
     test_figure_overlap_marks_graphics_apart_from_photos,
     test_figure_overlap_names_the_small_area_limit,
     test_figure_overlap_reads_a_pdf_and_names_pages,
+    test_figure_overlap_says_when_no_picture_was_checked,
+    test_figure_overlap_names_the_pages_of_skipped_pictures,
+    test_figure_overlap_names_pictures_it_could_not_read,
+    test_figure_check_names_what_was_not_compared,
+    test_figure_overlap_memory_does_not_grow_with_each_picture,
     test_figure_overlap_text_lists_at_most_ten_candidates,
     test_figure_overlap_reads_a_pdf_with_pypdf_and_pillow,
     test_figure_overlap_finds_a_copied_blot_strip,
