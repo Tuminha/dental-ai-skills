@@ -29,6 +29,7 @@ import tempfile
 import threading
 import types
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -498,7 +499,7 @@ def test_paper_fetch_import_needs_yes() -> None:
         pf.doi_in_pdf = lambda pdf: "10.1234/invented.501" if pdf.name == "invented-paper.pdf" else ""
         pf.time = types.SimpleNamespace(sleep=lambda seconds: None, time=__import__("time").time)
         args = types.SimpleNamespace(files=[], topic="Test topic", topic_from_parent=False, days=1,
-                                     move=False, yes=False, dry_run=False, no_figures=True)
+                                     move=False, yes=False, dry_run=False, no_figures=True, search_names=False)
         keep = {name: os.environ.get(name) for name in ("HOME", "USERPROFILE")}
         os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
         try:
@@ -515,12 +516,110 @@ def test_paper_fetch_import_needs_yes() -> None:
             fail("the list must show the DOI found inside each PDF")
         if "WOULD_IMPORT  " + str(home / "Downloads" / "tagged [PMID 502].pdf") + " | tag in the name: PMID 502" not in text:
             fail(f"a tagged PDF without a DOI inside would be imported with --yes, so the list must say so, got: {text}")
-        if "NO_DOI        " + str(home / "Downloads" / "untitled scan.pdf") not in text or "title" not in text:
-            fail(f"a PDF with no tag and no DOI must say the title would be tried, got: {text}")
+        if "NO_DOI        " + str(home / "Downloads" / "untitled scan.pdf") not in text \
+                or "skipped, and the file name is not sent anywhere" not in text:
+            fail(f"a PDF with no tag and no DOI must say that its name is not sent anywhere, got: {text}")
         if papers.exists() or pf.http_get.calls:
             fail("import without --yes must copy nothing and send no request")
     if "--yes" not in run([sys.executable, PAPER_FETCH, "import", "--help"]).stdout:
         fail("paper_fetch.py import --help does not list --yes")
+
+
+def import_command(papers: pathlib.Path, texts: dict[str, str], *command: str) -> tuple[object, str, list[str]]:
+    """Runs the real command line `import ...` on a fake network that finds nothing, with a fake
+    poppler that gives each PDF the text named for it. Returns the exit code, the printed text
+    and every address that was asked for, in readable form."""
+    pf = load_paper_fetch(papers, [("esearch.fcgi", pubmed_found()), ("api.openalex.org", b"{}"),
+                                   ("api.crossref.org", b'{"message": {"items": []}}')])
+    pf.shutil = tools_found("pdfinfo", "pdftotext")
+    pf.time = types.SimpleNamespace(sleep=lambda seconds: None, time=__import__("time").time)
+    pf.subprocess = types.SimpleNamespace(SubprocessError=subprocess.SubprocessError, run=lambda cmd, **options: types.SimpleNamespace(
+        returncode=0, stdout=next((texts[n] for n in texts for part in cmd if pathlib.Path(part).name == n), "")))
+    keep, sys.argv = sys.argv, ["paper_fetch.py", "import", *command]
+    try:
+        code, text = printed(pf.main)
+    finally:
+        sys.argv = keep
+    return code, text, [urllib.parse.unquote_plus(call) for call in pf.http_get.calls]
+
+
+def test_paper_fetch_import_sends_no_file_name() -> None:
+    """A PDF in a clinic can carry the name of a patient: in its file name, in a tag, or in a
+    letter behind a date that looks like a DOI. `import` sends none of them, in a real run, in
+    a dry run and from Downloads. Only --search-names sends the title in a file name, and only
+    of a name that also gives a year and an author."""
+    names = {"Testname Maria panoramic 2026.pdf": "", "2026 - Panoramic - Testname Maria.pdf": "",
+             "2026 OPG - Testname Maria.pdf": "", "OPG - 2026 - Testname Maria.pdf": "",
+             "OPG [DOI Testname Maria 1975].pdf": "", "OPG [PMID Testname].pdf": "",
+             "Testname OPG [PMID 7561234567897].pdf": "",  # a patient number: a PMID has 1 to 9 digits
+             "letter 1.pdf": "Basel, 03.10.2024/Testname", "letter 2.pdf": "Report 10.2024/Testname",
+             "letter 3.pdf": "Seen (10.2024/Testname1975)", "letter 4.pdf": "Born 7.10.1956/Testname",
+             "letter 5.pdf": "DOI: 03.10.2024/Testname", "letter 6.pdf": "Born 10.1956/Testname",
+             "letter 7.pdf": "geb. 10.1945/Testname", "letter 8.pdf": "No DOI. 10.2024/Testname",
+             "letter 9.pdf": "Born 3.10.1922/Testname"}
+    with tempfile.TemporaryDirectory() as tmp:
+        box, papers = pathlib.Path(tmp), pathlib.Path(tmp) / "papers"
+
+        def folder(name: str, texts: dict[str, str]) -> str:
+            made = box / name
+            made.mkdir(parents=True)
+            for n, file in enumerate(texts):
+                (made / file).write_bytes(f"%PDF-1.4 invented file {name} {n}\n".encode())
+            return str(made)
+
+        private = folder("private", names)
+        for flags in ([], ["--dry-run"]):
+            code, text, asked = import_command(papers, names, private, "--topic", "T", *flags)
+            if asked:
+                fail(f"import {' '.join(flags)} must send nothing of a file without a tag and a DOI, it asked for {asked!r}")
+            if code != 2 or not text.strip().endswith(f"NO_DOI {len(names)}") \
+                    or text.count("The file name was not sent anywhere") != len(names):
+                fail(f"import {' '.join(flags)} must list each of these files as NO_DOI and say its name was not sent, got {code}: {text}")
+
+        # The same files in Downloads, listed and with --yes
+        folder("home/Downloads", names)
+        keep = {name: os.environ.get(name) for name in ("HOME", "USERPROFILE")}
+        os.environ["HOME"] = os.environ["USERPROFILE"] = str(box / "home")
+        try:
+            for flags in ([], ["--yes"], ["--search-names"]):
+                code, text, asked = import_command(papers, names, "--topic", "T", *flags)
+                if code != 2 or asked or "Testname Maria panoramic" not in text:
+                    fail(f"import of Downloads {' '.join(flags)} must list the files and send nothing, got {code}, {asked!r}: {text}")
+                told = [line for line in text.splitlines() if "2026 - Panoramic - Testname Maria.pdf |" in line]
+                if flags == ["--search-names"] and "would be sent to PubMed and Crossref" not in "".join(told):
+                    fail(f"with --search-names the list must say which title would be sent, got: {text}")
+        finally:
+            for name, value in keep.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+        # With the flag a name with a year and an author is looked up, any other name is not
+        paper = "2019 - Example - Invented short implants after five years.pdf"
+        both = folder("both", {paper: "", "Testname Maria panoramic 2026.pdf": "", "4711 OPG - Testname Maria.pdf": "",
+                               "0310 Smile - Testname Maria.pdf": "", "n.d. - OPG - Testname Maria.pdf": ""})
+        _, text, asked = import_command(papers, {}, both, "--topic", "T", "--search-names", "--dry-run")
+        if len(asked) != 2 or not all("Invented short implants after five years" in call for call in asked):
+            fail(f"--search-names must send the title of the paper's name to PubMed and Crossref and nothing else, got {asked!r}")
+
+        # A real DOI is still found: in a tag, in the text, behind such a date, behind a number
+        # and a dot, and with a prefix that reads like a year when the word DOI stands before
+        # it. 10.1902 (Journal of Periodontology) and 10.1922 count without that word
+        dois = {"tagged [DOI 10.1234_invented.1].pdf": "", "link.pdf": "see https://doi.org/10.1234/invented.2",
+                "date first.pdf": "Accepted 10.2024/Testname. 10.1234/invented.3", "year.pdf": "DOI: 10.2013/invented.4",
+                "year link.pdf": "https://doi.org/10.2013/invented.5", "number.pdf": "Vol. 5.10.1016/invented.6",
+                "perio.pdf": "J Periodontol 10.1902/invented.7", "cdh.pdf": "10.1922/invented.8"}
+        _, text, asked = import_command(papers, dois, folder("dois", dois), "--topic", "T", "--dry-run")
+        for n in range(1, 9):
+            if not any(f"/invented.{n}" in call for call in asked):
+                fail(f"the DOI number {n} must still be looked up, got {asked!r}")
+        if any("Testname" in call or "testname" in call for call in asked):
+            fail(f"the word behind a date must not be sent, got {asked!r}")
+        if text.count("Only the tag of the file name was sent") != 1:
+            fail(f"a tag that matched no paper was sent, and the note must say so, got: {text}")
+    if "--search-names" not in run([sys.executable, PAPER_FETCH, "import", "--help"]).stdout:
+        fail("paper_fetch.py import --help does not list --search-names")
 
 
 def test_paper_fetch_mount_guard() -> None:
@@ -672,7 +771,6 @@ def import_test_module(papers: pathlib.Path):
         ("invented.1003%5Bdoi%5D", pubmed_found("1003")),
         ("Some+other+invented+title", pubmed_found("1002")),
         ("made-up-title", pubmed_found()),
-        ("1+unknown+copy", pubmed_found()),
         ("api.crossref.org", b'{"message": {"items": []}}'),
     ])
     pf.doi_in_pdf = lambda pdf: "10.1234/invented.1003" if pdf.name == "scan.pdf" else ""
@@ -684,7 +782,8 @@ def import_test_module(papers: pathlib.Path):
 
 def test_paper_fetch_import_folder() -> None:
     """import takes a folder, files each PDF by the tag in its name, the DOI inside or a close
-    title match, skips the same bytes and the same paper, never guesses, never deletes."""
+    title match (with --search-names), skips the same bytes and the same paper, never guesses,
+    never deletes."""
     with tempfile.TemporaryDirectory() as tmp:
         source = pathlib.Path(tmp) / "source" / "Peri-implantitis"
         source.mkdir(parents=True)
@@ -692,15 +791,15 @@ def test_paper_fetch_import_folder() -> None:
         (source / "1 unknown copy of the same.pdf").write_bytes(same)  # sorts first, matches nothing
         (source / "2020 - Example - Invented test paper on bone levels [PMID 1001].pdf").write_bytes(same)
         (source / "Another scan [PMID 1001].pdf").write_bytes(other)
-        (source / "Some other invented title far away.pdf").write_bytes(b"%PDF-1.4 no match\n")
+        (source / "2020 - Example - Some other invented title far away.pdf").write_bytes(b"%PDF-1.4 no match\n")
         (source / "copy of the same.pdf").write_bytes(same)
-        (source / "made-up-title.pdf").write_bytes(b"%PDF-1.4 nothing\n")
+        (source / "2020 - Example - made-up-title.pdf").write_bytes(b"%PDF-1.4 nothing\n")
         (source / "scan.pdf").write_bytes(b"%PDF-1.4 doi inside\n")
         (source / "._hidden.pdf").write_bytes(b"Finder metadata, not a PDF")
         before = sorted(f.name for f in source.iterdir())
         papers = pathlib.Path(tmp) / "papers"
         args = types.SimpleNamespace(files=[str(source.parent)], topic=None, topic_from_parent=True, days=1,
-                                     move=False, yes=False, dry_run=True, no_figures=True)
+                                     move=False, yes=False, dry_run=True, no_figures=True, search_names=True)
 
         # A dry run says what would happen and writes nothing
         pf = import_test_module(papers)
@@ -735,7 +834,7 @@ def test_paper_fetch_import_folder() -> None:
             fail(f"the index must hold one row per imported file with its sha256, got {rows!r}")
         if 'closest title found: "Completely different paper about something else"' not in text:
             fail(f"NO_MATCH must name the closest title and its score, got: {text}")
-        if "no DOI inside and no paper found for the title" not in text:
+        if "no DOI inside, and no paper found for the title" not in text:
             fail(f"NO_DOI must say what was tried, got: {text}")
         if "EXISTS  " + str(papers / "Peri-implantitis" / saved[1]) not in text:
             fail(f"a second scan of the same paper must be EXISTS, got: {text}")
@@ -930,8 +1029,6 @@ def test_paper_fetch_title_guard() -> None:
             ("id=2106", pubmed_summary("2106", "Invented reply target paper with a fairly long title about implants")),
             ("Invented+consensus+report+on+peri-implant+diseases%5Bti%5D", pubmed_found("2107", "2108")),
             ("id=2107%2C2108", twins),
-            ("Invented+single+plain+title", pubmed_found("2109")),
-            ("id=2109", pubmed_summary("2109", "Invented single plain title paper")),
             ("Invented+zotero+style", pubmed_found("2110")),
             ("id=2110", pubmed_summary("2110", "Invented zotero style paper")),
             ("Invented+five-year+results", pubmed_found("2111")),
@@ -955,9 +1052,9 @@ def test_paper_fetch_title_guard() -> None:
                                           copyfile=__import__("shutil").copyfile, copy2=tools_found().copy2,
                                           move=tools_found().move)
         args = types.SimpleNamespace(files=[str(source.parent)], topic=None, topic_from_parent=True, days=1,
-                                     move=False, yes=False, dry_run=False, no_figures=True)
+                                     move=False, yes=False, dry_run=False, no_figures=True, search_names=True)
         code, text = printed(pf.cmd_import, args)
-        expected = "IMPORTED 10 | EXISTS 1 | DUPLICATE_BYTES 0 | NO_MATCH 9 | NO_DOI 0"
+        expected = "IMPORTED 9 | EXISTS 1 | DUPLICATE_BYTES 0 | NO_MATCH 8 | NO_DOI 2"
         if code != 2 or text.strip().splitlines()[-1] != expected:
             fail(f"title guard: expected exit 2 and {expected!r}, got {code}: {text}")
         for reason in ("the numbers differ: 1 in the name, 2 in its title",
@@ -972,8 +1069,9 @@ def test_paper_fetch_title_guard() -> None:
                        "2018); add a [PMID n] or [DOI ...] tag to the name to say which one"):
             if reason not in text:
                 fail(f"a refused sibling record must say why: {reason!r} missing in: {text}")
-        if text.count("2 papers pass for this name") != 2:
-            fail("the twin-journal refusal must fire for the plain-title name AND for the Zotero name with year and author")
+        if text.count("because it is not \"<year> - <author> - <title>\"") != 2 \
+                or any("single+plain+title" in call for call in pf.http_get.calls):
+            fail(f"a name without a year and an author must not be looked up, also not with --search-names, got: {text}")
         saved = sorted(f.name for f in (papers / "Bone levels").iterdir() if f.suffix == ".pdf")
         if saved != ["2020 Example - Comment on Invented long report on marginal bone level changes around implants i - Invented J [PMID 2103].pdf",
                      "2020 Example - Invented 5-year results of something - Invented J [PMID 2111].pdf",
@@ -981,7 +1079,6 @@ def test_paper_fetch_title_guard() -> None:
                      "2020 Example - Invented no-doi comment target study on marginal bone - Invented J [PMID 2115].pdf",
                      "2020 Example - Invented no-doi part study Part I - Invented J [PMID 2114].pdf",
                      "2020 Example - Invented short implants versus long implants - Invented J [PMID 2113].pdf",
-                     "2020 Example - Invented single plain title paper - Invented J [PMID 2109].pdf",
                      "2020 Example - Invented sound paper about bone levels - Invented J [PMID 2104].pdf",
                      "2020 Example - Invented zotero style paper - Invented J [PMID 2110].pdf",
                      "2021 Example - Invented crossref only paper - Invented J [DOI 10.1234_cr.2105].pdf"]:
@@ -1099,6 +1196,36 @@ def test_paper_fetch_library_commands() -> None:
     help_text = run([sys.executable, PAPER_FETCH, "library", "--help"]).stdout
     if "rebuild-index" not in help_text or "stats" not in help_text:
         fail("paper_fetch.py library --help must list rebuild-index and stats")
+
+
+def test_paper_fetch_rebuild_keeps_an_unreadable_doi_tag() -> None:
+    """A DOI tag that does not read like a DOI is never sent. rebuild-index still keeps the row
+    of such a file, with the user's own columns, and else looks for the DOI inside the PDF."""
+    with tempfile.TemporaryDirectory() as tmp:
+        papers = pathlib.Path(tmp) / "papers"
+        topic = papers / "Topic A"
+        topic.mkdir(parents=True)
+        names = ["a known [DOI 10.1234-invented.1].pdf", "b inside [DOI 10.1234-invented.2].pdf",
+                 "c inside [DOI Testname Maria].pdf", "d nothing [DOI Testname Paul].pdf"]
+        for name in names:
+            (topic / name).write_bytes(b"%PDF-1.4 " + name.encode())
+        pf = load_paper_fetch(papers, [("api.openalex.org", b"{}")] + [a for n in (2, 3) for a in (
+            (f"invented.{n}%5Bdoi%5D", pubmed_found(f"100{n}")),
+            (f"id=100{n}", pubmed_summary(f"100{n}", f"Invented paper {n}", f"10.1234/invented.{n}")))])
+        pf.doi_in_pdf = lambda pdf: {"b": "10.1234/invented.2", "c": "10.1234/invented.3"}.get(pdf.name[0], "")
+        pf.write_index([{"saved_at": "2026-01-01T00:00:00", "topic": "Topic A", "doi": "10.1234/invented.1",
+                         "title": "Invented paper 1", "file": "Topic A/" + names[0], "my notes": "read, good"}])
+        code, text = printed(pf.rebuild_index)
+        rows = pf.index_rows()
+        got = [(r["title"], r.get("my notes", "")) for r in rows]
+        if code != 0 or got != [("Invented paper 1", "read, good"), ("Invented paper 2", ""), ("Invented paper 3", ""), ("", "")]:
+            fail(f"rebuild-index must keep the row of a file with an unreadable DOI tag and else use the DOI inside, got {got!r}: {text}")
+        if any("estname" in call or "invented.1" in call or "10.1234-" in call for call in pf.http_get.calls):
+            fail(f"the words of a tag that is no DOI must never be sent, got {pf.http_get.calls!r}")
+        if "kept 1 | added 2 | no metadata 1 | dropped 0 | files without a tag 0" not in text or "DOI tag matched no paper" not in text:
+            fail(f"rebuild-index must count these files as tagged and drop nothing, got: {text}")
+        if "NO_TAG  0 file(s)" not in printed(pf.library_stats)[1]:
+            fail("library stats must count a file with an unreadable DOI tag as tagged, as rebuild-index does")
 
 
 def test_paper_fetch_sources_and_safety() -> None:
@@ -4471,7 +4598,7 @@ def test_paper_fetch_prints_retraction_notice() -> None:
         source.mkdir()
         pdf = source / "some paper [PMID 704].pdf"
         pdf.write_bytes(TWO_PAGE_PDF + b"% another file\n")
-        args = types.SimpleNamespace(dry_run=True, move=False, no_figures=True)
+        args = types.SimpleNamespace(dry_run=True, move=False, no_figures=True, search_names=False)
         result, text = printed(module_for("704").import_one, pdf, "Test topic", args, {"digests": set(), "tags": set()})
         lines = text.splitlines()
         notice = [i for i, line in enumerate(lines) if line.startswith("CONCERN  PMID 704")]
@@ -5053,12 +5180,14 @@ TESTS = [
     test_paper_fetch_pmid_without_doi,
     test_paper_fetch_certificate_retry,
     test_paper_fetch_import_needs_yes,
+    test_paper_fetch_import_sends_no_file_name,
     test_paper_fetch_mount_guard,
     test_paper_fetch_file_names,
     test_paper_fetch_index_columns,
     test_paper_fetch_import_folder,
     test_paper_fetch_title_guard,
     test_paper_fetch_library_commands,
+    test_paper_fetch_rebuild_keeps_an_unreadable_doi_tag,
     test_paper_fetch_sources_and_safety,
     test_paper_fetch_notice_pdf,
     test_paper_fetch_reads_retraction_marks,
