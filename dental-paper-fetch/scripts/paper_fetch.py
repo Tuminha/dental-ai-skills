@@ -25,9 +25,10 @@ points to the PubMed record for the corresponding author's address. With --email
 the author email addresses found in the PubMed record. Those addresses are for a full-text
 request only. `import` files PDFs downloaded by hand (library, ResearchGate, an author),
 one file or a whole folder, by the [PMID n] tag in the file name, else the DOI printed
-inside the PDF, else the title in the file name when a paper matches it closely. A file
-that matches nothing is listed and left where it is: the tool never guesses and never
-deletes a source file.
+inside the PDF. A file name is never sent anywhere on its own, because it can be the name
+of a patient. With --search-names, for a folder that holds only papers, the title in a name
+of the form "<year> - <author> - <title>" is looked up too. A file that matches nothing is
+listed and left where it is: the tool never guesses and never deletes a source file.
 
 Environment variables, all optional:
   PAPERS_DIR         folder for everything the tool saves; default: ./papers under the
@@ -1141,6 +1142,19 @@ def cmd_get(args):
 
 
 DOI_IN_TEXT = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>]+)", re.I)
+# "10.2024/" can be October 2024 in a letter, with the name of a patient behind it
+LIKE_A_MONTH = re.compile(r"10\.(?:19\d|20[0-4])\d/")
+DOI_BEFORE = re.compile(r"doi(?:\.org/|[\s:]*)$", re.I)
+# Journal of Periodontology and Community Dental Health: real DOIs that read like a year
+YEAR_LIKE_JOURNALS = ("10.1902/", "10.1922/")
+
+
+def is_a_date(doi, before):
+    """True when a text like "10.2024/word" is a date and not a DOI: a day stands before it
+    ("03.10.2024/"), or the word DOI does not."""
+    if not LIKE_A_MONTH.match(doi):
+        return False
+    return bool(re.search(r"\d\.$", before)) or not (DOI_BEFORE.search(before) or doi.startswith(YEAR_LIKE_JOURNALS))
 
 
 def doi_in_pdf(pdf):
@@ -1152,9 +1166,9 @@ def doi_in_pdf(pdf):
             text = subprocess.run(cmd, capture_output=True, text=True, timeout=POPPLER_TIMEOUT).stdout
         except (subprocess.SubprocessError, OSError):
             continue
-        m = DOI_IN_TEXT.search(text)
-        if m:
-            return m.group(1).rstrip(".,;)]").lower()
+        for m in DOI_IN_TEXT.finditer(text):
+            if not is_a_date(m.group(1), text[max(0, m.start() - 20):m.start()]):
+                return m.group(1).rstrip(".,;)]").lower()
     return ""
 
 
@@ -1165,18 +1179,26 @@ TITLE_MATCH = 0.85  # a paper found by the title in a file name must match it th
 def tag_in_name(name):
     """('pmid', '123') or ('doi', '10.1111/jcpe.12345') from the "[PMID n]" or "[DOI ...]"
     tag in a file name, else None. file_tag() writes the "/" of a DOI as "_"; the first "_"
-    after the DOI prefix is turned back into "/"."""
+    after the DOI prefix is turned back into "/". A tag that does not read like a DOI is no
+    tag: its words are never sent anywhere."""
     m = NAME_TAG.search(name)
     if not m:
         return None
     kind, value = m.group(1).lower(), m.group(2).strip()
     if kind == "pmid":
-        return ("pmid", value) if value.isdigit() else None
-    return "doi", re.sub(r"^(10\.\d{4,9})_", r"\1/", value).lower()
+        return ("pmid", value) if re.fullmatch(r"\d{1,9}", value) else None
+    value = re.sub(r"^(10\.\d{4,9})_", r"\1/", value).lower()
+    return ("doi", value) if re.fullmatch(r"10\.\d{4,9}/\S+", value) else None
 
 
-NAME_PARTS = [re.compile(r"^(?P<year>\d{4}|n\.d\.)\s+-?\s*(?P<author>.+?)\s+-\s+(?P<title>.+)$"),
-              re.compile(r"^(?P<author>.+?)\s+-\s+(?P<year>\d{4}|n\.d\.)\s+-\s+(?P<title>.+)$")]  # Zotero's order
+def library_tag(name):
+    """tag_in_name(), or ("doi", "") for a DOI tag that does not read like a DOI, such as
+    "[DOI 10.1234:abc]": the file is tagged and keeps its row, and those words are not sent."""
+    return tag_in_name(name) or (("doi", "") if re.search(r"\[DOI [^\]]+\]", name) else None)
+
+
+NAME_PARTS = [re.compile(r"^(?P<year>(?:19|20)\d\d|n\.d\.)\s+-?\s*(?P<author>.+?)\s+-\s+(?P<title>.+)$"),
+              re.compile(r"^(?P<author>.+?)\s+-\s+(?P<year>(?:19|20)\d\d|n\.d\.)\s+-\s+(?P<title>.+)$")]  # Zotero's order
 NUMBER_WORDS = {w: n for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve "
                                            "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())}
 NUMBER_WORDS.update(thirty=30, forty=40, fifty=50, sixty=60, seventy=70, eighty=80, ninety=90, hundred=100)
@@ -1336,13 +1358,15 @@ def pdf_files(paths, problems=None):
     return files
 
 
-def identify(pdf):
+def identify(pdf, search_names=False):
     """The paper a PDF belongs to, as (paper, result, note). The tag in the file name comes
-    first, then the DOI printed inside the PDF, then the title in the file name, which
-    counts only when the paper found reads like it AND agrees with the name on its kind,
-    the numbers in the title, the year and the first author. The tool never guesses. The
-    result is "" with a paper, else NO_MATCH (the closest paper was refused, or its title
-    is too far) or NO_DOI (nothing found at all)."""
+    first, then the DOI printed inside the PDF. No file name is sent anywhere on its own,
+    because it can be the name of a patient. With search_names, the title in a name that
+    also gives a year and an author is looked up. It counts only when the paper found reads
+    like it AND agrees with the name on its kind, the numbers in the title, the year and the
+    first author. The tool never guesses. The result is "" with a paper, else NO_MATCH (the
+    closest paper was refused, or its title is too far) or NO_DOI (nothing found at all, or
+    the file name was not looked up)."""
     tag = tag_in_name(pdf.name)
     paper = tag and (resolve(tag[1])[0] if tag[0] == "pmid" else resolve_doi(tag[1]))
     if paper:
@@ -1352,13 +1376,18 @@ def identify(pdf):
     if paper:
         return paper, "", ""
     year, author, title = name_parts(pdf.stem)
+    tried = (("the tag in the name matched no paper" if tag else "no PMID or DOI tag in the name") +
+             (", the DOI inside matched no paper" if doi else ", no DOI inside"))
+    if not (search_names and year and author):
+        return None, "NO_DOI", (tried + (". Only the tag of the file name was sent" if tag else
+                                         ". The file name was not sent anywhere") +
+                                (", because it is not \"<year> - <author> - <title>\"" if search_names else ""))
     found, note = match_title(title, year, author)
     if found:
         return found, "", ""
     if note:
         return None, "NO_MATCH", note
-    return None, "NO_DOI", ("no tag in the name, " + ("the DOI inside matched no paper" if doi else
-                                                     "no DOI inside") + " and no paper found for the title")
+    return None, "NO_DOI", tried + ", and no paper found for the title"
 
 
 def import_one(pdf, topic, args, seen):
@@ -1376,7 +1405,7 @@ def import_one(pdf, topic, args, seen):
     if digest in seen["digests"] or indexed_file(digest):
         print(f"DUPLICATE_BYTES  {pdf}\n       the same bytes are in the library already, or in an earlier file of this run")
         return "DUPLICATE_BYTES"
-    paper, result, note = identify(pdf)
+    paper, result, note = identify(pdf, args.search_names)
     if not paper:
         print(f"{result}  {pdf}\n       {note}\n"
               f"       To file it by hand: rename it with \"[PMID n]\", put it in the topic folder, "
@@ -1445,9 +1474,13 @@ def cmd_import(args):
                     print(f"       WOULD_IMPORT  {f} | tag in the name: {tag[0].upper()} {tag[1]}")
                 elif doi:
                     print(f"       WOULD_IMPORT  {f} | DOI inside: {doi}")
+                elif not (args.search_names and all(name_parts(f.stem)[:2])):
+                    print(f"       NO_DOI        {f} | no tag in the name and no DOI inside: skipped, "
+                          f"and the file name is not sent anywhere")
                 else:
                     print(f"       NO_DOI        {f} | no tag in the name and no DOI inside: the title "
-                          f"in the name would be tried, and the file is skipped unless a paper matches it closely")
+                          f"in the name would be sent to PubMed and Crossref, and the file is skipped "
+                          f"unless a paper matches it closely")
             print("       Check the list: a personal document that cites a paper has a DOI inside too.\n"
                   "       Then name the files to import, or run the same command with --yes.")
             return 2
@@ -1538,7 +1571,7 @@ def rebuild_index():
     rows, counts, resolved, kept = [], collections.Counter(), {}, set()
     for f in library_files():
         rel = str(f.relative_to(ROOT))
-        tag = tag_in_name(f.name)
+        tag = library_tag(f.name)
         if not tag:
             print(f"NO_TAG  {rel}")
             counts["NO_TAG"] += 1
@@ -1552,8 +1585,8 @@ def rebuild_index():
                 rows.append({**row, "file": rel, "topic": f.parent.name, "sha256": digest})
                 counts["KEPT"] += 1
                 continue
-        if tag not in resolved:
-            paper = resolve(tag[1])[0] if tag[0] == "pmid" else resolve_doi(tag[1])
+        if tag not in resolved or not tag[1]:
+            paper = resolve(tag[1])[0] if tag[0] == "pmid" else resolve_doi(tag[1]) if tag[1] else None
             if not paper and tag[0] == "doi":
                 # file_tag() writes "/" and every other special character as "_", so a DOI
                 # with brackets or a second "/" cannot be read back from the name
@@ -1571,7 +1604,7 @@ def rebuild_index():
             if tag[0] == "pmid":  # exact in a name; a DOI read from a name may be altered
                 row["pmid"] = tag[1]
             rows.append(row)
-            print(f"NO_METADATA  {rel}\n       {tag[0].upper()} {tag[1]} matched no paper; the row holds "
+            print(f"NO_METADATA  {rel}\n       {tag[0].upper()} {tag[1] or 'tag'} matched no paper; the row holds "
                   f"the file{' and the PMID' if tag[0] == 'pmid' else ''} only")
             counts["NO_METADATA"] += 1
     write_index(rows)
@@ -1589,7 +1622,7 @@ def library_stats():
     for topic, n in sorted(per_topic.items()):
         print(f"  {n:>4}  {topic}")
     print(f"PAPERS  {len(files)} PDF files in {len(per_topic)} topic folders | {len(index_rows())} index rows")
-    untagged = [f for f in files if not tag_in_name(f.name)]
+    untagged = [f for f in files if not library_tag(f.name)]
     print(f"NO_TAG  {len(untagged)} file(s) without a [PMID n] or [DOI ...] tag in the name")
     for f in untagged:
         print(f"       {f.relative_to(ROOT)}")
@@ -1653,6 +1686,10 @@ def main():
     i.add_argument("--yes", action="store_true",
                    help="with no file names: import the listed PDFs from ~/Downloads")
     i.add_argument("--move", action="store_true", help="move instead of copy")
+    i.add_argument("--search-names", action="store_true",
+                   help="send the title in a file name to PubMed and Crossref when neither a tag nor a DOI "
+                        "inside finds the paper; only for a folder that holds nothing but papers, never "
+                        "patient files")
     i.add_argument("--dry-run", action="store_true",
                    help="print what would happen to each file and copy nothing")
     i.add_argument("--no-figures", action="store_true", help="skip figure extraction")

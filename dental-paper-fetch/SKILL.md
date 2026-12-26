@@ -63,6 +63,8 @@ python3 "$F" get <PMID|DOI|PMCID|"title"> [more ...] --topic "<Topic>"
 python3 "$F" get --file ids.txt --topic "<Topic>"        # one PMID, DOI, PMCID or title per line
 python3 "$F" search "<query>" [--max 10] [--free] [--min-year 2018] [--journal "J Clin Periodontol"] [--sort relevance|date|cites]
 python3 "$F" search "<query>" --max 5 --download --topic "<Topic>"
+# Before any import: read "Patient files" under "Legal and privacy", and ask the user which
+# folder holds only papers.
 python3 "$F" import <file.pdf> [more ...] --topic "<Topic>"   # a PDF downloaded by hand
 python3 "$F" import <folder> --topic-from-parent               # every PDF under the folder, topic = its parent folder
 python3 "$F" import <folder> --topic-from-parent --dry-run     # says what would happen, copies nothing
@@ -134,9 +136,10 @@ file it looks up. A file that ends as `DUPLICATE_BYTES` is not looked up, so it 
 name), `DUPLICATE_BYTES` (a file with the same sha256 is in the index), `NO_MATCH` (no tag
 and no DOI, and the closest paper found was refused or its title is below 0.85 of 1.00;
 the line names it and says why),
-`NO_DOI` (nothing found at all), `NOT_A_PDF`, `UNREADABLE` (a file, or a folder whose PDFs
-were therefore not seen) or `ERROR` (a network fault or a failed copy on that file; nothing
-of it is saved and the run goes on). It ends with one count line:
+`NO_DOI` (nothing found at all, or the file name was not looked up), `NOT_A_PDF`,
+`UNREADABLE` (a file, or a folder whose PDFs were therefore not seen) or `ERROR` (a
+network fault or a failed copy on that file; nothing of it is saved and the run goes on).
+It ends with one count line:
 `IMPORTED n | EXISTS n | DUPLICATE_BYTES n | NO_MATCH n | NO_DOI n`. With `--dry-run` the
 lines say `WOULD_IMPORT` and the count line starts with `DRY_RUN`; nothing is written.
 With no file names it lists the PDFs in `~/Downloads` as `WOULD_IMPORT` or `NO_DOI` and
@@ -185,11 +188,13 @@ in the library. A PDF is identified in this order, and the tool never guesses:
 
 1. The `[PMID n]` or `[DOI ...]` tag in its file name.
 2. The DOI printed inside the PDF (first two pages, or the PDF metadata; needs poppler).
-3. The title in its file name: what follows `<year> - <author> - `, `<year> <author> - `
-   or Zotero's `<author> - <year> - `, else the whole name. Up to three PubMed papers and
-   three Crossref records are compared with it. A paper is taken only when its title
-   matches above 0.85 of 1.00 AND it agrees with the name on the numbers in the title (a
-   5-year and a 10-year follow-up, Part I and Part II are different papers; "five", "5"
+3. Only with `--search-names`: the title in its file name, when the name reads
+   `<year> - <author> - <title>`, `<year> <author> - <title>` or Zotero's
+   `<author> - <year> - <title>`. Without the flag no file name is sent anywhere: the file
+   is `NO_DOI` and stays where it is. See "Legal and privacy" before you add it. Up to
+   three PubMed papers and three Crossref records are compared with it. A paper is taken
+   only when its title matches above 0.85 of 1.00 AND it agrees with the name on the
+   numbers in the title (a 5-year and a 10-year follow-up, Part I and Part II are different papers; "five", "5"
    and "V" are the same number), on the year (within one year) and on the first surname
    of the author (without accents or initials), and both or neither are a comment, reply,
    letter, erratum or correction about a paper. The paper is taken only when exactly one
@@ -229,9 +234,10 @@ python3 "$F" library stats
 ```
 
 A file with a `[PMID n]` or `[DOI ...]` tag in its name costs one lookup. A file without
-one is read for the DOI inside (poppler), and without that the title in its name is
-searched and checked against the name, as above. Plan for about an hour per 2,500 files:
-one PubMed lookup per file at 3 per second, plus the license and BibTeX lookups per paper.
+one is read for the DOI inside (poppler). With `--search-names`, the title in a name with a
+year and an author is then searched and checked against the name, as above. Plan for about
+an hour per 2,500 files: one PubMed lookup per file at 3 per second, plus the license and
+BibTeX lookups per paper.
 `--dry-run` shows the `NO_MATCH` and `NO_DOI` files without waiting for a copy.
 A `NO_MATCH` or `NO_DOI` file stays where it is and is listed for a
 person; the count line at the end says how many. `--no-figures` keeps the bulk import to
@@ -268,6 +274,13 @@ before anything is published.
 
 ## Legal and privacy
 
+- **Patient files.** Never run `import` on a folder that can hold patient files, also not
+  with `--dry-run`. Ask the user first, and use a folder that holds only papers. A file name
+  can be the name of a patient, so the tool sends no file name on its own. `--search-names`
+  sends the title in a file name to PubMed and Crossref when neither a tag nor a DOI
+  inside finds the paper. Add it only after the user has said, for that folder, that every PDF in it is a paper.
+  Do not type words from a file name that can hold a patient's name into `get` or `search`
+  either: both send them.
 - Legal open-access sources only: the PubMed Central open-access bucket on AWS, open-access
   locations listed by OpenAlex, Europe PMC, CORE, OpenAIRE and Semantic Scholar. A download
   is saved only when it starts with the PDF marker, whatever the source.
@@ -440,6 +453,12 @@ Re-review this skill when any of the following changes materially:
   after Part, Chapter, Class, Type, Phase, Volume, Stage or Grade. Round 4: the Crossref
   twin must pass the same checks as the name, so a Part II or a comment record cannot
   lend its DOI to a PubMed record without one.
+- 2026-12-26 (file names): `import` sends no file name on its own. The new flag
+  `--search-names` looks up the title in a name that also gives a year and an author.
+  Before, a PDF without a tag or a DOI had its whole name sent to PubMed and Crossref, also
+  with `--dry-run`, and in a clinic that can be the name of a patient. A `[DOI ...]` tag
+  counts only when it reads like a DOI, a `[PMID n]` tag only with 1 to 9 digits, and a date
+  such as 03.10.2024/ inside a PDF is not read as a DOI.
 
 ---
 
