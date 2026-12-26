@@ -1,0 +1,68 @@
+{
+ "paper": "P09",
+ "drafted_by": "claude-fable-5-2",
+ "candidates": 14,
+ "passed_the_check": 13,
+ "key_points": [
+  {
+   "id": "K1",
+   "point": "The authors concede that CBCT cannot show early unmineralised bone, so tissue counted as thickened soft tissue in the resorbed socket may partly be immature bone, which undermines the central finding.",
+   "kind": "weakness",
+   "page": 6
+  },
+  {
+   "id": "K2",
+   "point": "The paper never states how many of the 33 analysed patients were thin versus thick phenotype, so the reader cannot judge the precision or power of any between-phenotype comparison.",
+   "kind": "weakness",
+   "page": 0
+  },
+  {
+   "id": "K3",
+   "point": "Claims that spontaneous thickening benefits later bone regeneration and reduces grafting, morbidity and cost are not supported by any implant, esthetic or patient outcome measured in this study.",
+   "kind": "weakness",
+   "page": 4
+  },
+  {
+   "id": "K4",
+   "point": "The sample is small and no sample size calculation is given, so non-significant results (e.g. total tissue loss between phenotypes, P = 0.6) cannot be read as showing the phenotypes are equivalent.",
+   "kind": "weakness",
+   "page": 6
+  },
+  {
+   "id": "K5",
+   "point": "No examiner blinding, calibration or repeatability data are reported for the CBCT measurements or the landmark-based mesh superimposition, so the measurement error behind sub-millimetre differences is unknown.",
+   "kind": "weakness",
+   "page": 0
+  },
+  {
+   "id": "K6",
+   "point": "This is an uncontrolled case series, and patient factors that could differ between phenotypes and affect healing (smoking, periodontal status, reason for extraction) are not reported, so the phenotype effect may be confounded.",
+   "kind": "weakness",
+   "page": 0
+  },
+  {
+   "id": "K7",
+   "point": "Vertical bone loss (from CBCT) and soft tissue loss (from digitised impressions) come from different imaging methods and registrations, so the 7.5 mm versus 1.6 mm contrast is not a like-for-like comparison.",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K8",
+   "point": "The secondary objective of correlating soft tissue change with bone dimensions is addressed only by a baseline thickness correlation, declared absent on r values of 0.33 and 0.22 without P values, in subgroups too small to exclude a real association.",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K9",
+   "point": "Only single anterior maxillary sites with a facial bone wall present were analysed (6 of 39 patients were excluded for having none), so the results do not cover damaged sockets, posterior sites or the mandible.",
+   "kind": "context",
+   "page": 2
+  },
+  {
+   "id": "K10",
+   "point": "Follow-up stopped at 8 weeks, so it is unknown whether the thickened soft tissue persists, matures or shrinks over the longer term relevant to implant esthetics.",
+   "kind": "context",
+   "page": 6
+  }
+ ]
+}

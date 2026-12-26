@@ -1,0 +1,77 @@
+{
+ "paper": "P07",
+ "drafted_by": "claude-fable-5-2",
+ "candidates": 14,
+ "passed_the_check": 14,
+ "key_points": [
+  {
+   "id": "K1",
+   "point": "The study has no comparison group treated with conventional drilling, so its claim that osseodensification improves survival or allows wider implants rests on assumption rather than on its own data.",
+   "kind": "weakness",
+   "page": 9
+  },
+  {
+   "id": "K2",
+   "point": "Only 145 of 437 eligible implants were analysed, with 254 dropped for short follow-up and 38 for incomplete records, so the reported survival and stability figures may be distorted by selection.",
+   "kind": "weakness",
+   "page": 5
+  },
+  {
+   "id": "K3",
+   "point": "The primary outcome, osteotomy diameter after drilling, is largely set by the bur used and does not show that the septum stayed intact around the implant, so \"septum expansion\" is inferred rather than demonstrated.",
+   "kind": "weakness",
+   "page": 4
+  },
+  {
+   "id": "K4",
+   "point": "The inventor of the technique and patent holder of the burs is an author who took part in data curation, formal analysis and writing, which creates a risk of biased analysis and interpretation.",
+   "kind": "weakness",
+   "page": 13
+  },
+  {
+   "id": "K5",
+   "point": "The Kaplan–Meier survival analysis was cut off at 12 months, so the \"up-to-5-year\" follow-up in the title is not backed by any long-term survival estimate.",
+   "kind": "weakness",
+   "page": 5
+  },
+  {
+   "id": "K6",
+   "point": "The 93.1% survival is no better than, and partly below, the 93.3–98% rates the paper itself cites for immediate molar implants, which weakens the conclusion that the method is \"predictable\".",
+   "kind": "weakness",
+   "page": 7
+  },
+  {
+   "id": "K7",
+   "point": "The new socket classification is proposed without validation: sockets under 2.5 mm were excluded, no outcomes are reported per class, and Smith–Tarnow types were never recorded despite the claim of converting them.",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K8",
+   "point": "Implant brand, graft material, healing time and antibiotic regimen varied by centre and results are not broken down by centre, so the effect of the drilling technique cannot be separated from these factors.",
+   "kind": "weakness",
+   "page": 4
+  },
+  {
+   "id": "K9",
+   "point": "Only descriptive statistics are given, with no testing or adjustment for centre or for multiple implants per patient, so links such as low insertion torque with failure rest on ten failures and are only suggestive.",
+   "kind": "weakness",
+   "page": 9
+  },
+  {
+   "id": "K10",
+   "point": "The paper reports only survival and stability, not marginal bone levels, peri-implant health, surgical complications or patient-reported outcomes, so implant \"success\" and safety of the expansion are not established.",
+   "kind": "weakness",
+   "page": 0
+  }
+ ],
+ "model_check": {
+  "checked_by": [
+   "claude-opus-5-5",
+   "claude-fable-5-2"
+  ],
+  "marked": 0,
+  "kept_by_the_owner": 0,
+  "dropped_by_the_owner": 0
+ }
+}

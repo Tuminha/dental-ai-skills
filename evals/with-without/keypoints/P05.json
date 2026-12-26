@@ -1,0 +1,77 @@
+{
+ "paper": "P05",
+ "drafted_by": "claude-fable-5-2",
+ "candidates": 14,
+ "passed_the_check": 14,
+ "key_points": [
+  {
+   "id": "K1",
+   "point": "The bone-level and tissue-level groups differed markedly in jaw, tooth position, bone grafting, restoration type and follow-up, and the headline comparison is given as crude proportions, so design cannot be separated from site and surgical factors.",
+   "kind": "weakness",
+   "page": 7
+  },
+  {
+   "id": "K2",
+   "point": "Exposures such as plaque and mucosal thickness were measured at the same visit as disease, yet the conclusions use causal wording (risk increased, protective), which a cross-sectional design cannot support and where reverse causation is plausible.",
+   "kind": "weakness",
+   "page": 1
+  },
+  {
+   "id": "K3",
+   "point": "The highlighted finding that 3.3 mm tissue-level implants do better rests on a subgroup of 83 implants per arm (about 4 versus 8 cases), with a p-value that looks implausible for such counts and no multiplicity adjustment, so it is hypothesis-generating at best.",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K4",
+   "point": "No sample size was planned in advance and power was judged after the fact from the observed data, so the non-significant difference (11.4% vs 9.0% peri-implantitis) does not show the designs are equivalent.",
+   "kind": "weakness",
+   "page": 2
+  },
+  {
+   "id": "K5",
+   "point": "Survival and prevalence were calculated only among patients who attended an examination about 11 years after placement, with no account of eligible patients who were not seen, so survival may be overestimated and disease underestimated.",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K6",
+   "point": "The regression models rest on few events (roughly 34 peri-implantitis implants, 19 patients with parafunction) and yield wide intervals and implausible protective effects of age and bruxism, which the authors themselves say may be artefacts.",
+   "kind": "weakness",
+   "page": 7
+  },
+  {
+   "id": "K7",
+   "point": "Both designs came from one implant system with equal numbers per design and per diameter, which removes between-brand variation that muddied earlier comparisons.",
+   "kind": "strength",
+   "page": 7
+  },
+  {
+   "id": "K8",
+   "point": "Risk-indicator analyses used multilevel regression at the implant level, which is appropriate because 336 implants were clustered within 266 patients.",
+   "kind": "strength",
+   "page": 1
+  },
+  {
+   "id": "K9",
+   "point": "Examiners were calibrated, agreement was high, and disease was classified using consensus case definitions, which supports the reliability of the outcome measurements.",
+   "kind": "strength",
+   "page": 3
+  },
+  {
+   "id": "K10",
+   "point": "The paper does not say that clinical or radiographic examiners were blinded to implant design or study hypothesis, which leaves room for assessment bias given the authors hypothesised bone-level implants would do worse.",
+   "kind": "weakness",
+   "page": 0
+  }
+ ],
+ "model_check": {
+  "checked_by": [
+   "claude-opus-5-5",
+   "claude-fable-5-2"
+  ],
+  "marked": 0,
+  "kept_by_the_owner": 0,
+  "dropped_by_the_owner": 0
+ }
+}

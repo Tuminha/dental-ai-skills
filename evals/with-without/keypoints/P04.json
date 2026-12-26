@@ -1,0 +1,68 @@
+{
+ "paper": "P04",
+ "drafted_by": "claude-fable-5-2",
+ "candidates": 14,
+ "passed_the_check": 14,
+ "key_points": [
+  {
+   "id": "K1",
+   "point": "None of the six included trials was at low risk of bias and four were at high risk, so every pooled estimate rests on evidence that may itself be biased.",
+   "kind": "weakness",
+   "page": 6
+  },
+  {
+   "id": "K2",
+   "point": "The primary pooled estimate (I2 = 83%) includes one trial that enrolled only sockets with at least half the buccal wall missing, which was the outlier favouring immediate placement, so the pooled figure mixes clinically different populations and sits awkwardly with a conclusion framed for intact-wall cases.",
+   "kind": "weakness",
+   "page": 5
+  },
+  {
+   "id": "K3",
+   "point": "The conclusion of 'no difference' rests on a non-significant result from only 142 implants, with a confidence interval running from 0.23 mm one way to 0.86 mm the other, so a clinically relevant difference in recession has not been ruled out.",
+   "kind": "weakness",
+   "page": 1
+  },
+  {
+   "id": "K4",
+   "point": "Trials could only randomise cases suitable for both approaches, mostly with an intact buccal bone wall, so the findings do not apply to patients with buccal bone defects or recession, where early placement is usually chosen.",
+   "kind": "context",
+   "page": 10
+  },
+  {
+   "id": "K5",
+   "point": "Only one of six trials used the currently recommended immediate protocol (flapless, socket graft, soft tissue graft, immediate crown), and flap design, grafting and provisionalisation varied between trials and sometimes between arms, so the results may not reflect present-day practice or isolate the effect of timing.",
+   "kind": "context",
+   "page": 11
+  },
+  {
+   "id": "K6",
+   "point": "The trial with the largest weight in the primary analysis lost about a third of its early-placement arm against 9% of the immediate arm, so its soft tissue and patient-reported results may be biased by differential attrition.",
+   "kind": "weakness",
+   "page": 5
+  },
+  {
+   "id": "K7",
+   "point": "The GRADE table rates inconsistency and imprecision as 'not serious' for every outcome, including those with I2 of 83% and 89% and wide intervals, while the discussion says the evidence showed inconsistency, so the certainty ratings are internally inconsistent and may be too generous.",
+   "kind": "weakness",
+   "page": 10
+  },
+  {
+   "id": "K8",
+   "point": "Follow-up was only 8 to 24 months, so the review cannot show whether midfacial recession or aesthetic outcomes diverge between the two timings in the longer term.",
+   "kind": "context",
+   "page": 1
+  },
+  {
+   "id": "K9",
+   "point": "The pink esthetic score analysis pools a 10-point modified index with the 14-point original as a standardised mean difference, and the one trial with the modified index and very small SDs (SMD 2.40) drives the result and the 89% heterogeneity, so the pooled 0.92 is hard to interpret clinically.",
+   "kind": "weakness",
+   "page": 9
+  },
+  {
+   "id": "K10",
+   "point": "Patient discomfort, chair time, patient satisfaction, buccal bone thickness and horizontal soft tissue change were each reported by a single trial, so the review cannot inform patients about the experience or burden of either approach.",
+   "kind": "weakness",
+   "page": 9
+  }
+ ]
+}

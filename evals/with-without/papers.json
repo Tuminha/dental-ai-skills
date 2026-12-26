@@ -1,0 +1,105 @@
+{
+  "note": "Title, first author, year and journal are as registered at Crossref for each DOI (read 2026-12-10). The design label and the page count come from the PDF file used in the test. The PDF files are not in this repository.",
+  "papers": [
+    {
+      "id": "P01",
+      "first_author": "Gaspar",
+      "year": 2024,
+      "journal": "Clinical Implant Dentistry and Related Research",
+      "design": "randomized controlled trial",
+      "pages": 14,
+      "title": "Osseodensification versus lateral window technique for sinus floor elevation with simultaneous implant placement: A randomized clinical trial on patient-reported outcome measures",
+      "doi": "10.1111/cid.13294"
+    },
+    {
+      "id": "P02",
+      "first_author": "Sanz-Martín",
+      "year": 2019,
+      "journal": "Clinical Oral Investigations",
+      "design": "randomized controlled trial, histology report",
+      "pages": 8,
+      "title": "Structural and histological differences between connective tissue grafts harvested from the lateral palatal mucosa or from the tuberosity area",
+      "doi": "10.1007/s00784-018-2516-9"
+    },
+    {
+      "id": "P03",
+      "first_author": "Bouckaert",
+      "year": 2022,
+      "journal": "Clinical Oral Implants Research",
+      "design": "randomized controlled trial, 3-year results",
+      "pages": 11,
+      "title": "A randomized controlled trial comparing guided bone regeneration to connective tissue graft to re-establish buccal convexity at dental implant sites: Three-year results",
+      "doi": "10.1111/clr.13906"
+    },
+    {
+      "id": "P04",
+      "first_author": "Ickroth",
+      "year": 2024,
+      "journal": "Clinical Oral Implants Research",
+      "design": "systematic review with meta-analysis",
+      "pages": 13,
+      "title": "Immediate versus early implant placement for single tooth replacement in the aesthetic area: A systematic review and meta-analysis",
+      "doi": "10.1111/clr.14261"
+    },
+    {
+      "id": "P05",
+      "first_author": "Couso-Queiruga",
+      "year": 2026,
+      "journal": "Journal of Clinical Periodontology",
+      "design": "cross-sectional study",
+      "pages": 10,
+      "title": "Bone-Level Versus Tissue-Level Titanium Dental Implants: A Comparative Cross-Sectional Study",
+      "doi": "10.1111/jcpe.70080"
+    },
+    {
+      "id": "P06",
+      "first_author": "Tavelli",
+      "year": 2022,
+      "journal": "Journal of Periodontology",
+      "design": "cross-sectional study",
+      "pages": 10,
+      "title": "Prevalence and risk indicators of midfacial peri-implant soft tissue dehiscence at single site in the esthetic zone: A cross-sectional clinical and ultrasonographic study",
+      "doi": "10.1002/jper.21-0402"
+    },
+    {
+      "id": "P07",
+      "first_author": "Bleyan",
+      "year": 2021,
+      "journal": "Journal of Functional Biomaterials",
+      "design": "retrospective multicentre study",
+      "pages": 15,
+      "title": "Molar Septum Expansion with Osseodensification for Immediate Implant Placement, Retrospective Multicenter Study with Up-to-5-Year Follow-Up, Introducing a New Molar Socket Classification",
+      "doi": "10.3390/jfb12040066"
+    },
+    {
+      "id": "P08",
+      "first_author": "Wessels",
+      "year": 2020,
+      "journal": "Clinical Implant Dentistry and Related Research",
+      "design": "cohort study, 5 years",
+      "pages": 9,
+      "title": "A 5-year cohort study on early implant placement with guided bone regeneration or alveolar ridge preservation with connective tissue graft",
+      "doi": "10.1111/cid.12948"
+    },
+    {
+      "id": "P09",
+      "first_author": "Chappuis",
+      "year": 2015,
+      "journal": "Journal of Dental Research",
+      "design": "prospective case series",
+      "pages": 7,
+      "title": "Soft Tissue Alterations in Esthetic Postextraction Sites",
+      "doi": "10.1177/0022034515592869"
+    },
+    {
+      "id": "P10",
+      "first_author": "Schwarz",
+      "year": 2016,
+      "journal": "Clinical Oral Implants Research",
+      "design": "animal study, histology",
+      "pages": 5,
+      "title": "Horizontal mucosal thickness at implant sites as it correlates with the integrity and thickness of the buccal bone plate",
+      "doi": "10.1111/clr.12747"
+    }
+  ]
+}

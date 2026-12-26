@@ -1,0 +1,68 @@
+{
+ "paper": "P08",
+ "drafted_by": "claude-fable-5-2",
+ "candidates": 14,
+ "passed_the_check": 14,
+ "key_points": [
+  {
+   "id": "K1",
+   "point": "Clinicians chose the treatment and gave EIP/GBR to the anatomically harder cases, so the better aesthetics after ARP/CTG may reflect easier cases and not the technique.",
+   "kind": "weakness",
+   "page": 7
+  },
+  {
+   "id": "K2",
+   "point": "Only the ARP cohort received a connective tissue graft, so any difference in aesthetics or scarring cannot be separated from the effect of soft tissue grafting itself.",
+   "kind": "weakness",
+   "page": 7
+  },
+  {
+   "id": "K3",
+   "point": "Only patients willing to return after 5 years were analysed and the number originally treated or declining is not given, so the results may come from a favourable subset.",
+   "kind": "weakness",
+   "page": 4
+  },
+  {
+   "id": "K4",
+   "point": "Entry to the ARP cohort required at least half the buccal wall at extraction and completion of the later graft, so ARP cases that failed or needed regrafting are excluded and its results look better.",
+   "kind": "weakness",
+   "page": 3
+  },
+  {
+   "id": "K5",
+   "point": "The analysis was descriptive only, with no statistical comparison between cohorts and no adjustment for confounders, so the apparent differences are untested and unadjusted.",
+   "kind": "weakness",
+   "page": 4
+  },
+  {
+   "id": "K6",
+   "point": "The cohorts are called comparable, yet EIP/GBR patients were on average 14 years older (52 vs 38) and had fewer central incisors (9/18 vs 15/20), which could affect aesthetic scores.",
+   "kind": "weakness",
+   "page": 4
+  },
+  {
+   "id": "K7",
+   "point": "The highlighted 5.4-fold higher mucositis risk after ARP/CTG rests on 6 versus 1 events with no confidence interval, so it is very imprecise and could be chance.",
+   "kind": "weakness",
+   "page": 6
+  },
+  {
+   "id": "K8",
+   "point": "With only 18 and 20 patients and no sample size calculation, the study cannot give precise estimates or reliably detect differences or uncommon complications.",
+   "kind": "weakness",
+   "page": 0
+  },
+  {
+   "id": "K9",
+   "point": "Aesthetic and scarring scores were rated from photographs by a blinded examiner not involved in treatment, with good agreement with a second assessor, which reduces assessor bias in the primary outcomes.",
+   "kind": "strength",
+   "page": 3
+  },
+  {
+   "id": "K10",
+   "point": "Patients' own views of aesthetics and scarring were not collected, so it is unknown whether the clinician-scored differences matter to patients.",
+   "kind": "weakness",
+   "page": 7
+  }
+ ]
+}
